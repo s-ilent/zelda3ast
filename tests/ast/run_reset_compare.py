@@ -1,0 +1,78 @@
+#!/usr/bin/env python3
+"""Cold reset prefix, independently native and original, with private inputs."""
+import hashlib
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+source = here.parents[1]
+
+
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit('usage: run_reset_compare.py PRIVATE_CORPUS PRIVATE_RESULTS')
+    corpus, out = (Path(p).resolve() for p in sys.argv[1:])
+    out.mkdir(parents=True, exist_ok=True)
+    hashes = json.loads((here / 'input-hashes.json').read_text())
+    with tempfile.TemporaryDirectory() as tmp:
+        t = Path(tmp)
+        src = t / 'zelda3'
+        src.mkdir()
+        tracked = subprocess.check_output(['git', 'ls-files', '-z'], cwd=source).decode().split('\0')
+        for name in tracked:
+            if name.startswith(('src/', 'snes/', 'third_party/', 'assets/', 'other/')):
+                p = source / name
+                if p.is_file():
+                    target = src / name
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(p, target)
+        with zipfile.ZipFile(corpus / 'AST-PC-Corpus.zip') as z:
+            def extract(key, pattern, path):
+                matches = [n for n in z.namelist() if pattern in n]
+                if len(matches) != 1:
+                    raise ValueError(f'{key}: expected exactly one input')
+                b = z.read(matches[0])
+                if hashlib.sha256(b).hexdigest() != hashes[key]:
+                    raise ValueError(f'{key}: input revision mismatch')
+                path.write_bytes(b)
+            extract('us', '(U)', src / 'zelda3.sfc')
+            for w in range(1, 5):
+                extract(f'original_w{w}', f'Dai-{w}-wa', t / f'original{w}.rom')
+                extract(f'supplement_w{w}', f'(Week {w})', t / f'supplement{w}.rom')
+        subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'],
+                       cwd=src, check=True, stdout=subprocess.DEVNULL)
+        inc = t / 'include'
+        inc.mkdir()
+        (inc / 'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
+        units = [str(p.relative_to(src)) for p in sorted((src / 'src').glob('*.c'))
+                 if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')]
+        units += [str(p.relative_to(src)) for p in sorted((src / 'snes').glob('*.c'))]
+        units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
+        exe = t / 'reset_probe'
+        subprocess.run(['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.',
+                        '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT',
+                        str(here / 'original_reset_probe.c'), *units,
+                        '-Wl,--gc-sections', '-lm', '-o', str(exe)], cwd=src, check=True)
+        rows = []
+        for w in range(1, 5):
+            row = subprocess.check_output([str(exe), str(t / f'original{w}.rom'),
+                                           str(t / f'supplement{w}.rom'),
+                                           str(src / 'zelda3_assets.dat'), str(w)],
+                                          text=True, timeout=30).strip()
+            expected = f'{w},29,808b6f,01f8,7,0,0,0,0,0,needs-bsx-detection'
+            if row != expected:
+                raise RuntimeError(f'week {w}: unexpected reset result: {row}')
+            rows.append(row)
+        (out / 'original-reset-prefix.csv').write_text(
+            'week,steps,reference_pc,sp,wram_raw,wram_outside_stack,sram,vram,cgram,oam,status\n'
+            + '\n'.join(rows) + '\n')
+        print('4 original cold reset prefixes passed; not boot-to-gameplay')
+
+
+if __name__ == '__main__':
+    main()
