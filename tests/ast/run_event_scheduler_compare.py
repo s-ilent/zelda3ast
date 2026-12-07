@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Original scheduler and native handlers; unsupported callbacks explicitly stubbed in traversal."""
+"""Original scheduler and all native handlers with explicit SRAM and radio fixtures."""
 import hashlib
 import json
 import subprocess
