@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Original Week 1 room $54: pot, quadrant, sword and contact routes."""
+"""Original Week 1 room $54: combat, counter-dependent drops, collection and recoil."""
 import csv, hashlib, json, resource, shutil, signal, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
@@ -52,9 +52,17 @@ with tempfile.TemporaryDirectory() as tmp:
     units += [str(p.relative_to(src)) for p in sorted((src / 'snes').glob('*.c'))]
     units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
     exe = t / 'room54_combat'
-    subprocess.run(common + [str(here / 'original_room54_combat_probe.c')] + units + ['-Wl,--gc-sections', '-Wl,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(exe)], cwd=src, check=True)
+    subprocess.run(common + [str(here / 'original_room54_combat_probe.c')] + units + ['-Wl,--gc-sections', '-Wl,--wrap=cart_read,--wrap=cart_write,--wrap=ppu_read', '-lm', '-o', str(exe)], cwd=src, check=True)
     rows = []
-    for mode, count, summary in [('sword', 519, '6,1,1,1,1,1,3,3,0,0'), ('contact', 498, '6,1,1,1,1,1,0,0,4,0')]:
+    cases = [
+        ('sword', 655, '3,3,6,2,0,0'),
+        ('right-only', 655, '2,2,5,2,0,0'),
+        ('left-only', 655, '1,1,5,2,0,0'),
+        ('no-drop', 655, '0,0,0,2,0,0'),
+        ('no-source', 519, '0,0,0,0,0,0'),
+        ('contact', 533, '0,0,0,0,1,1'),
+    ]
+    for mode, count, reward in cases:
         args = [str(exe), str(roms[1]), str(src / 'zelda3_assets.dat'), '1', str(supplements[0]), mode]
         result = subprocess.run(args, capture_output=True, text=True, timeout=480)
         if result.returncode:
@@ -63,12 +71,15 @@ with tempfile.TemporaryDirectory() as tmp:
         frames = list(csv.DictReader(result.stdout.splitlines()))
         assert len(frames) == count
         assert all(all(r[k] == '0' for k in ('wram_outside_scratch', 'sram', 'vram', 'cgram', 'oam')) and r['native_x'] == r['reference_x'] and r['native_y'] == r['reference_y'] and r['ref_pc'] == '808088' for r in frames)
+        summary = '6,1,1,1,1,1,0,0,4,0' if mode == 'contact' else '6,1,1,1,1,1,3,3,0,0'
         assert f'ROOM54_FINAL,{mode},{count},{summary}' in result.stderr.splitlines()
-        rejected = subprocess.run(args + ['boundary'], capture_output=True, text=True, timeout=480)
-        assert rejected.returncode == -signal.SIGABRT and rejected.stdout == result.stdout
-        assert f'EXPECTED_GUARD,{mode},{count+1}' in rejected.stderr.splitlines()
+        assert f'REWARD_FINAL,{mode},{reward}' in result.stderr.splitlines()
+        if mode in ('no-source', 'contact'):
+            rejected = subprocess.run(args + ['boundary'], capture_output=True, text=True, timeout=480)
+            assert rejected.returncode == -signal.SIGABRT and rejected.stdout == result.stdout
+            assert f'EXPECTED_GUARD,{mode},{count+1}' in rejected.stderr.splitlines()
         rows.extend(dict(mode=mode, **r) for r in frames)
-        print(f'{mode}: {count} logical frames; next frame rejected', flush=True)
+        print(f'{mode}: {count} logical frames' + ('; next frame rejected' if mode in ('no-source', 'contact') else ''), flush=True)
     with (out / 'room54-combat-frames.csv').open('w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()

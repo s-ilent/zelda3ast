@@ -368,7 +368,8 @@ static bool AstCanRunStartingRoomMovement(void) {
 
 // Week 1, room $54: ordinary movement, pot lift/throw, internal north
 // quadrant scroll/shutter, short sword swings and bounded Popo lifecycle.
-// Reward RNG, charged attacks, other inventory/actions and rooms stay closed.
+// Ordinary prize class 2 requires an explicit counter source. Other reward
+// paths, charged attacks, other inventory/actions and rooms stay closed.
 static bool AstCanRunRoom54Gameplay(void) {
   if (!player_is_indoors || dungeon_room_index != 0x54 || WORD(g_ram[0x2b2]) ||
       enhanced_features0 || g_ram[0xf3ce] || link_cape_mode || link_is_running ||
@@ -379,7 +380,7 @@ static bool AstCanRunRoom54Gameplay(void) {
       (button_b_frames >= 8 && (joypad1H_last & kJoypadH_B)))
     return false;
   if (link_player_handler_state != kPlayerState_Ground &&
-      (link_player_handler_state != kPlayerState_RecoilWall || link_incapacitated_timer <= 1))
+      link_player_handler_state != kPlayerState_RecoilWall)
     return false;
   if (link_give_damage && link_give_damage >= g_ram[0xf36f]) return false;
   if ((joypad1H_last & kJoypadH_B || button_b_frames || (button_mask_b_y & 0x80)) &&
@@ -398,8 +399,14 @@ static bool AstCanRunRoom54Gameplay(void) {
     if (!sprite_state[k]) continue;
     if (sprite_type[k] == 0x4f) {
       if ((sprite_state[k] != 9 && sprite_state[k] != 6) || sprite_ai_state[k] > 1 ||
-          sprite_A[k] >= 4 || (sprite_state[k] == 6 && sprite_delay_main[k] <= 1) ||
-          (sprite_ai_state[k] == 1 && sprite_delay_main[k] <= 1)) return false;
+          sprite_A[k] >= 4 ||
+          (sprite_state[k] == 9 && sprite_ai_state[k] == 1 && sprite_delay_main[k] <= 1)) return false;
+      if (sprite_state[k] == 6 && sprite_delay_main[k] <= 1 &&
+          (k >= 2 || !Sprite_AstHasCounterSource() || sprite_die_action[k] ||
+           (sprite_flags5[k] & 15) != 2 || item_drop_luck || g_ram[0x1e16] || prizes_arr1[1] >= 8)) return false;
+    } else if (sprite_type[k] >= 0xd9 && sprite_type[k] <= 0xdb && sprite_state[k] == 9 &&
+               k < 2 && Sprite_AstHasCounterSource()) {
+      continue;
     } else if (sprite_type[k] != 0xec || sprite_C[k] != 2 ||
                (sprite_state[k] != 9 && sprite_state[k] != 10 && sprite_state[k] != 6)) return false;
   }

@@ -773,6 +773,9 @@ void LinkOam_Main() {  // 8da18e
   uint8 ycoord = link_y_coord - BG2VOFS_copy2;
   player_oam_x_offset = player_oam_y_offset = 0x80;
   uint8 scratch_0_var = (draw_water_ripples_or_grass != 0);
+  // Original Link OAM initialization publishes its table index in $72/73.
+  // In particular, this replaces the prior recoil state on a landing frame.
+  if (ZeldaAstOriginalCampaign()) scratch_0 = scratch_0_var * 2;
   oam_priority_value = kPlayerOam_FloorOamPrio[link_is_on_lower_level];
   sort_sprites_offset_into_oam_buffer = kPlayerOam_SortSpritesOffs[(uint8)sort_sprites_setting];
 

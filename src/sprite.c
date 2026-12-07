@@ -1405,7 +1405,17 @@ void Sprite_HandleAbsorptionByPlayer(int k) {  // 86d13c
     link_hearts_filler += 8;
     break;
   case 1: case 2: case 3:
-    link_rupees_goal += kRupeesAbsorption[t - 1];
+    if (ZeldaAstOriginalCampaign()) {
+      unsigned value = kRupeesAbsorption[t - 1];
+      // Original $8A:EAAC: record the increment, then propagate the
+      // carry into the 24-bit goal (the HUD advances the displayed score).
+      WORD(g_ram[0x2b4]) = value;
+      unsigned total = (WORD(g_ram[0xf360]) | ((unsigned)g_ram[0xf362] << 16)) + value;
+      WORD(g_ram[0xf360]) = total;
+      g_ram[0xf362] = total >> 16;
+    } else {
+      link_rupees_goal += kRupeesAbsorption[t - 1];
+    }
     break;
   case 4: case 5: case 6:
     link_bomb_filler += kBombsAbsorption[t - 4];
@@ -3019,7 +3029,17 @@ void Sprite_DoTheDeath(int k) {  // 86f923
         return;
       }
     } else {
-      if (!(GetRandomNumber() & kPrizeMasks[prize])) {
+      uint8 random;
+      if (ZeldaAstOriginalCampaign()) {
+        // Original ordinary Popo prize dispatch calls $8D:B9D7 with C clear.
+        // Other prize classes/event paths have not been verified.
+        if (type != 0x4f || prize != 1 || g_ram[0x1e16]) abort();
+        bool carry = false;
+        random = Sprite_AstRandom(&carry);
+      } else {
+        random = GetRandomNumber();
+      }
+      if (!(random & kPrizeMasks[prize])) {
         ForcePrizeDrop(k, prize, prize);
         return;
       }

@@ -24,10 +24,41 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 #include "src/messaging.h"
 #include "src/overworld.h"
 #include "src/player.h"
+// Supply a pair of external counter samples independently to the original
+// $213C read and the native AST counter-source API. No reference state is
+// read by the native callback. The fixture is not physical PPU timing.
+static uint8 samples[2];
+static unsigned native_samples, reference_samples;
+static uint8 SampleCounter(void *unused) {
+  assert(native_samples < 2);
+  return samples[native_samples++];
+}
+uint8_t __real_ppu_read(Ppu *, uint8_t);
+uint8_t __wrap_ppu_read(Ppu *p, uint8_t adr) {
+  if (adr == 0x3c && reference_samples < 2)
+    return samples[reference_samples++];
+  return __real_ppu_read(p, adr);
+}
+static unsigned ScoreGoal(void) {
+  return WORD(g_ram[0xf360]) | ((unsigned)g_ram[0xf362] << 16);
+}
+static unsigned DisplayedScore(void) {
+  return WORD(g_ram[0xf363]) | ((unsigned)g_ram[0xf365] << 16);
+}
 int main(int argc, char **argv) {
   assert(argc==6 || argc==7);
   bool contact = !strcmp(argv[5], "contact");
-  assert(contact || !strcmp(argv[5], "sword"));
+  bool no_source = !strcmp(argv[5], "no-source");
+  unsigned expected_drop_mask = 0, expected_score = 0;
+  if (!strcmp(argv[5], "sword")) {
+    samples[0] = samples[1] = 255; expected_drop_mask = 3; expected_score = 6;
+  } else if (!strcmp(argv[5], "right-only")) {
+    samples[0] = 0; samples[1] = 1; expected_drop_mask = 2; expected_score = 5;
+  } else if (!strcmp(argv[5], "left-only")) {
+    samples[0] = samples[1] = 1; expected_drop_mask = 1; expected_score = 5;
+  } else if (!strcmp(argv[5], "no-drop")) {
+    samples[0] = 1; samples[1] = 0;
+  } else assert(contact || no_source);
   bool boundary_test = argc==7 && !strcmp(argv[6], "boundary");
   assert(argc==6 || boundary_test);
   size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
@@ -132,7 +163,10 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=contact ? 498 : 519;
+    unsigned last_frame=contact ? 533 : no_source ? 519 : 655;
+    if (!contact && !no_source) Sprite_SetAstCounterSource(SampleCounter, NULL);
+    unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
+    bool landed=false, walked_after_landing=false;
     bool lifted=false, thrown=false, broken=false, scroll=false, shutter=false;
     unsigned hit_mask=0, dead_mask=0;
     uint8 initial_health=g_ram[0xf36f];
@@ -142,7 +176,11 @@ int main(int argc, char **argv) {
     uint16 input=frame<19 ? 0 : frame<60 ? 0x10 : frame<145 ? 0x40 :
         frame<195 ? 0x10 : frame==195 ? 0x100 : frame<230 ? 0 :
         frame==230 ? 0x100 : frame<260 ? 0 : frame<265 ? 0x40 :
-        (contact || frame<470) ? 0x10 : frame<473 ? 1 : 0;
+        (contact ? frame<499 : frame<470) ? 0x10 :
+        contact ? (frame>=502 ? 0x20 : 0) :
+        frame<473 ? 1 : frame<560 ? 0 : frame<578 ? 0x10 :
+        frame<586 ? 0x40 : frame<606 ? 0x80 : frame<620 ? 0x10 :
+        frame<644 ? 0x40 : 0;
     uint16 reversed=0,bits=input;
     for(unsigned i=0;i<16;i++,bits>>=1)reversed=(reversed<<1)|(bits&1);
     sn->portAutoRead[0]=reversed;
@@ -168,6 +206,15 @@ int main(int argc, char **argv) {
     }
     ZeldaRunFrameInternal(input,1);
     if (boundary_test && frame==last_frame+1) return 2;
+    if (contact && frame>=499 && link_player_handler_state==kPlayerState_Ground) {
+      if (landed && (link_x_coord!=prev_x || link_y_coord!=prev_y)) walked_after_landing=true;
+      landed=true;
+    }
+    for (int k=0;k<2;k++) {
+      if (sprite_state[k]==9 && sprite_type[k]>=0xd9 && sprite_type[k]<=0xdb) drop_mask |= 1u<<k;
+      if ((drop_mask & (1u<<k)) && !sprite_state[k]) collected_mask |= 1u<<k;
+    }
+    assert(native_samples==reference_samples);
     scroll |= submodule_index==1;
     shutter |= submodule_index==5;
     for (int k=0;k<16;k++) {
@@ -193,12 +240,20 @@ int main(int argc, char **argv) {
     assert(lifted && thrown && broken && scroll && shutter);
     if (contact) {
       assert(g_ram[0xf36f]==initial_health-4 && WORD(g_ram[0xf3ed])==initial_damage);
-      assert(link_player_handler_state==kPlayerState_RecoilWall && link_incapacitated_timer==1);
+      assert(landed && walked_after_landing && link_player_handler_state==kPlayerState_Ground && !link_incapacitated_timer);
       assert(!hit_mask && !dead_mask);
     } else {
       assert(hit_mask==3 && dead_mask==3 && g_ram[0xf36f]==initial_health);
-      assert(sprite_state[0]==6 && sprite_state[1]==6 && sprite_delay_main[0]==1 && sprite_delay_main[1]==1);
+      if (no_source) {
+        assert(sprite_state[0]==6 && sprite_state[1]==6 && sprite_delay_main[0]==1 && sprite_delay_main[1]==1);
+      } else {
+        assert(!sprite_state[0] && !sprite_state[1]);
+        assert(native_samples==2 && reference_samples==2);
+        assert(drop_mask==expected_drop_mask && collected_mask==drop_mask);
+        assert(ScoreGoal()==initial_score+expected_score && DisplayedScore()==ScoreGoal());
+      }
     }
+    fprintf(stderr,"REWARD_FINAL,%s,%u,%u,%u,%u,%u,%u\n",argv[5],drop_mask,collected_mask,ScoreGoal()-initial_score,native_samples,landed,walked_after_landing);
     fprintf(stderr,"ROOM54_FINAL,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",argv[5],last_frame,initial_popos,lifted,thrown,broken,scroll,shutter,hit_mask,dead_mask,initial_health-g_ram[0xf36f],WORD(g_ram[0xf3ed])-initial_damage);
   }
   snes_free(sn);return 0;
