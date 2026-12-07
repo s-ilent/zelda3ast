@@ -1314,6 +1314,42 @@ bool SpcPlayer_ExtractAstStartupBank(const uint8 *rom, size_t size, AstStartupSp
   return true;
 }
 
+// The two full runtime banks share the original $80:8969 upload tail.
+// $80:897D has no established original caller; extract it without wiring
+// it to any gameplay module until that caller is verified.
+static bool ExtractAstMusicBank(const uint8 *rom, size_t size, unsigned entry,
+                                unsigned address, uint16 len0, uint16 dest0,
+                                uint16 len1, uint16 dest1, uint8 *out, size_t out_size) {
+  if (!rom || !out || size != 0x100000 || out_size != (size_t)len0 + len1 + 12)
+    return false;
+  const uint8 *r = rom + entry - 0x8000;
+  if (r[0] != 0xa9 || r[2] != 0x85 || r[3] != 0 ||
+      r[4] != 0xa9 || r[6] != 0x85 || r[7] != 1 || r[8] != 0xa9 || r[10] != 0x80 ||
+      (int)entry + 12 + (int8)r[11] != 0x8969 ||
+      (unsigned)(r[1] | r[5] << 8 | r[9] << 16) != address)
+    return false;
+  size_t offset = ((address >> 16) & 127) * 32768u + (address & 32767);
+  if (offset + out_size > size) return false;
+  const uint8 *p = rom + offset;
+  if ((p[0] | p[1] << 8) != len0 || (p[2] | p[3] << 8) != dest0) return false;
+  const uint8 *q = p + 4 + len0;
+  if ((q[0] | q[1] << 8) != len1 || (q[2] | q[3] << 8) != dest1) return false;
+  q += 4 + len1;
+  if (q[0] || q[1] || q[2] || q[3] != 8) return false;
+  memcpy(out, p, out_size);
+  return true;
+}
+
+bool SpcPlayer_ExtractAstDungeonBank(const uint8 *rom, size_t size, AstDungeonSpcBank *bank) {
+  return bank && ExtractAstMusicBank(rom, size, 0x8971, 0x9b8000, 0x2cbf, 0xd000,
+                                     0x50c, 0x2b00, bank->stream, sizeof(bank->stream));
+}
+
+bool SpcPlayer_ExtractAstAuxiliaryBank(const uint8 *rom, size_t size, AstAuxiliarySpcBank *bank) {
+  return bank && ExtractAstMusicBank(rom, size, 0x897d, 0x9ad380, 0x1060, 0xd000,
+                                     0x1038, 0x2900, bank->stream, sizeof(bank->stream));
+}
+
 static void CopyUploadBlocks(SpcPlayer *p, const uint8_t *data) {
   for (;;) {
     int numbytes = data[0] | data[1] << 8;
@@ -1353,12 +1389,16 @@ void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data) {
   p->input_ports[0] = p->input_ports[1] = p->input_ports[2] = p->input_ports[3] = 0;
 }
 
-void SpcPlayer_UploadAstOverworldBank(SpcPlayer *p, const AstOverworldSpcBank *bank) {
-  SpcPlayer_Upload(p, bank->stream);
+void SpcPlayer_UploadAstRuntimeBank(SpcPlayer *p, const uint8_t *stream) {
+  SpcPlayer_Upload(p, stream);
   // Original SPC $0A2B returns to the normal port-0 read ($08C7).
   // $FF was a synchronous transfer command, not a queued music request.
   p->new_value_from_snes[0] = 0;
   p->last_value_from_snes[0] = 0;
+}
+
+void SpcPlayer_UploadAstOverworldBank(SpcPlayer *p, const AstOverworldSpcBank *bank) {
+  SpcPlayer_UploadAstRuntimeBank(p, bank->stream);
 }
 
 // =======================================

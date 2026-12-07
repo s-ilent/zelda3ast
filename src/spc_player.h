@@ -155,6 +155,13 @@ typedef struct AstOverworldSpcBank {
 } AstOverworldSpcBank;
 bool SpcPlayer_ExtractAstOverworldBank(const uint8 *rom, size_t size,
                                        AstOverworldSpcBank *bank);
+// Full original runtime transfers; auxiliary wrapper has no verified caller.
+typedef struct AstDungeonSpcBank { uint8 stream[12759]; } AstDungeonSpcBank;
+typedef struct AstAuxiliarySpcBank { uint8 stream[8356]; } AstAuxiliarySpcBank;
+bool SpcPlayer_ExtractAstDungeonBank(const uint8 *rom, size_t size, AstDungeonSpcBank *bank);
+bool SpcPlayer_ExtractAstAuxiliaryBank(const uint8 *rom, size_t size, AstAuxiliarySpcBank *bank);
+// Only call with a structurally validated original runtime stream.
+void SpcPlayer_UploadAstRuntimeBank(SpcPlayer *p, const uint8_t *stream);
 void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data);
 // Complete the original outdoor upload command through the subsequent port-0 read.
 void SpcPlayer_UploadAstOverworldBank(SpcPlayer *p, const AstOverworldSpcBank *bank);
