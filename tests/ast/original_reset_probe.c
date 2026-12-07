@@ -9,7 +9,11 @@
 // Test-only device model: independent register readback and an idle stream.
 // No BIOS or packet payload is supplied. Model an unavailable modem by
 // returning zero for test-register reads. Do not use the open bus as evidence.
-static bool modem_available;
+static bool modem_available, watch_scratch;
+static unsigned scratch_written, scratch_read_early;
+static bool IsScratch(uint32_t adr) {
+  return (adr & 0xffff) <= 5 && ((adr >> 16) == 0x7e || ((adr >> 16) & 0x7f) < 0x40);
+}
 static uint8_t modem_registers[8];
 static unsigned clock_requests, status_reads, mmc_writes;
 uint8_t __real_snes_cpuRead(Snes *, uint32_t);
@@ -18,6 +22,10 @@ static bool IsModemRegister(uint32_t adr) {
   return ((adr >> 16) & 0x7f) < 0x40 && (adr & 0xffff) >= 0x2188 && (adr & 0xffff) <= 0x219f;
 }
 uint8_t __wrap_snes_cpuRead(Snes *sn, uint32_t adr) {
+  if (watch_scratch && IsScratch(adr)) {
+    unsigned bit = 1u << (adr & 0xffff);
+    if (!(scratch_written & bit)) scratch_read_early |= bit;
+  }
   uint8_t value = __real_snes_cpuRead(sn, adr);
   if (IsModemRegister(adr)) {
     unsigned reg = adr & 0xff;
@@ -54,15 +62,20 @@ void __wrap_snes_cpuWrite(Snes *sn, uint32_t adr, uint8_t value) {
     assert(value == (mmc_writes < 3 ? 0 : 0x80));
     mmc_writes++;
   }
+  if (watch_scratch && IsScratch(adr)) scratch_written |= 1u << (adr & 0xffff);
   __real_snes_cpuWrite(sn, adr, value);
 }
 
 // Cold reset only. No WRAM/SRAM fixture, reference copy or PC assignment.
 // The optional continuation uses the explicitly modeled modem above.
 int main(int argc, char **argv) {
-  assert(argc >= 5 && argc <= 7);
+  assert(argc >= 5 && argc <= 8);
   bool extend = argc >= 6;
-  bool first_nmi = argc == 7;
+  bool first_nmi = argc >= 7;
+  bool first_main = argc == 8;
+  assert(!first_main || !strcmp(argv[7], "main"));
+  assert(ZeldaAstBootFirstMain() == kAstBootInvalidPhase);
+  assert(ZeldaAstBootSecondNmi(0) == kAstBootInvalidPhase);
   uint16 input = first_nmi ? strtoul(argv[6], NULL, 16) : 0;
   assert(ZeldaAstBootFirstNmi(input) == kAstBootInvalidPhase);
   assert(!extend || !strcmp(argv[5], "idle") || !strcmp(argv[5], "unavailable"));
@@ -189,6 +202,73 @@ int main(int argc, char **argv) {
       assert(sn->ppu->forcedBlank && g_zenv.ppu->forcedBlank);
       assert(sn->ppu->brightness == g_zenv.ppu->brightness);
       printf("%u,%s,%04x,%u,%02x%04x,%04x,%u,%u,%u,%u,0,0,0,needs-first-main\n", week, argv[5],input,n,c->k,c->pc,minsp,raw,outside_stack,vraw,voutside);
+      if (first_main) {
+        uint16 native_stack_dma[8], reference_stack_dma[8];
+        memcpy(native_stack_dma, g_zenv.vram + 0xf8, sizeof(native_stack_dma));
+        memcpy(reference_stack_dma, sn->ppu->vram + 0xf8, sizeof(reference_stack_dma));
+        unsigned initial_vraw = vraw;
+        assert(ZeldaAstBootSecondNmi(0) == kAstBootInvalidPhase);
+        assert(ZeldaAstBootFirstMain() == kAstBootNeedsSecondNmi);
+        assert(ZeldaAstBootFirstMain() == kAstBootInvalidPhase);
+        for (unsigned phase = 0; phase < 2; phase++) {
+          if (phase) {
+            // Change input for the second interrupt, exercising fresh edges.
+            uint16 next = input ^ 0x0102, reversed = 0;
+            assert(ZeldaAstBootSecondNmi(next) == kAstBootNeedsSecondMain);
+            assert(ZeldaAstBootSecondNmi(next) == kAstBootInvalidPhase);
+            for (unsigned j = 0; j < 16; j++, next >>= 1)
+              reversed = (reversed << 1) | (next & 1);
+            sn->portAutoRead[0] = reversed;
+            c->nmiWanted = true;
+            watch_scratch = true;
+          }
+          n = 0; minsp = c->sp;
+          do {
+            assert(++n < 100000);
+            cpu_runOpcode(c);
+            while (sn->dma->dmaBusy) dma_doDma(sn->dma);
+            if (c->sp < minsp) minsp = c->sp;
+          } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
+          assert(n == (phase ? 212 : modem_available ? 80709 : 80924));
+          assert(ref_ram[0x10] == 0 && ref_ram[0x11] == 1 && ref_ram[0xb0] == 1);
+          assert(ref_ram[0x12] == phase && nmi_boolean == phase && !g_zenv.ast_reference_seeded);
+          raw = outside_stack = 0;
+          unsigned scratch = 0;
+          for (unsigned j = 0; j < 0x20000; j++) if (ref_ram[j] != g_ram[j]) {
+            raw++;
+            // Direct-page residue: relocated indirect intro dispatch pointer
+            // $00..02 and graphics conversion pointer $04..05. No other DP
+            // differences are accepted. Next consumer is audited below.
+            if (j <= 2 || j == 4 || j == 5) scratch |= 1u << j;
+            else if (j <= 0x1ee || j > 0x1ff) outside_stack++;
+          }
+          assert(raw == (phase ? 14 : 21) && !outside_stack);
+          assert(scratch == (phase ? 0x34 : 0x37));
+          // Only the already observed D3 stack DMA differences may remain.
+          assert(!memcmp(native_stack_dma, g_zenv.vram + 0xf8, sizeof(native_stack_dma)));
+          assert(!memcmp(reference_stack_dma, sn->ppu->vram + 0xf8, sizeof(reference_stack_dma)));
+          assert(!memcmp(sn->ppu->vram, g_zenv.vram, 0xf8 * 2));
+          assert(!memcmp(sn->ppu->vram + 0x100, g_zenv.vram + 0x100, (0x8000 - 0x100) * 2));
+          assert(!memcmp(sn->cart->ram, g_zenv.sram, 0x4000));
+          assert(!memcmp(sn->ppu->cgram, g_zenv.ppu->cgram, sizeof(sn->ppu->cgram)));
+          assert(!memcmp(sn->ppu->oam, g_zenv.ppu->oam, sizeof(sn->ppu->oam)));
+          assert(sn->ppu->forcedBlank && g_zenv.ppu->forcedBlank);
+          assert(sn->ppu->brightness == g_zenv.ppu->brightness);
+          printf("%u,%s,%04x,%u,%u,%02x%04x,%04x,%u,%02x,0,%u,0,0,0,0\n",
+                 week,argv[5],input,phase,n,c->k,c->pc,minsp,raw,scratch,initial_vraw);
+        }
+        // Reference-only scratch liveness audit, not another compared frame.
+        // All five differing direct-page bytes must be overwritten before
+        // any read during the following NMI/main prefix.
+        n = 0;
+        while ((scratch_written & 0x37) != 0x37) {
+          assert(++n < 100000);
+          cpu_runOpcode(c);
+          while (sn->dma->dmaBusy) dma_doDma(sn->dma);
+        }
+        assert(!(scratch_read_early & 0x37));
+        assert(!g_zenv.ast_intro_presentation_pending && !g_zenv.ast_intro_save_pending);
+      }
     }
   }
   snes_free(sn);

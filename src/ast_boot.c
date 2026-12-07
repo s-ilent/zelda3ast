@@ -8,7 +8,7 @@
 #include "nmi.h"
 
 static unsigned boot_week;
-static bool needs_detection, needs_first_nmi;
+static bool needs_detection, needs_first_nmi, needs_first_main, needs_second_nmi;
 
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -88,5 +88,29 @@ AstBootResult ZeldaAstBootFirstNmi(uint16 input) {
   // The first interrupt occurs before the first main-loop dispatch. Its
   // register and DMA paths are shared, with only the cold avatar source special.
   Interrupt_NMI_OriginalCold(input);
+  needs_first_main = true;
   return kAstBootNeedsFirstMain;
+}
+
+AstBootResult ZeldaAstBootFirstMain(void) {
+  if (!needs_first_main || !ZeldaAstOriginalCampaign())
+    return kAstBootInvalidPhase;
+  needs_first_main = false;
+  ZeldaAstBootRunFirstMain();
+  needs_second_nmi = true;
+  return kAstBootNeedsSecondNmi;
+}
+
+AstBootResult ZeldaAstBootSecondNmi(uint16 input) {
+  if (!needs_second_nmi || !ZeldaAstOriginalCampaign())
+    return kAstBootInvalidPhase;
+  needs_second_nmi = false;
+  // Intro_Init has disabled core uploads; ordinary NMI is now safe.
+  if (nmi_boolean || !nmi_disable_core_updates || submodule_index != 1 || subsubmodule_index != 1)
+    abort();
+  Interrupt_NMI(input);
+  // As in the first NMI, preserve the original controller scratch bytes.
+  g_ram[0] = joypad1L_last;
+  g_ram[1] = joypad1H_last;
+  return kAstBootNeedsSecondMain;
 }
