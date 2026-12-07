@@ -4,7 +4,10 @@
 #include "snes/snes.h"
 #include "src/ast_broadcast.h"
 #include <assert.h>
-static uint8_t ram[0x20000], native_ram[0x20000], rom[0x100000];
+#include "src/sprite.h"
+static uint8_t ram[0x20000], rom[0x100000];
+uint8 g_ram[0x20000];
+#define native_ram g_ram
 static unsigned stubpc, pc, minsp;
 static bool supported[4][2][16];
 static AstEventTables tables;
@@ -71,6 +74,8 @@ static void Compare(bool full) {
   if (full) {
     // Original activation uses direct-page pointers $02..05; native uses
     // extracted data. Only these and the actual CPU call stack are excluded.
+    if (!memcmp(ram, native_ram, 2) && !memcmp(ram + 6, native_ram + 6, minsp + 1 - 6) &&
+        !memcmp(ram + 0x200, native_ram + 0x200, sizeof(ram) - 0x200)) return;
     for (unsigned i = 0; i < sizeof(ram); i++) {
       if ((i >= 2 && i < 6) || (i > minsp && i <= 0x1ff)) continue;
       if (ram[i] != native_ram[i]) { fprintf(stderr, "WRAM %05x: %02x != %02x\n", i, ram[i], native_ram[i]); abort(); }
@@ -93,6 +98,7 @@ int main(int argc, char **argv) {
   assert(f && fread(rom, 1, sizeof(rom), f) == sizeof(rom) && fgetc(f) == EOF); fclose(f);
   assert(AstBroadcast_ExtractEventTables(rom, sizeof(rom), &tables));
   unsigned actual = atoi(argv[2]) - 1; assert(actual < 4);
+  assert(Sprite_ConfigureAst(rom, sizeof(rom), actual + 1, false));
   act_root = Word(0x808aad); update_root = Word(0x808aba);
   unsigned ht = BankWord(act_root + 0x4d), mt = BankWord(act_root + 7), dt = BankWord(act_root + 12), ut = BankWord(update_root + 7);
   unsigned cases = 0, rejected = 0; unsigned long long steps = 0;
@@ -151,6 +157,56 @@ int main(int argc, char **argv) {
         steps += Run(handlers[e][0][7], 16, true, 0, e); nn = 0; Compare(true); cases++;
       }
   printf("stage_boundaries,%u,%llu\n", cases, steps);
+  static const unsigned fairy_modules[] = {3,5,7,0,4,12,22};
+  static const unsigned fairy_counts[] = {0,1,300};
+  static const unsigned fairy_active[] = {1,2,0x55ff,0x5502};
+  cases = 0; steps = 0; unsigned spawns = 0;
+  for (unsigned e = 0; e < 4; e++) for (unsigned mi = 0; mi < 7; mi++)
+    for (unsigned sl = 0; sl <= 16; sl++) for (unsigned gr = 0; gr <= 30; gr++) {
+      Init(e, 25, 0);
+      for (unsigned i = 0xb00; i < 0xf80; i++) ram[i] = (i * 17 + sl + gr) & 255;
+      for (unsigned i = 0x1f800; i < 0x1fa60; i++) ram[i] = (i * 13 + sl + gr) & 255;
+      for (unsigned i = 0; i < 16; i++) ram[0xdd0+i] = i == sl ? 0 : 9;
+      for (unsigned i = 0; i < 30; i++) ram[0x1f800+i] = i == gr ? 0 : 1;
+      ram[0x10] = fairy_modules[mi]; ram[0x1b] = (sl + gr) & 1;
+      ram[0xee] = sl & 1; Put(ram, 0xe2, sl & 1 ? 0xffe0 : 0x1280);
+      Put(ram, 0xe8, gr & 1 ? 0xffd0 : 0x23e0);
+      Put(ram, 0x1e38, fairy_counts[(sl+gr)%3]);
+      Put(ram, 0x1e58, fairy_active[(sl+gr)%4]);
+      memcpy(native_ram, ram, sizeof(ram));
+      assert(AstBroadcast_NativeEvent(native_ram, 3, false, &tables));
+      steps += Run(handlers[e][0][3], 24, true, 0, e); nn = 0; Compare(true);
+      assert(!memcmp(ram, native_ram, 9));
+      if (sl < 16 && mi < 3 && !fairy_counts[(sl+gr)%3]) {
+        assert(native_ram[0xdd0+sl] == 9 && native_ram[0xe20+sl] == 0xe3);
+        unsigned k = gr < 30 ? gr : 0;
+        assert(native_ram[0x1f800+k] == 10 && !native_ram[0x1f968+k]); spawns++;
+      }
+      cases++;
+    }
+  printf("fairy_branches,%u,%llu,spawns=%u\n", cases, steps, spawns);
+  cases = 0; steps = 0;
+  for (unsigned e = 0; e < 4; e++) {
+    memset(ram, 0, sizeof(ram)); Put(ram, 0x2b2, e*2); ram[0x10] = 5;
+    Put(ram, 0x1e58, 1); memset(ram+0xdd0, 9, 16);
+    memcpy(native_ram, ram, sizeof(ram));
+    unsigned sequence_minsp = 0x1ff;
+    for (unsigned i = 0; i < 305; i++) {
+      if (i == 1 || i == 301) ram[0xdd0+15-(i==301)] = native_ram[0xdd0+15-(i==301)] = 0;
+      steps += Run(update_root, 0, false, 0, e); nn = 0;
+      // Stack writes from earlier calls remain in RAM. Track their actual
+      // lowest address for this consecutive fixture, without copying state.
+      if (minsp < sequence_minsp) sequence_minsp = minsp;
+      minsp = sequence_minsp;
+      assert(AstBroadcast_UpdateEvents(native_ram, TestHandler, NULL)); Compare(true);
+      if (i == 0) assert(Get(native_ram, 0x1e58) == 1 && !Get(native_ram, 0x1e38));
+      if (i == 1) assert(Get(native_ram, 0x1e58) == 2 && Get(native_ram, 0x1e38) == 300);
+      if (i == 301) assert(!Get(native_ram, 0x1e58) && Get(native_ram, 0x1e38) == 256);
+      cases++;
+    }
+  }
+  printf("fairy_sequence,%u,%llu\n", cases, steps);
+
   cases = 0; steps = 0;
   for (unsigned e = 0; e < 4; e++) for (unsigned m = 0; m < 60; m++) for (unsigned p = 0; p < 8; p++) {
     Init(e, m, p); steps += Run(act_root, 0, false, 1, e); nn = 0;
