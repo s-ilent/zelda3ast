@@ -53,10 +53,10 @@ with tempfile.TemporaryDirectory() as tmp:
         rows=list(csv.DictReader(r.stdout.splitlines()));assert len(rows)==(248 if w else 304)
         assert all(all(x[k]=='0' for k in ('wram_outside_stack','vram','cgram','oam')) for x in rows);routine.extend(rows)
         if not w:continue
-        r=run([str(t/'original_overworld_map_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=120)
+        r=run([str(t/'original_overworld_map_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
         mr=list(csv.DictReader(r.stdout.splitlines()))
-        assert len(mr)==2562
-        assert {stage:sum(x['stage']==stage for x in mr) for stage in ('one','four','tilemap','upload','screen','screen_upload','overlay','overlay_upload','chain_screen','chain_upload')}=={'one':128,'four':98,'tilemap':98,'upload':98,'screen':392,'screen_upload':392,'overlay':384,'overlay_upload':384,'chain_screen':294,'chain_upload':294}
+        assert len(mr)==8082
+        assert {stage:sum(x['stage']==stage for x in mr) for stage in ('one','four','tilemap','upload','event','screen','screen_upload','overlay','overlay_upload','chain_screen','chain_upload','spotlight')}=={'one':128,'four':98,'tilemap':98,'upload':98,'event':128,'screen':784,'screen_upload':784,'overlay':384,'overlay_upload':384,'chain_screen':294,'chain_upload':294,'spotlight':4608}
         assert all(all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in mr)
         maps.extend(mr)
         r=run([str(t/'original_overworld_properties_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)

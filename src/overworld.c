@@ -911,6 +911,48 @@ static uint8 ast_ow_map32[4][0x4000];
 static unsigned ast_ow_map32_size;
 static uint8 ast_ow_map_small[64];
 static uint16 ast_ow_blank, ast_ow_special33, ast_ow_door[4], ast_ow_bomb_pos[64];
+// $9C:C348 dispatches constant Map16 edits. Extract only this bounded
+// static data pattern at configuration; gameplay consumes tile pairs, not code.
+typedef struct AstOwOverlayTile { uint16 pos, tile; } AstOwOverlayTile;
+static AstOwOverlayTile ast_ow_event_tiles[64][128];
+static uint8 ast_ow_event_count[64];
+
+static bool AstOwExtractEventTiles(const uint8 *rom) {
+  if (memcmp(AstOwPtr(rom, 0x9cc348),
+             "\x8b\xa9\x7e\x48\xab\xc2\x30\xa5\x8a\x0a\xaa\xfc\x5a\xc3\xe2\x30\xab\x6b", 18)) return false;
+  for (unsigned sc = 0; sc < 64; sc++) {
+    unsigned pc = AstOwWord(rom, 0x9cc35a + sc * 2), n = 0;
+    unsigned tile = 0xffff, offset = 0xffff;
+    bool done = false;
+    for (unsigned records = 0; records < 512; records++) {
+      if (pc < 0xc45a || pc > 0xc75a) return false;
+      const uint8 *p = AstOwPtr(rom, 0x9c0000 | pc);
+      unsigned operand = p[1] | (p[2] << 8);
+      switch (*p) {
+      case 0x60: done = true; break; // end of constant edit list
+      case 0xa9: tile = operand; pc += 3; break;
+      case 0xa2: offset = operand; pc += 3; break;
+      case 0x1a: if (tile >= 4095) return false; tile++; pc++; break;
+      case 0x80: pc = (unsigned)((int)pc + 2 + (int8)p[1]); break;
+      case 0x4c: pc = operand; break;
+      case 0x8d: case 0x9d: {
+        unsigned pos = operand + (*p == 0x9d ? offset : 0);
+        if (pos < 0x2000 || pos >= 0x4000 || (pos & 1) ||
+            tile >= 4096 || n >= countof(ast_ow_event_tiles[sc])) return false;
+        ast_ow_event_tiles[sc][n++] = (AstOwOverlayTile){(pos - 0x2000) >> 1, tile};
+        pc += 3;
+        break;
+      }
+      default: return false; // not a recognized constant edit pattern
+      }
+      if (done) break;
+    }
+    if (!done) return false;
+    ast_ow_event_count[sc] = n;
+  }
+  return true;
+}
+
 
 static unsigned AstOwLong(const uint8 *rom, unsigned a) {
   return AstOwWord(rom, a) | ((unsigned)*AstOwPtr(rom, a + 2) << 16);
@@ -994,7 +1036,7 @@ static bool AstOwConfigureMaps(const uint8 *rom) {
     if (ast_ow_map_small[i] > 1 || ast_ow_bomb_pos[i] >= 0x1ffe || (ast_ow_bomb_pos[i] & 1)) return false;
   }
   ast_ow_map32_size = len;
-  return true;
+  return AstOwExtractEventTiles(rom);
 }
 
 bool ZeldaConfigureAstOverworldExits(const uint8 *rom, size_t size) {
@@ -2366,8 +2408,8 @@ void Module08_02_LoadAndAdvance() {  // 82edb9
 void Overworld_DrawQuadrantsAndOverlays() {  // 82eec5
   if (ZeldaAstOriginalCampaign()) {
     unsigned sc = overworld_screen_index;
-    if (!ast_ow_ready || sc >= 64 || (save_ow_event_info[sc] & 0x20))
-      Die("AST event overlay not ported");
+    if (!ast_ow_ready || sc >= 64)
+      Die("AST special screen not ported");
     uint16 pos = ow_entrance_value;
     if (pos && pos != 0xffff && ((pos & 1) || (!(pos & 0x8000) && pos >= 0x1ffe) ||
         (pos & 0x1fff) >= 0x1ffe || num_memorized_tiles > 0x1fc || (num_memorized_tiles & 1)))
@@ -2384,6 +2426,7 @@ void Overworld_DrawQuadrantsAndOverlays() {  // 82eec5
       ow_entrance_value = 0;
     }
     if (sc == 0x33) dung_bg2[340] = ast_ow_special33;
+    if (save_ow_event_info[sc] & 0x20) Overworld_LoadEventOverlay();
     if (save_ow_event_info[sc] & 2) {
       unsigned p = ast_ow_bomb_pos[sc] >> 1;
       dung_bg2[p] = ast_ow_door[2]; dung_bg2[p+1] = ast_ow_door[3];
@@ -3211,6 +3254,15 @@ void Overworld_DwDeathMountainPaletteAnimation() {  // 8ef582
 }
 
 void Overworld_LoadEventOverlay() {  // 8ef652
+  if (ZeldaAstOriginalCampaign()) {
+    unsigned sc = overworld_screen_index;
+    if (!ast_ow_ready || sc >= 64) Die("AST special event overlay not ported");
+    for (unsigned i = 0; i < ast_ow_event_count[sc]; i++) {
+      const AstOwOverlayTile *t = &ast_ow_event_tiles[sc][i];
+      dung_bg2[t->pos] = t->tile;
+    }
+    return;
+  }
   int x;
   uint16 *dst = dung_bg2;
   switch (overworld_screen_index) {
