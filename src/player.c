@@ -2227,8 +2227,20 @@ void HandleSwordSfxAndBeam() {  // 879c66
   button_b_frames = 0;
   link_spin_attack_step_counter = 0;
 
-  uint8 health = link_health_capacity - 4;
-  if (health < link_health_current && ((link_sword_type + 1) & 0xfe) && link_sword_type >= 2) {
+  bool beam;
+  if (ZeldaAstOriginalCampaign()) {
+    // Original AST keeps health two bytes later and checks the saved sword
+    // override while temporary equipment is active. The episode-three event
+    // can enable beams regardless of health or sword level.
+    uint8 health = g_ram[0xf36e] - 4;
+    uint8 saved_sword = g_ram[0xf422];
+    beam = (g_ram[0x2b2] == 4 && g_ram[0x1e00]) ||
+           (health < g_ram[0xf36f] && (saved_sword ? saved_sword == 4 : link_sword_type == 4));
+  } else {
+    uint8 health = link_health_capacity - 4;
+    beam = health < link_health_current && ((link_sword_type + 1) & 0xfe) && link_sword_type >= 2;
+  }
+  if (beam) {
     int i = 4;
     while (ancilla_type[i] != 0x31) {
       if (--i < 0) {
