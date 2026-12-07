@@ -153,6 +153,8 @@ def main():
                         if len(actual) != 18 or actual[-4:] != [*expected_save, *expected_world]:
                             raise RuntimeError(f'week {w}/{modem}/{identity}/{mode}: unexpected save/world result: {actual[-4:]}')
                         world_rows.extend(f'{mode},{row}' for row in expected_world)
+                        if modem == 'idle' and identity == 1 and w == 1 and mode == 'fresh':
+                            shutil.copyfile(dst, t / 'io-control.sram')
                         b = dst.read_bytes()
                         assert len(b) == 0x4000
                         mask = 4 if identity == 1 else 0x40
@@ -163,6 +165,15 @@ def main():
                     if w == 1:
                         shutil.copyfile(fresh, carry)
                     prior = carry
+        # Exercise real host save IO with two independent native-generated saves.
+        # Fault injection wraps POSIX calls; no change to engine or reference state.
+        save_test = t / 'save_io_test'
+        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I.',
+                        str(here / 'ast_save_io_test.c'), 'src/ast_save.c',
+                        '-Wl,--wrap=write,--wrap=fsync,--wrap=rename', '-o', str(save_test)], cwd=src, check=True)
+        fault_dir = t / 'save-io-faults'
+        fault_dir.mkdir()
+        subprocess.run([str(save_test), str(t / 'io-control.sram'), str(carry), str(fault_dir)], check=True)
         (out / 'original-world-boot.csv').write_text(
             'scenario,week,modem,input_hex,identity,avatar,phase,steps,reference_pc,min_sp,wram_raw,dp_diff_mask_hex,'
             'decomp_diff_mask_hex,room_scratch_mask_hex,stack_diff_bytes,wram_outside_scratch_stack,vram_raw_words,'

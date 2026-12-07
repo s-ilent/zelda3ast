@@ -2,6 +2,7 @@
 #include "compare_probe.c"
 #undef main
 #include "src/ast_boot.h"
+#include "src/ast_save.h"
 #include "snes/ppu.h"
 #include "snes/dma.h"
 #include "snes/apu.h"
@@ -100,9 +101,7 @@ int main(int argc, char **argv) {
   unsigned identity = save ? atoi(argv[8]) : 0, avatar = save ? atoi(argv[9]) : 0;
   uint8 initial_sram[0x4000] = {0};
   if (save && strcmp(argv[10], "fresh")) {
-    size_t len; uint8 *b = ReadWholeFile(argv[10], &len);
-    assert(b && len == sizeof(initial_sram));
-    memcpy(initial_sram, b, len); free(b);
+    assert(AstSaveRead(argv[10], initial_sram) == kAstSaveOk);
   }
   bool extend = argc >= 6;
   bool first_nmi = argc >= 7;
@@ -519,8 +518,10 @@ int main(int argc, char **argv) {
             assert(!memcmp(sn->ppu->oam, g_zenv.ppu->oam, sizeof(sn->ppu->oam)));
             previous_scratch = dp | (decomp << 16);
           }
-          FILE *f = fopen(argv[11], "wb"); assert(f);
-          assert(fwrite(g_zenv.sram,1,0x4000,f)==0x4000); assert(!fclose(f));
+          assert(AstSaveWrite(argv[11], g_zenv.sram, g_zenv.sram_size) == kAstSaveOk);
+          uint8 disk_sram[kAstSaveSize];
+          assert(AstSaveRead(argv[11], disk_sram) == kAstSaveOk);
+          assert(!memcmp(disk_sram, g_zenv.sram, sizeof(disk_sram)));
           if (world) {
             // Finalization re-enables core graphics DMA before the animated
             // and two item source addresses are initialized. Observe the
