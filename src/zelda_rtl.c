@@ -1,4 +1,5 @@
 #include "zelda_rtl.h"
+#include "ast_broadcast.h"
 #include "messaging.h"
 #include "dungeon.h"
 #include "variables.h"
@@ -765,6 +766,11 @@ static void AstCampaignPreFrame(void) {
 }
 
 void ZeldaAstClockTick(void) {
+  if (ast_campaign.original) {
+    // No host broadcast transport yet. Preserve the original poll tail.
+    AstBroadcast_PollClock(g_ram, NULL);
+    return;
+  }
   // Restored standalone reference reports no broadcast packet. This is
   // the ordinary countdown tail of $80:F836 and $B8:8180, not BS-X I/O.
   uint16 ticks = AstCampaignGet(0x1fffa) - 1;
