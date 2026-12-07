@@ -12,6 +12,7 @@ from perturbation_audit import prepare as prepare_perturbation, execute as execu
 from restored_controls import execute as execute_restored
 from controller_replay import prepare as prepare_replay, execute as execute_replay
 from replay_scenarios import SCENARIOS, ROOM_EXIT
+from matching_control import instrument as instrument_matching, prepare_legacy_probe, install_recordings, execute as execute_matching
 from data_audit import AUDITS, BY_NAME as AUDIT_NAMES, execute as execute_audits
 from verification_integrity import read_csv, validate_exit_identities, validate_room_identities, validate_prefix_identities, failure_summary
 from pristine_control import export_upstream, install_headless_loader, extract_assets, first_trace_difference
@@ -21,9 +22,11 @@ if not __debug__:
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('corpus',type=Path,nargs='?')
 parser.add_argument('results',type=Path,nargs='?')
-parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay','audits'),default='full')
+parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay','audits','matching'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
+parser.add_argument('--chapter',action='append',type=int,choices=range(1,14),help='select upstream reference chapter(s); matching suite')
+parser.add_argument('--matching-frames',type=int,default=600,help='frames per chapter (0 = complete playthrough)')
 parser.add_argument('--replay-from',type=Path,help='private controller recording directory; requires replay suite')
 parser.add_argument('--scenario',choices=sorted(SCENARIOS),help='controller replay scenario (default: room-exit)')
 parser.add_argument('--list-scenarios',action='store_true')
@@ -47,8 +50,10 @@ if (args.suite=='probes') != bool(args.probe):parser.error('--probe requires --s
 if args.probe and len(set(args.probe))!=len(args.probe):parser.error('duplicate --probe')
 if args.audit and args.suite!='audits':parser.error('--audit requires audits suite')
 if args.audit and len(set(args.audit))!=len(args.audit):parser.error('duplicate --audit')
-if args.pristine_upstream and args.suite not in ('full','base','reference'):parser.error('--pristine-upstream requires full, base or reference')
-if args.suite=='reference' and not args.pristine_upstream:parser.error('reference suite requires --pristine-upstream')
+if args.pristine_upstream and args.suite not in ('full','base','reference','matching'):parser.error('--pristine-upstream requires full, base, reference or matching')
+if args.suite in ('reference','matching') and not args.pristine_upstream:parser.error('reference/matching suite requires --pristine-upstream')
+if (args.chapter or args.matching_frames!=600) and args.suite!='matching':parser.error('matching selection requires matching suite')
+if args.matching_frames<0 or (args.chapter and len(set(args.chapter))!=len(args.chapter)):parser.error('invalid matching selection')
 if args.scenario and args.suite!='replay':parser.error('--scenario requires replay suite')
 scenario=SCENARIOS[args.scenario] if args.scenario else ROOM_EXIT
 if args.replay_from and args.suite!='replay':parser.error('--replay-from requires replay suite')
@@ -144,7 +149,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with zipfile.ZipFile(corpus/'AST-PC-Corpus.zip') as z:
         us=z.read(next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc')))
         assert sha(us)==hashes['us'];report['validated_rom_sha256']['us']=sha(us);(src/'zelda3.sfc').write_bytes(us)
-        for w in (range(1,5) if args.suite not in ('base','reference','restored-controls') else ()):
+        for w in (range(1,5) if args.suite not in ('base','reference','restored-controls','matching') else ()):
             orig=z.read(next(n for n in z.namelist() if f'Dai-{w}-wa' in n and n.endswith('.bs')))
             supp=z.read(next(n for n in z.namelist() if f'(Week {w})' in n and n.endswith('.sfc')))
             assert sha(orig)==hashes[f'original_w{w}'] and sha(supp)==hashes[f'supplement_w{w}']
@@ -179,6 +184,13 @@ with tempfile.TemporaryDirectory() as tmp:
     replay_probe=t/'replay_probe.c'
     if args.suite=='replay':
         report['replay_instrumentation']=prepare_replay(replay_probe,here,scenario);save_report()
+    legacy_probe=here/'compare_probe.c'
+    if args.suite in ('full','base','matching'):
+        report['matching_instrumentation']={'candidate':instrument_matching(src)}
+        if args.suite in ('full','base'):
+            legacy_probe=t/'strict_compare_probe.c'
+            report['matching_instrumentation']['legacy_probe']=prepare_legacy_probe(here,legacy_probe)
+        save_report()
     objs=build_objects(src,t/'candidate-objects',common)
     if args.pristine_upstream:
         base=t/'pristine'
@@ -188,9 +200,19 @@ with tempfile.TemporaryDirectory() as tmp:
         report['pristine_upstream']['asset_pack_sha256']=sha(base_assets.read_bytes())
         report['pristine_upstream']['candidate_asset_pack_sha256']=sha(assets.read_bytes())
         flags=[f for f in common if f!='-DAST57_SCRATCH_AUDIT']
+        if args.suite in ('full','base','matching'):
+            report['matching_instrumentation']['upstream']=instrument_matching(base)
         base_objs=build_objects(base,t/'pristine-objects',flags)
-        run(flags+['-DBASELINE',str(here/'compare_probe.c')]+base_objs+['-Wl,--gc-sections','-lm','-o',str(t/'pristine_compare_probe')],cwd=base)
+        run(flags+['-DBASELINE',str(legacy_probe)]+base_objs+['-Wl,--gc-sections','-lm','-o',str(t/'pristine_compare_probe')],cwd=base)
         save_report()
+    if args.suite=='matching':
+        chapters=install_recordings(args.pristine_upstream.resolve(),(src,base))
+        report['matching_recordings']=chapters
+        for root,objects,opts,name in ((src,objs,common,'matching-candidate'),(base,base_objs,flags+['-DBASELINE'],'matching-upstream')):
+            run(opts+[str(here/'matching_probe.c')]+objects+['-Wl,--gc-sections','-lm','-o',str(t/name)],cwd=root)
+        results=execute_matching(t/'matching-candidate',t/'matching-upstream',src,base,assets,base_assets,chapters,args.matching_frames,args.chapter or list(range(1,14)),report,capture,save_report)
+        report['counts']=dict(chapters=len(results),matched_frames=sum(r['frames'] for r in results),complete_chapters=sum(r['complete'] for r in results))
+        report['status']='PASS';save_report();sys.exit(0)
     names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','compare_probe'),
            'base':('original_overworld_exit_probe','compare_probe'),
            'restored-controls':('compare_probe',),
@@ -199,7 +221,7 @@ with tempfile.TemporaryDirectory() as tmp:
            'replay':(scenario.probe,)}
     selected=names[args.suite] if args.suite in names else tuple(p.name for p in registered)
     for name in selected:
-        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else ['-I'+str(here),str(replay_probe)] if args.suite=='replay' else [str(here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(list(scenario.link_flags) if args.suite=='replay' else REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
+        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else ['-I'+str(here),str(replay_probe)] if args.suite=='replay' else [str(legacy_probe if name=='compare_probe' else here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(list(scenario.link_flags) if args.suite=='replay' else REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
     print('compiled',len(selected),'selected probes',flush=True)
     report['build_and_setup_seconds']=round(time.monotonic()-started,3)
     save_report()

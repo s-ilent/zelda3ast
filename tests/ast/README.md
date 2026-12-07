@@ -598,3 +598,80 @@ The original 11 audit files and engine sources are unchanged. Fresh E10
 full+pristine gate passed and all four legacy CSVs are byte-identical.
 Private audit output, including addresses and per-record hashes, stays
 outside Git. Do not upload ROMs or generated asset tables to GitHub.
+
+## Primary snesrev matching and upstream StateRecorder replays (E11)
+
+Native/reference matching is the primary correctness method. Prefer the
+existing snesrev CPU infrastructure, snapshot comparisons, engine frame
+dispatch and StateRecorder over developing a separate gameplay matcher
+or recording engine. Original AST routine/logical-frame probes are bounded
+development tests until the original broadcast reference is supported
+through the shared matcher. Replay fingerprints, data audits and memory
+diagnostics supplement matching; they never substitute for it.
+
+The existing full/base gate's ten ALTTP differential frames now require
+one successful invocation of the original frame matcher per frame.
+The temporary-build adapter counts successful post-comparisons and aborts
+immediately on the first pre/post mismatch, rather than taking the
+upstream interactive debugging retry/restore path. The normalization
+policy, WRAM/SRAM/VRAM comparator and native/reference advance operations
+are untouched. No tracked engine source is changed.
+
+```sh
+# First 600 recorded frames of all 13 upstream ALTTP chapters.
+python3 tests/ast/run_overworld_compare.py <private-corpus> <private-results> --suite matching --pristine-upstream <pinned-upstream-checkout>
+# Entire chapter 1; omit --chapter to run all complete chapters.
+python3 tests/ast/run_overworld_compare.py <private-corpus> <private-results> --suite matching --pristine-upstream <pinned-upstream-checkout> --chapter 1 --matching-frames 0
+```
+
+The matching suite obtains the 13 existing saves/ref recordings from the
+pinned upstream Git object, validates their headers, and hashes their
+contents. It uses the original SaveLoadSlot(kSaveLoad_Replay, ...) and
+ZeldaRunFrame path in both separately compiled engines. The headless
+adapter initializes the reference CPU to the standard ALTTP main-loop
+boundary $00:8034 after loading a non-reset chapter's base snapshot.
+Without this, a freshly initialized headless upstream emulator starts
+from reset and overwrites the loaded state (observed chapter 2 failure).
+This is explicit common-fixture initialization, not reference output
+synchronization after matching begins. Chapter 1 uses the existing reset
+path. StateRecorder's existing recorded host-input patches and ALTTP
+scheduler synchronization are retained; they are not original ROM outputs.
+The upstream ALTTP ROM adaptations and normalization remain in effect.
+
+A frame only counts if the callback actually completed its pre/post
+matching; feature-based bypass, premature replay termination, a mismatch
+or an incomplete sequence fails. The existing comparator checks normalized
+WRAM, SRAM and VRAM. The additional chapter trace compares frame count,
+observed reference PC, module/submodule and native WRAM digest against
+fresh upstream. It is not full raw-memory, CGRAM/OAM, pixel or audio parity.
+Do not generalize ALTTP's ROM patch set to original AST.
+
+### Private release verification
+
+```sh
+python3 tests/ast/run_release_verify.py <private-corpus> <private-results> --pristine-upstream <pinned-upstream-checkout> --jobs 4
+```
+
+The default runs the mandatory full gate with fresh pristine controls,
+then all 13 upstream matching chapter prefixes. Both must pass before
+the release report can pass. Add `--complete-chapters` for entire upstream
+chapter recordings (much longer). Add `--extended` to subsequently execute
+the complete historical registry, reference emulator, restored controls,
+data audits and both replay scenarios. Lifetime, perturbation and mutation
+experiments remain explicitly optional. Each stage has separate private
+logs/results; incomplete or failed stages cannot produce a successful
+release report. Source and test fingerprints are checked between compiled
+stages, not a guarantee against concurrent file edits; run on an isolated
+checkout. The audit stage is ROM-only. The full gate remains the required
+minimum integration check for every track.
+
+### Direction for original AST
+
+The existing engine's EmuInitializeAstReference currently accepts restored
+4 MiB ROMs, not the authoritative raw original broadcasts. Do not present
+its restored startup attachment as original AST matching. The next shared
+engine work should coordinate original-ROM reference initialization,
+supplemental PSRAM provenance and logical scheduling with A/C/D, then route
+supported original frames through the existing CPU infrastructure and
+native dispatcher. Preserve independent advancement and use original
+reference behavior, not restored executable convenience changes.
