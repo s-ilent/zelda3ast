@@ -1867,6 +1867,12 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   bool out_of_bounds = false;
   R0 = x;
   R2 = y - sprite_z[k];
+  // Original $86:D560 branches on X before loading Z into $04. Its
+  // off-screen path uses the existing dispatcher scratch word instead.
+  // Limit this adaptation to the verified original opening portal.
+  if (ZeldaAstOriginalCampaign() && ZeldaGetMainModule() == 16 && sprite_type[k] == 0x6c &&
+      (uint16)(x + 0x40) >= 0x170)
+    R2 = y - WORD(g_ram[4]);
   ret->flags = sprite_oam_flags[k] ^ sprite_obj_prio[k];
   ret->r4 = 0;
   int xt = (enhanced_features0 & kFeatures0_ExtendScreen64) ? 0x40 : 0;

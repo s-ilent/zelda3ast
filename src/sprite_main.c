@@ -3828,7 +3828,7 @@ void Sprite_SpawnPoofGarnish(int j) {  // 85ab9c
 }
 
 void Sprite_6C_MirrorPortal(int k) {  // 85af75
-  if (savegame_is_darkworld) {
+  if (ZeldaAstOriginalCampaign() ? g_ram[0xf3cc] : savegame_is_darkworld) {
     sprite_state[k] = 0;
   } else {
     if (BYTE(overworld_screen_index) >= 0x80)
@@ -8510,6 +8510,15 @@ static bool AstRunOpeningActor73(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  // Original $85:AD37: the ordinary opening iris has a single off-screen
+  // portal at (0,8). Portal activation/interaction is not enabled here.
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c && k == 15 &&
+      ZeldaGetMainModule() == 16 && !player_is_indoors && submodule_index <= 1 &&
+      Sprite_GetX(k) == 0 && Sprite_GetY(k) == 8 && !g_ram[0xf3cc] &&
+      (uint16)(cur_sprite_x - BG2HOFS_copy2 + 0x40) >= 0x170) {
+    Sprite_6C_MirrorPortal(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x73) {
     if (!AstRunOpeningActor73(k)) abort();
     return;

@@ -377,6 +377,21 @@ void Module_MainRouting() {  // 8080b5
     Module08_OverworldLoad();
     return;
   }
+  // Original ordinary opening iris for Weeks 1/2. Weeks 3/4 have other
+  // unverified active/initializing actors, and ordinary gameplay is separate.
+  if (ZeldaAstOriginalCampaign() && module == 16 && !player_is_indoors &&
+      submodule_index <= 1 && !subsubmodule_index && !g_ram[0xf3ce] &&
+      ((dungeon_room_index == 0x61 && overworld_screen_index == 0x1e) ||
+       (dungeon_room_index == 0x4e && overworld_screen_index == 0x18)) &&
+      sprite_state[15] == 9 && sprite_type[15] == 0x6c &&
+      Sprite_GetX(15) == 0 && Sprite_GetY(15) == 8) {
+    // Original $80:8139 dispatch loads $82:9B1A into $03-05. The
+    // original off-screen portal draw consumes the upper word at $04.
+    g_ram[3] = 0x1a;
+    WORD(g_ram[4]) = 0x829b;
+    Module10_SpotlightOpen();
+    return;
+  }
   // Original observed opening conversation messages only; other dialogue stays guarded.
   if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors &&
       (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
