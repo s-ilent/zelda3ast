@@ -62,6 +62,7 @@ typedef struct SpcPlayer {
   uint8 timer_cycles;
   Dsp *dsp;
   uint8 new_value_from_snes[4];
+  bool original_ast; // Set by original boot; not part of SPC RAM snapshot.
   uint8 port_to_snes[4];
   uint8 last_value_from_snes[4];
   uint8 counter_sf0c;
@@ -140,6 +141,29 @@ typedef struct SpcPlayer {
 SpcPlayer *SpcPlayer_Create();
 void SpcPlayer_GenerateSamples(SpcPlayer *p);
 void SpcPlayer_Initialize(SpcPlayer *p);
+// Original cold boot upload (nine blocks plus entry word). Extract from an
+// authenticated original ROM; do not use an ALTTP/restoration substitute.
+typedef struct AstStartupSpcBank {
+  uint8 stream[54078];
+} AstStartupSpcBank;
+bool SpcPlayer_ExtractAstStartupBank(const uint8 *rom, size_t size, AstStartupSpcBank *bank);
+void SpcPlayer_InitializeAst(SpcPlayer *p, const AstStartupSpcBank *bank);
+// Exact, structurally checked original AST upload stream (4 + 45 + 4).
+// Caller must authenticate the original ROM revision separately.
+typedef struct AstOverworldSpcBank {
+  uint8 stream[53];
+} AstOverworldSpcBank;
+bool SpcPlayer_ExtractAstOverworldBank(const uint8 *rom, size_t size,
+                                       AstOverworldSpcBank *bank);
+// Full original runtime transfers; auxiliary wrapper has no verified caller.
+typedef struct AstDungeonSpcBank { uint8 stream[12759]; } AstDungeonSpcBank;
+typedef struct AstAuxiliarySpcBank { uint8 stream[8356]; } AstAuxiliarySpcBank;
+bool SpcPlayer_ExtractAstDungeonBank(const uint8 *rom, size_t size, AstDungeonSpcBank *bank);
+bool SpcPlayer_ExtractAstAuxiliaryBank(const uint8 *rom, size_t size, AstAuxiliarySpcBank *bank);
+// Only call with a structurally validated original runtime stream.
+void SpcPlayer_UploadAstRuntimeBank(SpcPlayer *p, const uint8_t *stream);
 void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data);
+// Complete the original outdoor upload command through the subsequent port-0 read.
+void SpcPlayer_UploadAstOverworldBank(SpcPlayer *p, const AstOverworldSpcBank *bank);
 void SpcPlayer_CopyVariablesFromRam(SpcPlayer *p);
 void SpcPlayer_CopyVariablesToRam(SpcPlayer *p);

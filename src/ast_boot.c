@@ -1,5 +1,6 @@
 #include "ast_boot.h"
 #include "ast_rom.h"
+#include "audio.h"
 #include "assets.h"
 #include "dungeon.h"
 #include "sprite.h"
@@ -14,7 +15,7 @@ static AstBootResult boot_phase = kAstBootInvalidPhase;
 // The original caller retains this entrance until the SPC call returns.
 static uint8 world_previous_entrance;
 static bool world_temporary_entrance;
-static bool persistent_input_ready;
+static bool persistent_input_ready, platform_spc_ready;
 
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -105,6 +106,14 @@ AstBootResult ZeldaAstBootSetPersistentInput(const uint8 *sram, size_t size,
   return kAstBootNeedsBsxDetection;
 }
 
+AstBootResult ZeldaAstBootInitializePlatformSpc(void) {
+  if (boot_phase != kAstBootNeedsBsxDetection || !ZeldaAstOriginalCampaign() || platform_spc_ready)
+    return kAstBootInvalidPhase;
+  ZeldaAstInitializeSpc();
+  platform_spc_ready = true;
+  return boot_phase;
+}
+
 // The original dispatcher and NMI remain shared with normal gameplay. The
 // startup phase records which operation may run next, not a second engine.
 AstBootResult ZeldaAstBootGetPhase(void) { return boot_phase; }
@@ -164,8 +173,12 @@ AstBootResult ZeldaAstBootAdvance(AstBootResult expected, uint16 input) {
   case kAstBootNeedsWorldMain:
     ZeldaAstBootRunWorldMainPrefix(&world_previous_entrance, &world_temporary_entrance);
     return boot_phase = kAstBootNeedsWorldAudio;
+  case kAstBootNeedsWorldAudio:
+    if (!platform_spc_ready) return kAstBootInvalidPhase;
+    ZeldaAstBootFinishWorldMain(world_previous_entrance, world_temporary_entrance);
+    return boot_phase = kAstBootNeedsLandingNmi;
   default:
-    // Detection, errors and the pending audio transaction are not frames.
+    // Detection, errors and the unverified landing sequence are not frames.
     return kAstBootInvalidPhase;
   }
 }

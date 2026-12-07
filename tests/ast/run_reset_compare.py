@@ -216,6 +216,7 @@ def main():
         # chain carries its own save through all four episodes.
         save_rows = []
         world_rows = []
+        platform_rows = []
         for modem in ('idle', 'unavailable'):
             for identity, avatar, input_hex in ((1, 0, '0000'), (7, 1, '0102')):
                 prior = None
@@ -263,6 +264,22 @@ def main():
                         if len(actual) != 18 or actual[-4:] != [*expected_save, *expected_world]:
                             raise RuntimeError(f'week {w}/{modem}/{identity}/{mode}: unexpected save/world result: {actual[-4:]}')
                         world_rows.extend(f'{mode},{row}' for row in expected_world)
+                        # Additional explicitly modeled platform APU. Keep every
+                        # previous comparison, accounting only for the original
+                        # APU acknowledgement branch (four fewer NMI opcodes).
+                        platform_dst = t / 'platform.sram'
+                        platform = subprocess.check_output(args + [str(inp), str(platform_dst), 'world', 'platform-spc'],
+                                                           text=True, timeout=30).splitlines()
+                        prior_rows = [row.split(',') for row in actual]
+                        for row_index, step_column in [(2,3),(4,4),(6,4),(8,4),(10,4),(12,4),(14,6),(16,6)]:
+                            row = prior_rows[row_index]
+                            row[step_column] = str(int(row[step_column]) - 4)
+                        expected_platform = [','.join(row) for row in prior_rows]
+                        final = f'audio,{w},197875,01ef,{39 if w==1 else 37},5f78,2f,07,{21 if w==1 else 19},25511'
+                        if platform != [*expected_platform, final]:
+                            raise RuntimeError(f'week {w}/{modem}/{identity}/{mode}: unexpected platform SPC result: {platform}')
+                        assert platform_dst.read_bytes() == dst.read_bytes()
+                        platform_rows.append(f'{mode},{prefix},' + ','.join(final.split(',')[2:]))
                         if modem == 'idle' and identity == 1 and w == 1 and mode == 'fresh':
                             shutil.copyfile(dst, t / 'io-control.sram')
                         b = dst.read_bytes()
@@ -286,6 +303,11 @@ def main():
         fault_dir = t / 'save-io-faults'
         fault_dir.mkdir()
         subprocess.run([str(save_test), str(t / 'io-control.sram'), str(carry), str(fault_dir)], check=True)
+        (out / 'original-world-audio-boot.csv').write_text(
+            'scenario,week,modem,input_hex,identity,avatar,steps,min_sp,wram_raw,dp_diff_mask_hex,'
+            'decomp_diff_mask_hex,room_scratch_mask_hex,stack_diff_bytes,apu_port_writes\n'
+            + '\n'.join(platform_rows) + '\n')
+        print(f'{len(platform_rows)} modeled platform-SPC world main returns passed', flush=True)
         (out / 'original-world-boot.csv').write_text(
             'scenario,week,modem,input_hex,identity,avatar,phase,steps,reference_pc,min_sp,wram_raw,dp_diff_mask_hex,'
             'decomp_diff_mask_hex,room_scratch_mask_hex,stack_diff_bytes,wram_outside_scratch_stack,vram_raw_words,'

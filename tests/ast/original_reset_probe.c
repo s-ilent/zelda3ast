@@ -6,12 +6,33 @@
 #include "snes/ppu.h"
 #include "snes/dma.h"
 #include "snes/apu.h"
+#include "src/spc_player.h"
+#include "src/audio.h"
 
 // Test-only device model: independent register readback and an idle stream.
 // No BIOS or packet payload is supplied. Model an unavailable modem by
 // returning zero for test-register reads. Do not use the open bus as evidence.
 static bool modem_available, watch_scratch;
 static const uint8 *world_supplement;
+// Synthetic per-bus-access cadence only during synchronous transfer. Between
+// transactions both logical boot paths leave audio time frozen.
+static bool audio_bus, audio_transfer, audio_entered, audio_finished;
+static unsigned audio_writes;
+static DspRegWriteHistory reference_history;
+static void AudioTick(Snes *sn) {
+  if (!audio_bus) return;
+  Apu *a = sn->apu;
+  if (audio_transfer && !a->cpuCyclesLeft) {
+    if (!audio_entered && a->spc->pc == 0x0a01) {
+      audio_entered = true;
+      a->hist.count = 0;
+    } else if (audio_entered && !audio_finished && a->spc->pc == 0x08ca) {
+      audio_finished = true;
+      reference_history = a->hist;
+    }
+  }
+  apu_cycle(a);
+}
 static unsigned scratch_written, scratch_read_early;
 static unsigned ScratchBit(uint32_t adr) {
   unsigned off = adr & 0xffff;
@@ -28,6 +49,7 @@ static bool IsModemRegister(uint32_t adr) {
   return ((adr >> 16) & 0x7f) < 0x40 && (adr & 0xffff) >= 0x2188 && (adr & 0xffff) <= 0x219f;
 }
 uint8_t __wrap_snes_cpuRead(Snes *sn, uint32_t adr) {
+  AudioTick(sn);
   if (watch_scratch) {
     unsigned bit = ScratchBit(adr);
     if (!(scratch_written & bit)) scratch_read_early |= bit;
@@ -47,6 +69,8 @@ uint8_t __wrap_snes_cpuRead(Snes *sn, uint32_t adr) {
   return value;
 }
 void __wrap_snes_cpuWrite(Snes *sn, uint32_t adr, uint8_t value) {
+  AudioTick(sn);
+  if (audio_bus && ((adr >> 16) & 0x7f) < 0x40 && (adr & 0xffff) >= 0x2140 && (adr & 0xffff) <= 0x2143) audio_writes++;
   if (IsModemRegister(adr)) {
     unsigned reg = adr & 0xff;
     switch (reg) {
@@ -99,12 +123,42 @@ static void RunColdOpcode(Cpu *c) {
   cpu_runOpcode(c);
 }
 
+// Independently construct the chosen platform APU input using the actual
+// original driver upload on a separate reference CPU, through real IPL.
+// No cartridge CPU/WRAM/PPU state from this synthetic caller is transferred.
+static void PreparePlatformSpc(Snes *target, uint8 *original, size_t size) {
+  uint8 platform_ram[0x20000];
+  Snes *platform = snes_init(platform_ram);
+  cart_load(platform->cart, 1, original, size, 0x4000);
+  snes_reset(platform, true);
+  Cpu *c = platform->cpu;
+  c->k = c->db = 0x80; c->pc = 0x894d;
+  c->e = false; c->mf = c->xf = c->i = true;
+  c->sp = 0x1fd; platform_ram[0x1fe] = 0xff; platform_ram[0x1ff] = 0x7f;
+  audio_bus = true;
+  unsigned n = 0;
+  while (c->k != 0x80 || c->pc != 0x8000) {
+    assert(++n < 5000000); cpu_runOpcode(c);
+  }
+  for (n = 0; platform->apu->romReadable || platform->apu->spc->pc != 0x0873 || platform->apu->cpuCyclesLeft; n++) {
+    assert(n < 100000); apu_cycle(platform->apu);
+  }
+  audio_bus = false;
+  Apu *empty = target->apu;
+  target->apu = platform->apu;
+  platform->apu = empty;
+  snes_free(platform);
+}
+
 // Cold reset only. Optional raw persistent SRAM; no WRAM fixture or PC assignment.
 // The optional continuation uses the explicitly modeled modem above.
 int main(int argc, char **argv) {
-  assert((argc >= 5 && argc <= 8) || argc == 12 || argc == 13);
+  assert((argc >= 5 && argc <= 8) || argc == 12 || argc == 13 || argc == 14);
+  bool audio = argc == 14;
+  assert(!audio || !strcmp(argv[13], "platform-spc"));
+  assert(ZeldaAstBootInitializePlatformSpc() == kAstBootInvalidPhase);
   bool save = argc >= 12;
-  bool world = argc == 13;
+  bool world = argc >= 13;
   assert(!world || !strcmp(argv[12], "world"));
   assert(ZeldaAstBootGetPhase() == kAstBootInvalidPhase);
   assert(ZeldaAstBootAdvance(kAstBootInvalidPhase, 0) == kAstBootInvalidPhase);
@@ -172,6 +226,22 @@ int main(int argc, char **argv) {
   cart_load(sn->cart, 1, original, os, 0x4000);
   snes_reset(sn, true);
   if (save) memcpy(sn->cart->ram, initial_sram, sizeof(initial_sram));
+  if (audio) {
+    assert(ZeldaAstBootInitializePlatformSpc() == kAstBootNeedsBsxDetection);
+    assert(ZeldaAstBootInitializePlatformSpc() == kAstBootInvalidPhase);
+    PreparePlatformSpc(sn, original, os);
+    // At the first original driver timer wait, the IPL's last output
+    // port values are still visible. This is a modeled frozen cadence,
+    // not a claim that those ports stay unchanged in real hardware time.
+    assert(sn->apu->outPorts[0] == 0x8b && sn->apu->outPorts[1] == 0xbb && !sn->apu->outPorts[2] && !sn->apu->outPorts[3]);
+    assert(!memcmp(sn->apu->dsp->ram, g_zenv.player->dsp->ram, 0x80));
+    assert(g_zenv.player->original_ast);
+    SpcPlayer_CopyVariablesToRam(g_zenv.player);
+    for (unsigned j = 0; j < 0x10000; j++) {
+      if (j == 0xf1 || j == 0xf2 || j == 0xf4 || j == 0xf5 || j == 0xfa || (j >= 0x1cc && j <= 0x1cf)) continue;
+      assert(g_zenv.player->ram[j] == sn->apu->ram[j]);
+    }
+  }
   Cpu *c = sn->cpu;
   assert(c->k == 0 && c->pc == 0xffa5);
   unsigned steps = 0;
@@ -263,6 +333,7 @@ int main(int argc, char **argv) {
         // has no CPU stack; do not synthesize those bytes or mask other VRAM.
         if (i < 0xf8 || i > 0xff) { voutside++; fprintf(stderr,"VRAM %04x %04x %04x\n",i,g_zenv.vram[i],sn->ppu->vram[i]); }
       }
+      assert(n == (audio ? 306 : 310));
       fprintf(stderr,"NMI n=%u minsp=%04x raw=%u out=%u vraw=%u vout=%u\n",n,minsp,raw,outside_stack,vraw,voutside);
       assert(!outside_stack && !voutside);
       assert(!memcmp(sn->cart->ram, g_zenv.sram, 0x4000));
@@ -298,7 +369,7 @@ int main(int argc, char **argv) {
             while (sn->dma->dmaBusy) dma_doDma(sn->dma);
             if (c->sp < minsp) minsp = c->sp;
           } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
-          assert(n == (phase ? 212 : modem_available ? 80709 : 80924));
+          assert(n == (phase ? (audio ? 208 : 212) : modem_available ? 80709 : 80924));
           assert(ref_ram[0x10] == 0 && ref_ram[0x11] == 1 && ref_ram[0xb0] == 1);
           assert(ref_ram[0x12] == phase && nmi_boolean == phase && !g_zenv.ast_reference_seeded);
           raw = outside_stack = 0;
@@ -361,7 +432,7 @@ int main(int argc, char **argv) {
           } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
           unsigned expected_steps = stage == 0 ? (modem_available ? 460817 : 460824) :
                                     stage == 1 ? 185 : (modem_available ? 1025028 : 1025035);
-          assert(n == expected_steps);
+          assert(n == expected_steps - (audio && stage == 1 ? 4 : 0));
           assert(minsp == (stage == 0 ? 0x1f5 : stage == 1 ? 0x1ee : 0x1f3));
           assert(ref_ram[0x10] == 0 && ref_ram[0x11] == 1 && ref_ram[0xb0] == (stage == 2 ? 3 : 2));
           assert(ref_ram[0x12] == (stage == 1) && nmi_boolean == (stage == 1));
@@ -443,7 +514,7 @@ int main(int argc, char **argv) {
           unsigned item_mask = week == 1 ? 0x37 : 0x3f;
           unsigned decomp_masks[] = {0,item_mask,item_mask,0x2f,0x2f,0x20};
           unsigned written_masks[] = {input ? 3 : 0,0x412c,3,(item_mask << 16) | 0x3c,3,0xf0034};
-          assert(n == counts[stage] && minsp == sp[stage]);
+          assert(n == counts[stage] - (audio && irq ? 4 : 0) && minsp == sp[stage]);
           assert(raw == raw_counts[stage] && dp == dp_masks[stage] && decomp == decomp_masks[stage] && !outside_stack);
           assert(!(scratch_read_early & previous_scratch));
           assert((scratch_written & previous_scratch) == written_masks[stage]);
@@ -564,7 +635,7 @@ int main(int argc, char **argv) {
                 assert(ZeldaAstBootAdvance(kAstBootNeedsWorldMain, 0) == kAstBootNeedsWorldAudio);
                 assert(ZeldaAstBootAdvance(kAstBootNeedsWorldMain, 0) == kAstBootInvalidPhase);
                 assert(ZeldaAstBootGetPhase() == kAstBootNeedsWorldAudio);
-                assert(ZeldaAstBootAdvance(kAstBootNeedsWorldAudio, input) == kAstBootInvalidPhase);
+                if (!audio) assert(ZeldaAstBootAdvance(kAstBootNeedsWorldAudio, input) == kAstBootInvalidPhase);
                 assert(ZeldaAstBootGetPhase() == kAstBootNeedsWorldAudio);
               }
               n = 0; minsp = c->sp;
@@ -592,7 +663,7 @@ int main(int argc, char **argv) {
               } while (phase ? !(c->k == 0x82 && c->pc == 0x8392) : !(c->k == 0x80 && c->pc == 0x8088 && c->sp == 0x1ff));
               static const unsigned main_steps[] = {891431,890958,896428,899685};
               static const unsigned rooms[] = {0x61,0x4e,0x60,0x0e};
-              assert(n == (phase ? main_steps[week - 1] + (modem_available ? 0 : 320) : 307));
+              assert(n == (phase ? main_steps[week - 1] + (modem_available ? 0 : 320) : audio ? 303 : 307));
               assert(c->sp == (phase ? 0x1f8 : 0x1ff));
               assert(minsp == (phase ? (week == 1 ? 0x1e6 : 0x1e8) : 0x1ee));
               assert(main_module_index == (phase ? 3 : 1) && submodule_index == (phase ? 15 : 0));
@@ -643,6 +714,67 @@ int main(int argc, char **argv) {
               printf("%u,%s,%04x,%u,%u,%u,%u,%02x%04x,%04x,%u,%04x,%02x,%02x,%u,0,%u,0,0,0,%04x,%06x,000000\n",
                      week,argv[5],input,identity,avatar,phase,n,c->k,c->pc,minsp,raw,dp,decomp,room_scratch,stack,vr,dungeon_room_index,scratch_written & previous_scratch);
               previous_scratch = dp | (decomp << 16);
+            }
+            if (audio) {
+              unsigned world_minsp = minsp;
+              DspRegWriteHistory native_history = {0};
+              g_zenv.player->reg_write_history = &native_history;
+              sn->apu->hist.count = 0;
+              audio_writes = 0;
+              assert(ZeldaAstBootAdvance(kAstBootNeedsWorldAudio, input) == kAstBootNeedsLandingNmi);
+              assert(ZeldaAstBootAdvance(kAstBootNeedsWorldAudio, input) == kAstBootInvalidPhase);
+              audio_bus = audio_transfer = true;
+              n = 0; minsp = c->sp;
+              do {
+                assert(++n < 5000000); cpu_runOpcode(c);
+                while (sn->dma->dmaBusy) dma_doDma(sn->dma);
+                if (c->sp < minsp) minsp = c->sp;
+              } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
+              for (unsigned wait = 0; !audio_finished; wait++) {
+                assert(wait < 100000); AudioTick(sn);
+              }
+              audio_bus = audio_transfer = false;
+              assert(audio_entered && audio_finished);
+              assert(native_history.count == 3 && reference_history.count == 3);
+              assert(!memcmp(native_history.addr, reference_history.addr, 3));
+              assert(!memcmp(native_history.val, reference_history.val, 3));
+              assert(g_zenv.player->original_ast);
+              assert(!memcmp(sn->apu->ram + 0x800, g_zenv.player->ram + 0x800, 4005));
+              for (unsigned j = 0; j < 4; j++) assert(!g_zenv.player->input_ports[j]);
+              assert(flag_which_music_type == 1 && ref_ram[0x136] == 1 && !nmi_boolean && !ref_ram[0x12]);
+              assert(!g_zenv.ast_reference_seeded);
+              AstDungeonSpcBank bank;
+              assert(SpcPlayer_ExtractAstDungeonBank(original, os, &bank));
+              for (const uint8 *p = bank.stream; p[0] || p[1];) {
+                unsigned len = p[0] | p[1] << 8, dest = p[2] | p[3] << 8;
+                assert(!memcmp(sn->apu->ram + dest, p + 4, len));
+                assert(!memcmp(g_zenv.player->ram + dest, p + 4, len));
+                p += 4 + len;
+              }
+              unsigned raw = 0, dp = 0, decomp = 0, stack = 0, room = 0;
+              for (unsigned j = 0; j < 0x20000; j++) if (ref_ram[j] != g_ram[j]) {
+                raw++;
+                if (j < 16) dp |= 1u << j;
+                else if (j >= 0xc8 && j <= 0xcd) decomp |= 1u << (j - 0xc8);
+                else if (j == 0x7d) room |= 1;
+                else if (j == 0x7e) room |= 2;
+                else if (j == 0xbd) room |= 4;
+                else if (j > world_minsp && j <= 0x1ff) stack++;
+                else { fprintf(stderr,"RETURN unexpected WRAM %05x %02x %02x\n",j,g_ram[j],ref_ram[j]); abort(); }
+              }
+              assert(n == 197875 && minsp == 0x1ef && audio_writes == 25511);
+              assert(raw == (week == 1 ? 39 : 37) && dp == 0x5f78 && decomp == 0x2f && room == 7);
+              assert(stack == (week == 1 ? 21 : 19));
+              assert(!memcmp(sn->cart->ram, g_zenv.sram, 0x4000));
+              assert(!memcmp(sn->ppu->vram, g_zenv.vram, sizeof(sn->ppu->vram)));
+              assert(!memcmp(sn->ppu->cgram, g_zenv.ppu->cgram, sizeof(sn->ppu->cgram)));
+              assert(!memcmp(sn->ppu->oam, g_zenv.ppu->oam, sizeof(sn->ppu->oam)));
+              assert(sn->ppu->forcedBlank && g_zenv.ppu->forcedBlank && sn->ppu->brightness == g_zenv.ppu->brightness);
+              assert(ZeldaAstBootGetPhase() == kAstBootNeedsLandingNmi);
+              assert(ZeldaAstBootAdvance(kAstBootNeedsLandingNmi, 0) == kAstBootInvalidPhase);
+              assert(ZeldaAstBootGetPhase() == kAstBootNeedsLandingNmi);
+              g_zenv.player->reg_write_history = NULL;
+              printf("audio,%u,%u,%04x,%u,%04x,%02x,%02x,%u,%u\n",week,n,minsp,raw,dp,decomp,room,stack,audio_writes);
             }
           }
         }

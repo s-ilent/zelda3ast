@@ -408,6 +408,7 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   ast_campaign.save_debug = AstCampaignRead16(rom + AstCampaignRomOffset(0x9f800e)) != 0;
   if (!ZeldaConfigureAstItemGraphics(rom, size) || !ZeldaConfigureAstInitialState(rom, size, week)) return false;
   if (original && (!ZeldaConfigureAstDialogue(rom, size) || !ZeldaConfigureAstAvatarGraphics(rom, size) || !ZeldaConfigureAstTilesets(rom, size) || !ZeldaConfigureAstWorldLoad(rom, size) || !ZeldaConfigureAstHud(rom, size, week) || !ZeldaConfigureAstDungeonRooms(rom, size) || !ZeldaConfigureAstOverworldExits(rom, size))) return false;
+  if (original && !ZeldaConfigureAstOverworldSpc(rom, size)) return false;
   ast_campaign.configured = true;
   return true;
 }
@@ -780,12 +781,16 @@ static void ZeldaPrepareGameLoop() {
   ClearOamBuffer();
 }
 
-static void ZeldaRunGameLoop() {
-  ZeldaPrepareGameLoop();
-  Module_MainRouting();
+static void ZeldaFinishGameLoop(void) {
   if (g_zenv.ast_intro_presentation_pending || g_zenv.ast_intro_save_pending) return;
   NMI_PrepareSprites();
   nmi_boolean = 0;
+}
+
+static void ZeldaRunGameLoop() {
+  ZeldaPrepareGameLoop();
+  Module_MainRouting();
+  ZeldaFinishGameLoop();
 }
 
 void ZeldaAstBootRunFirstMain(void) {
@@ -821,6 +826,13 @@ void ZeldaAstBootRunWorldMainPrefix(uint8 *previous, bool *temporary) {
   // entrance restore belongs to the not-yet-ported continuation.
   if (route == kAstWorldLoad_Overworld) abort();
   *temporary = route == kAstWorldLoad_DungeonTemporaryEntrance;
+}
+
+void ZeldaAstBootFinishWorldMain(uint8 previous, bool temporary) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index != 3 || submodule_index != 15 || subsubmodule_index) abort();
+  ZeldaAstLoadDungeonSpcIfNeeded();
+  ZeldaAstWorldLoadAfterAudio(previous, temporary);
+  ZeldaFinishGameLoop();
 }
 
 static void ZeldaInitializeForGame(bool ast) {

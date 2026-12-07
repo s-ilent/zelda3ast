@@ -740,6 +740,12 @@ AstWorldLoadRoute ZeldaAstWorldLoadBeforeAudio(uint8 *previous) {
   return route;
 }
 
+// Shared return from the original audio selection call. The caller must
+// have completed any required synchronous audio operation first.
+void ZeldaAstWorldLoadAfterAudio(uint8 previous, bool temporary) {
+  if (temporary) g_ram[0xf3ca] = previous;
+}
+
 // The complete module can return only when no new SPC bank is needed.
 void ZeldaAstWorldLoadModule() {
   uint8 previous = 0;
@@ -759,8 +765,7 @@ void ZeldaAstWorldLoadModule() {
   } else if (q != 0xff && q != 0xf2 && !flag_which_music_type) {
     Die("Original AST dungeon SPC bank upload not ported");
   }
-  if (route == kAstWorldLoad_DungeonTemporaryEntrance)
-    g_ram[0xf3ca] = previous;
+  ZeldaAstWorldLoadAfterAudio(previous, route == kAstWorldLoad_DungeonTemporaryEntrance);
 }
 
 void Module05_LoadFile() {  // 828136

@@ -29,6 +29,7 @@ typedef enum AstBootResult {
   kAstBootNeedsWorldAudio,
   kAstBootOriginalMismatch,
   kAstBootSupplementMismatch,
+  kAstBootNeedsLandingNmi,
 } AstBootResult;
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -46,9 +47,13 @@ AstBootResult ZeldaAstContinueOriginalBoot(AstBootModem modem);
 // NULL/0 selects fresh SRAM. Call once before Continue; no WRAM seed.
 AstBootResult ZeldaAstBootSetPersistentInput(const uint8 *sram, size_t size,
                                              unsigned identity, unsigned avatar);
+// Explicit modeled platform input: initialize the original native driver
+// from its ROM before any logical frames, after the initial reset prefix. Not a claim that the
+// original BIOS calls $80:894D. No implicit audio setup or state injection.
+AstBootResult ZeldaAstBootInitializePlatformSpc(void);
 // Inspect the pending startup operation. Advance exactly one main/NMI
 // operation; input is consumed only by NMI. Wrong expected phases and the
-// pending world audio boundary reject without advancing. Never dispatch
+// pending world audio boundary (without explicit platform SPC) reject. Never dispatch
 // production gameplay through this interface.
 AstBootResult ZeldaAstBootGetPhase(void);
 AstBootResult ZeldaAstBootAdvance(AstBootResult expected, uint16 input);
