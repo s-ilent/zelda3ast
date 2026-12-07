@@ -483,3 +483,77 @@ scenario runner, independent reset verification, physical frame timing or
 audio/pixel parity. Further supported gameplay/reset paths need their own
 fixture implementations and provenance. The existing full gate remains
 mandatory; replay is an optional additional diagnostic.
+
+## Scenario-based replay (E09)
+
+The replay coordinator is no longer restricted to the chained room-exit
+fixture. `replay_scenarios.py` defines the registered scenario contracts;
+`controller_replay.py` owns input serialization, ordered checkpoint
+validation, recording integrity/provenance, subprocess execution and
+first-divergence reporting.
+
+```sh
+python3 tests/ast/run_overworld_compare.py --list-scenarios
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/movement-results --suite replay --scenario movement
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/replay-results --suite replay --scenario movement --replay-from /path/to/private/movement-results/recording
+```
+
+| Scenario | Original episodes | Fixtures | Input frames | Checkpoints |
+| --- | --- | ---: | ---: | ---: |
+| room-exit (default) | 1–4 | 28 | 13,723 | 13,891 |
+| movement | 2–4 | 28 | 1,120 | 1,148 |
+
+The movement adapter retains the historical `original_movement_probe.c`
+contract: weeks 2 and 3 use save fixture 5, week 4 uses fixtures 2 and 5,
+each across all seven identities for 40 frames. Week 1 has no supported
+movement fixture and is not part of this replay scenario; its historical
+zero-row execution remains in the historical suite. This adapter has no
+outdoor prefixes. The original movement assertions, exact memory comparisons,
+coordinates, return PC and directional movement checks remain active.
+
+Version-1 input and checkpoint identity fields are scenario-defined case
+keys. Room-exit uses the original identity directly; movement uses the
+stable bijection `(identity-1)*8 + save_fixture + 1`. The original probe
+frame trace still contains the two original fields separately. New manifests
+include the explicit case map and generated instrumented source SHA-256;
+movement requires both. Failure reports decode the case into its original
+identity and save fixture. A scenario without prefix records has an empty
+prefix file, which must be validated as empty. Recordings cannot be replayed
+under a different fixture contract. Existing E08 room-exit manifests without
+the two new provenance fields remain accepted under the unchanged room-exit
+contract; the generated room-exit C source is byte-identical to E08.
+Select the matching scenario explicitly for a non-default recording.
+
+### Adding another supported scenario
+
+Register a bounded `Scenario` in `replay_scenarios.py`: specify a versioned
+fixture name, probe, supported episodes, ordered unique numeric case keys,
+case-key encoder/decoder, frame cap, observed stage/PC sequence,
+instrumentation function, differential trace validator, required source
+dependencies, link flags and optional prefix codec. The original-ROM
+command method supplies the current probe argument convention; a new
+scenario with different startup/input requirements must provide the
+appropriate execution adapter. Instrument controller selection before
+either implementation receives input and emit initial/frame/prefix
+observations without loading any checkpoint into game state. Preserve
+all original comparison and fixture guards. Validate the new scenario
+against an independently captured trace, repeat it from a saved recording,
+and test rejection of an actual behavioral change.
+
+This is a reusable adapter for bounded original-ROM logical-frame probes,
+not an arbitrary scenario scripting system or a general independent-reset
+runner. A Track D reset fixture still needs its own independent startup
+implementation and appropriate input/build adapter. The common input and
+checkpoint schema currently assumes logical frames and the shared native
+and reference memory regions; adding new observability may require an
+explicit schema extension.
+
+E09 positive results: movement 1,120 inputs / 1,148 checkpoints, all 28
+fixtures PASS; two recording runs' CSVs identical and original frame
+traces byte-identical to E03. Saved movement replay PASS; legacy E08
+room-exit recording PASS unchanged. A changed week 2 identity 1 fixture 5
+frame 26 input ($0020 to $0080), with original expected checkpoints and
+updated input/trace file hashes, produced a successful original probe exit
+but replay rejected at frame 26, PC $80:8088, native low WRAM $00F0
+($04 vs $01). The next frame diverged in position on both implementations.
+No engine, existing probe, or comparison exclusion changes.
