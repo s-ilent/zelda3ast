@@ -136,14 +136,22 @@ static void Interrupt_NMI_AudioParts_Locked() {
 
 }
 
-void Interrupt_NMI(uint16 joypad_input) {  // 8080c9
+static void NMI_DoUpdatesInternal(bool cold);
+
+static void Interrupt_NMIInternal(uint16 joypad_input, bool cold) {  // 8080c9
 
   Interrupt_NMI_AudioParts_Locked();
 
   if (!nmi_boolean) {
     nmi_boolean = true;
-    NMI_DoUpdates();
+    NMI_DoUpdatesInternal(cold);
     NMI_ReadJoypads(joypad_input);
+    // Original controller poll retains the raw two bytes in R0. In the
+    // first cold NMI they have not yet been overwritten by a main-loop step.
+    if (cold) {
+      g_ram[0] = joypad1L_last;
+      g_ram[1] = joypad1H_last;
+    }
     if (g_zenv.ast_mode) ZeldaAstClockTick();
   }
 
@@ -152,6 +160,21 @@ void Interrupt_NMI(uint16 joypad_input) {  // 8080c9
     thread_other_stack = (thread_other_stack != 0x1f31) ? 0x1f31 : 0x1f2;
   }
   WritePpuRegisters();
+}
+
+void Interrupt_NMI(uint16 joypad_input) {
+  Interrupt_NMIInternal(joypad_input, false);
+}
+
+void Interrupt_NMI_OriginalCold(uint16 joypad_input) {
+  // Original first NMI precedes avatar selection and the graphics address setup.
+  // All six initial avatar DMA sources are $00:0000 (low WRAM mirror).
+  // Never accept an arbitrary invalid avatar bank during normal gameplay.
+  if (!ZeldaAstOriginalCampaign() || nmi_boolean || nmi_disable_core_updates ||
+      g_ram[0x1e7e] || dma_source_addr_0 || dma_source_addr_1 || dma_source_addr_2 ||
+      dma_source_addr_3 || dma_source_addr_4 || dma_source_addr_5)
+    abort();
+  Interrupt_NMIInternal(joypad_input, true);
 }
 
 void NMI_ReadJoypads(uint16 joypad_input) {  // 8083d1
@@ -196,20 +219,28 @@ bool ZeldaConfigureAstAvatarGraphics(const uint8 *rom, size_t size) {
   return true;
 }
 
-void NMI_DoUpdates() {  // 8089e0
+void NMI_DoUpdates() {
+  NMI_DoUpdatesInternal(false);
+}
+
+static void NMI_DoUpdatesInternal(bool cold) {  // 8089e0
   if (!nmi_disable_core_updates) {
     const uint8 *player_graphics = kLinkGraphics;
-    if (ZeldaAstOriginalCampaign()) {
+    unsigned player_base = 0x8000;
+    if (cold) {
+      player_graphics = g_ram;
+      player_base = 0;
+    } else if (ZeldaAstOriginalCampaign()) {
       if (g_ram[0x1e7e] != 0x90 && g_ram[0x1e7e] != 0x98) Die("Invalid AST avatar graphics bank");
       player_graphics = ast_avatar_graphics[g_ram[0x1e7e] == 0x98];
     }
-    memcpy(&g_zenv.vram[0x4100], &player_graphics[dma_source_addr_0 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4120], &player_graphics[dma_source_addr_1 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4140], &player_graphics[dma_source_addr_2 - 0x8000], 0x20);
+    memcpy(&g_zenv.vram[0x4100], &player_graphics[dma_source_addr_0 - player_base], 0x40);
+    memcpy(&g_zenv.vram[0x4120], &player_graphics[dma_source_addr_1 - player_base], 0x40);
+    memcpy(&g_zenv.vram[0x4140], &player_graphics[dma_source_addr_2 - player_base], 0x20);
 
-    memcpy(&g_zenv.vram[0x4000], &player_graphics[dma_source_addr_3 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4020], &player_graphics[dma_source_addr_4 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4040], &player_graphics[dma_source_addr_5 - 0x8000], 0x20);
+    memcpy(&g_zenv.vram[0x4000], &player_graphics[dma_source_addr_3 - player_base], 0x40);
+    memcpy(&g_zenv.vram[0x4020], &player_graphics[dma_source_addr_4 - player_base], 0x40);
+    memcpy(&g_zenv.vram[0x4040], &player_graphics[dma_source_addr_5 - player_base], 0x20);
 
     memcpy(&g_zenv.vram[0x4050], &g_ram[dma_source_addr_6], 0x40);
     memcpy(&g_zenv.vram[0x4070], &g_ram[dma_source_addr_7], 0x40);

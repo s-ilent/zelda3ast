@@ -60,8 +60,11 @@ void __wrap_snes_cpuWrite(Snes *sn, uint32_t adr, uint8_t value) {
 // Cold reset only. No WRAM/SRAM fixture, reference copy or PC assignment.
 // The optional continuation uses the explicitly modeled modem above.
 int main(int argc, char **argv) {
-  assert(argc == 5 || argc == 6);
-  bool extend = argc == 6;
+  assert(argc >= 5 && argc <= 7);
+  bool extend = argc >= 6;
+  bool first_nmi = argc == 7;
+  uint16 input = first_nmi ? strtoul(argv[6], NULL, 16) : 0;
+  assert(ZeldaAstBootFirstNmi(input) == kAstBootInvalidPhase);
   assert(!extend || !strcmp(argv[5], "idle") || !strcmp(argv[5], "unavailable"));
   modem_available = extend && !strcmp(argv[5], "idle");
   assert(ZeldaAstContinueOriginalBoot(kAstBootModemIdle) == kAstBootInvalidPhase);
@@ -147,6 +150,46 @@ int main(int argc, char **argv) {
     printf("%u,%u,%02x%04x,%04x,%u,%u,0,0,0,0,%s,%u,%04x,%02x,%02x,%u,needs-first-nmi\n",
            week, steps, c->k, c->pc, c->sp, raw, outside_stack, argv[5],
            g_ram[0x1ffec], WORD(g_ram[0x1fffa]), g_ram[0x1fff9], g_ram[0x1ffff], WORD(g_ram[0x2b2]));
+    if (first_nmi) {
+      assert(ZeldaAstBootFirstNmi(input) == kAstBootNeedsFirstMain);
+      assert(ZeldaAstBootFirstNmi(input) == kAstBootInvalidPhase);
+      uint16 reversed = 0, bits = input;
+      for (unsigned i = 0; i < 16; i++, bits >>= 1)
+        reversed = (reversed << 1) | (bits & 1);
+      sn->portAutoRead[0] = reversed;
+      // Ask the actual CPU interrupt machinery to enter the original NMI
+      // vector. No manually constructed interrupt frame or register fixture.
+      c->nmiWanted = true;
+      unsigned n = 0, minsp = c->sp;
+      do {
+        assert(++n < 1000);
+        cpu_runOpcode(c);
+        while (sn->dma->dmaBusy) dma_doDma(sn->dma);
+        if (c->sp < minsp) minsp = c->sp;
+      } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
+      assert(ref_ram[0x12] == 1 && nmi_boolean && !g_zenv.ast_reference_seeded);
+      raw = outside_stack = 0;
+      for (unsigned i = 0; i < 0x20000; i++) if (ref_ram[i] != g_ram[i]) {
+        raw++;
+        if (i <= minsp || i > 0x1ff) { outside_stack++; fprintf(stderr,"WRAM %05x %02x %02x\n",i,g_ram[i],ref_ram[i]); }
+      }
+      unsigned vraw = 0, voutside = 0;
+      for (unsigned i = 0; i < 0x8000; i++) if (sn->ppu->vram[i] != g_zenv.vram[i]) {
+        vraw++;
+        // The first animated tile DMA reads $7E:0000..03FF into VRAM 0.
+        // Its $01F0..01FF portion includes live CPU stack bytes. Native
+        // has no CPU stack; do not synthesize those bytes or mask other VRAM.
+        if (i < 0xf8 || i > 0xff) { voutside++; fprintf(stderr,"VRAM %04x %04x %04x\n",i,g_zenv.vram[i],sn->ppu->vram[i]); }
+      }
+      fprintf(stderr,"NMI n=%u minsp=%04x raw=%u out=%u vraw=%u vout=%u\n",n,minsp,raw,outside_stack,vraw,voutside);
+      assert(!outside_stack && !voutside);
+      assert(!memcmp(sn->cart->ram, g_zenv.sram, 0x4000));
+      assert(!memcmp(sn->ppu->cgram, g_zenv.ppu->cgram, sizeof(sn->ppu->cgram)));
+      assert(!memcmp(sn->ppu->oam, g_zenv.ppu->oam, sizeof(sn->ppu->oam)));
+      assert(sn->ppu->forcedBlank && g_zenv.ppu->forcedBlank);
+      assert(sn->ppu->brightness == g_zenv.ppu->brightness);
+      printf("%u,%s,%04x,%u,%02x%04x,%04x,%u,%u,%u,%u,0,0,0,needs-first-main\n", week, argv[5],input,n,c->k,c->pc,minsp,raw,outside_stack,vraw,voutside);
+    }
   }
   snes_free(sn);
   free(original);

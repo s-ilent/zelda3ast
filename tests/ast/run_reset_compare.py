@@ -60,6 +60,7 @@ def main():
                         '-Wl,--gc-sections,--wrap=snes_cpuRead,--wrap=snes_cpuWrite', '-lm', '-o', str(exe)], cwd=src, check=True)
         rows = []
         nmi_rows = []
+        first_main_rows = []
         for w in range(1, 5):
             args = [str(exe), str(t / f'original{w}.rom'),
                     str(t / f'supplement{w}.rom'), str(src / 'zelda3_assets.dat'), str(w)]
@@ -76,6 +77,14 @@ def main():
                 if actual != [expected, nmi]:
                     raise RuntimeError(f'week {w}/{modem}: unexpected startup result: {actual}')
                 nmi_rows.append(nmi)
+                for input_hex in ('0000', '0102'):
+                    actual = subprocess.check_output(args + [modem, input_hex], text=True, timeout=30).splitlines()
+                    raw, vraw = (10, 5) if w == 1 else (11, 6)
+                    first_main = (f'{w},{modem},{input_hex},310,808088,01ee,{raw},0,{vraw},0,'
+                                  '0,0,0,needs-first-main')
+                    if actual != [expected, nmi, first_main]:
+                        raise RuntimeError(f'week {w}/{modem}/{input_hex}: unexpected first NMI result: {actual}')
+                    first_main_rows.append(first_main)
         (out / 'original-reset-prefix.csv').write_text(
             'week,steps,reference_pc,sp,wram_raw,wram_outside_stack,sram,vram,cgram,oam,status\n'
             + '\n'.join(rows) + '\n')
@@ -83,7 +92,11 @@ def main():
             'week,steps,reference_pc,sp,wram_raw,wram_outside_stack,sram,vram,cgram,oam,'
             'modem,unavailable,timeout_hex,hour_hex,minute_hex,episode_index,status\n'
             + '\n'.join(nmi_rows) + '\n')
-        print('4 original cold reset prefixes and 8 first-NMI wait cases passed; not boot-to-gameplay')
+        (out / 'original-first-nmi-return.csv').write_text(
+            'week,modem,input_hex,steps,reference_pc,min_sp,wram_raw,wram_outside_stack,'
+            'vram_raw_words,vram_outside_stack_dma,sram,cgram,oam,status\n'
+            + '\n'.join(first_main_rows) + '\n')
+        print('4 cold reset prefixes, 8 first-NMI waits and 16 first-NMI returns passed; not boot-to-gameplay')
 
 
 if __name__ == '__main__':

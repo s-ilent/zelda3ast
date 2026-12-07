@@ -5,9 +5,10 @@
 #include "zelda_rtl.h"
 #include "snes/snes_regs.h"
 #include "variables.h"
+#include "nmi.h"
 
 static unsigned boot_week;
-static bool needs_detection;
+static bool needs_detection, needs_first_nmi;
 
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -76,5 +77,16 @@ AstBootResult ZeldaAstContinueOriginalBoot(AstBootModem modem) {
   // $80:8073–8088 enables FastROM, NMI and auto-joypad on the console. Native
   // scheduling still needs the first NMI port; do not enable frame dispatch.
   WORD(g_ram[0x2b2]) = (boot_week - 1) * 2;
+  needs_first_nmi = true;
   return kAstBootNeedsFirstNmi;
+}
+
+AstBootResult ZeldaAstBootFirstNmi(uint16 input) {
+  if (!needs_first_nmi || !ZeldaAstOriginalCampaign())
+    return kAstBootInvalidPhase;
+  needs_first_nmi = false;
+  // The first interrupt occurs before the first main-loop dispatch. Its
+  // register and DMA paths are shared, with only the cold avatar source special.
+  Interrupt_NMI_OriginalCold(input);
+  return kAstBootNeedsFirstMain;
 }

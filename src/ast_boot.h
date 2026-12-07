@@ -13,6 +13,7 @@ typedef enum AstBootResult {
   kAstBootNeedsBsxDetection,
   kAstBootInvalidPhase,
   kAstBootNeedsFirstNmi,
+  kAstBootNeedsFirstMain,
 } AstBootResult;
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -26,4 +27,6 @@ typedef enum AstBootModem {
 } AstBootModem;
 // Continue exactly once after a successful Begin; do not dispatch frames yet.
 AstBootResult ZeldaAstContinueOriginalBoot(AstBootModem modem);
+// Deliver the first logical NMI; do not dispatch later frames yet.
+AstBootResult ZeldaAstBootFirstNmi(uint16 input);
 #endif
