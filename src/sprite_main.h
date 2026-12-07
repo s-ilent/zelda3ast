@@ -374,6 +374,7 @@ void SpritePrep_BigKey(int k);
 void SpritePrep_BigKey_load_graphics(int k);
 void SpritePrep_SmallKey(int k);
 void SpritePrep_KeySetItemDrop(int k);
+bool Sprite_TryRunAstActive(int k);
 void SpriteActive_Main(int k);
 void Sprite_09_GiantMoldorm(int k);
 void Sprite_01_Vulture_bounce(int k);

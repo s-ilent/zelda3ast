@@ -40,8 +40,10 @@
 #define button_b_frames (*(uint8*)(g_ram+0x3C))
 #define link_delay_timer_spin_attack (*(uint8*)(g_ram+0x3D))
 #define link_y_coord_safe_return_lo (*(uint8*)(g_ram+0x3E))
-#define link_x_coord_safe_return_lo (*(uint8*)(g_ram+0x3F))
-#define link_y_coord_safe_return_hi (*(uint8*)(g_ram+0x40))
+// AST stores saved coordinates contiguously; ALTTP interleaves low/high bytes.
+// Only the player fields are relocated: other code may reuse these addresses.
+#define link_x_coord_safe_return_lo (*(uint8*)(g_ram+(g_zenv.ast_mode ? 0x40 : 0x3F)))
+#define link_y_coord_safe_return_hi (*(uint8*)(g_ram+(g_zenv.ast_mode ? 0x3F : 0x40)))
 #define link_x_coord_safe_return_hi (*(uint8*)(g_ram+0x41))
 #define link_direction_mask_a (*(uint8*)(g_ram+0x42))
 #define link_direction_mask_b (*(uint8*)(g_ram+0x43))

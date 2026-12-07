@@ -75,6 +75,19 @@ static inline void SetOamPlain(OamEnt *oam, uint8 x, uint8 y, uint8 charnum, uin
 
 extern const uint8 kAbsorptionSfx[15];
 extern const uint8 kSpriteInit_BumpDamage[243];
+uint8 Sprite_GetInitBumpDamage(unsigned type);
+bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool restored);
+void Sprite_ClearAstConfig(void);
+bool Sprite_IsAstConfigured(void);
+void Sprite_LoadAstDamageData(void);
+void Sprite_SetAstCounterSource(uint8 (*sample)(void *), void *context);
+bool Sprite_AstHasCounterSource(void);
+uint8 Sprite_AstRandom(bool *carry);
+bool Sprite_AstPrepSupported(unsigned type);
+bool Sprite_TryInitializeAst(int k);
+bool ZeldaAstRunOpeningElder(int k);
+void ZeldaAstDrawOpeningElder(int k);
+void ZeldaAstPrepareOpeningElderPrefix(int k);
 extern const uint16 kSinusLookupTable[256];
 extern const uint8 kThrowableScenery_Flags[9];
 extern const uint8 kWishPond2_OamFlags[76];
@@ -114,6 +127,7 @@ void Sprite_SpawnThrowableTerrain(uint8 what, uint16 x, uint16 y);
 int Sprite_SpawnThrowableTerrain_silently(uint8 what, uint16 x, uint16 y);
 void Sprite_SpawnSecret(int k);
 void Sprite_Main();
+void ZeldaAstSpriteFramePrefix(void);
 void Oam_ResetRegionBases();
 void Sprite_TimersAndOam(int k);
 void Sprite_Get16BitCoords(int k);

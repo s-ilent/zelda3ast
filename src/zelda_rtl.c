@@ -1,4 +1,6 @@
 #include "zelda_rtl.h"
+#include "messaging.h"
+#include "dungeon.h"
 #include "variables.h"
 #include "misc.h"
 #include "nmi.h"
@@ -11,6 +13,9 @@
 #include "util.h"
 #include "audio.h"
 #include "assets.h"
+#include "load_gfx.h"
+#include "hud.h"
+#include "overworld.h"
 ZeldaEnv g_zenv;
 uint8 g_ram[131072];
 
@@ -77,14 +82,15 @@ static const uint8 *SimpleHdma_GetPtr(uint32 p) {
   case 0xCFA94: return kAttractDmaTable1;
   case 0xebd53: return kHdmaTableForEnding;
   case 0x0F2FB: return kSpotlightIndirectHdma;
+  case 0x80db27: return kSpotlightIndirectHdma;
   case 0xabdcf: return kMapModeHdma0;             // mode7
   case 0xabdd6: return kMapModeHdma1;             // mode7
   case 0xABDDD: return kAttractIndirectHdmaTab;   // mode7
   case 0x2c80c: return kHdmaTableForPrayingScene;
 
-  case 0x1b00: return (uint8 *)hdma_table_dynamic;
-  case 0x1be0: return (uint8 *)hdma_table_dynamic + 0xe0;
-  case 0x1bf0: return (uint8 *)hdma_table_dynamic + 0xf0;
+  case 0x1b00: return (uint8 *)(ZeldaAstOriginalCampaign() ? hdma_table_dynamic_orig_pos : hdma_table_dynamic);
+  case 0x1be0: return (uint8 *)(ZeldaAstOriginalCampaign() ? hdma_table_dynamic_orig_pos : hdma_table_dynamic) + 0xe0;
+  case 0x1bf0: return (uint8 *)(ZeldaAstOriginalCampaign() ? hdma_table_dynamic_orig_pos : hdma_table_dynamic) + 0xf0;
   case 0xadd27: return (uint8*)kMapMode_Zooms1;
   case 0xade07: return (uint8*)kMapMode_Zooms1 + 0xe0;
   case 0xadee7: return (uint8*)kMapMode_Zooms2;
@@ -141,11 +147,11 @@ static void ConfigurePpuSideSpace() {
   // Let PPU impl know about the maximum allowed extra space on the sides and bottom
   int extra_right = 0, extra_left = 0, extra_bottom = 0;
 //  printf("main %d, sub %d  (%d, %d, %d)\n", main_module_index, submodule_index, BG2HOFS_copy2, room_bounds_x.v[2 | (quadrant_fullsize_x >> 1)], quadrant_fullsize_x >> 1);
-  int mod = main_module_index;
+  int mod = ZeldaGetMainModule();
   if (mod == 14)
-    mod = saved_module_for_menu;
+    mod = ZeldaDecodeMainModule(saved_module_for_menu, ZeldaAstOriginalCampaign());
   if (mod == 9) {
-    if (main_module_index == 14 && submodule_index == 7 && overworld_map_state >= 4) {
+    if (ZeldaGetMainModule() == 14 && submodule_index == 7 && overworld_map_state >= 4) {
       // World map
       extra_left = kPpuExtraLeftRight, extra_right = kPpuExtraLeftRight;
       extra_bottom = 16;
@@ -254,25 +260,555 @@ static void ClearOamBuffer() {  // 80841e
     oam_buf[i].y = 0xf0;
 }
 
+// AST $80:8A55, scheduler data referenced by the four episode variants.
+// This is extracted configuration, not an alternate game loop. The active
+// event handlers still need porting; do not silently discard a scheduled event.
+static struct {
+  bool configured;
+  uint16 masks[4][60], delays[4][60];
+  uint16 glyph_index[513];
+  uint8 save_defaults[62], save_defaults_debug[62];
+  uint16 start_identity_masks[7], start_signature, start_thresholds[4][2];
+  uint8 start_avatar[2];
+  unsigned start_week;
+  bool start_ready, start_debug;
+  uint8 save_screen_tiles[0x1000], save_screen_map[0x800], save_screen_palette[0x60];
+  unsigned week;
+  bool save_debug, original;
+  uint8 packed_tiles[512][44];
+} ast_campaign;
+
+static size_t AstCampaignRomOffset(uint32 addr) {
+  return ((addr >> 16) & 127) * 32768u + (addr & 32767);
+}
+static uint16 AstCampaignRead16(const uint8 *p) { return p[0] | p[1] << 8; }
+static uint16 AstCampaignGet(unsigned off) { return AstCampaignRead16(g_ram + off); }
+static void AstCampaignSet(unsigned off, uint16 value) {
+  g_ram[off] = value; g_ram[off + 1] = value >> 8;
+}
+// Extract only the data required by the original post-save continuation.
+// This does not configure original broadcast boot or claim full ROM support.
+bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week) {
+  ast_campaign.start_ready = false;
+  if (!rom || (size != 0x100000 && size != 0x400000) || week < 1 || week > 4) return false;
+  bool original = size == 0x100000;
+  // The original post-save continuation is retained (but bypassed) in
+  // restoration ROMs. Read its identity masks and signature by operands.
+  static const uint32 tails[] = {0x8cd020, 0x8cdec4, 0x8ce1da, 0x8ce85b};
+  const uint8 *tail = rom + AstCampaignRomOffset(tails[week - 1]);
+  if (memcmp(tail, original ? "\x22\x10\x80\x9f" : "\x5c\x00\x80\xa4", 4) || tail[0x71] != 0xbf ||
+      tail[0x74] != 0x8c || tail[0x12c] != 0xbf || tail[0x12f] != 0x8c)
+    return false;
+  unsigned signature = AstCampaignRead16(tail + 0x72);
+  unsigned masks = AstCampaignRead16(tail + 0x12d);
+  if (signature < 0x8000 || signature > 0xfffe || masks < 0x8000 || masks > 0xfff2)
+    return false;
+  if (AstCampaignRead16(rom + AstCampaignRomOffset(0x9f800c)) != (week - 1) * 2) return false;
+  ast_campaign.start_signature = AstCampaignRead16(rom + AstCampaignRomOffset(0x8c0000 | signature));
+  for (unsigned i = 0; i < 7; i++)
+    ast_campaign.start_identity_masks[i] = AstCampaignRead16(rom + AstCampaignRomOffset(0x8c0000 | masks) + i * 2);
+  // Original avatar and event-stage tables. The retained restoration
+  // continuation has the same tables and helper relocation operands.
+  if (tail[0x188] != 0xbf || tail[0x18b] != 0x8c || tail[0x18f] != 0x20 ||
+      tail[0x192] != 0x22 || tail[0x196] != 0x22 || tail[0x19a] != 0x6b)
+    return false;
+  unsigned avatar = AstCampaignRead16(tail + 0x189);
+  unsigned stage = AstCampaignRead16(tail + 0x197);
+  if (avatar < 0x8000 || avatar > 0xfffe || stage < 0x8000 || stage > 0xffcb || tail[0x199] != 0x8c)
+    return false;
+  memcpy(ast_campaign.start_avatar, rom + AstCampaignRomOffset(0x8c0000 | avatar), 2);
+  const uint8 *helper = rom + AstCampaignRomOffset(0x8c0000 | stage);
+  for (unsigned i = 0; i < 4; i++) {
+    static const unsigned ops[] = {0x17, 0x1d, 0x23, 0x29};
+    if (helper[ops[i]] != 0xd9) return false;
+    unsigned addr = AstCampaignRead16(helper + ops[i] + 1);
+    if (addr < 0x8000 || addr > 0xfffc) return false;
+    for (unsigned j = 0; j < 2; j++)
+      ast_campaign.start_thresholds[i][j] = AstCampaignRead16(rom + AstCampaignRomOffset(0x8c0000 | addr) + j * 2);
+  }
+  ast_campaign.start_week = week;
+  ast_campaign.start_debug = AstCampaignRead16(rom + AstCampaignRomOffset(0x9f800e)) != 0;
+  ast_campaign.start_ready = true;
+  return true;
+}
+bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
+  static const uint32 roots[] = {0x8cd63a, 0x8ce4de, 0x8ce7f4, 0x8cee75};
+  ast_campaign.configured = false;
+  ast_campaign.start_ready = false;
+  if (!rom || (size != 0x400000 && size != 0x100000) || week < 1 || week > 4) return false;
+  bool original = size == 0x100000;
+  const uint8 *p = rom + AstCampaignRomOffset(roots[week - 1]);
+  if (memcmp(p, "\x8b\x4b\xab\xac\xb2\x02\xb9", 7) ||
+      p[9] != 0x85 || p[10] != 2 || p[11] != 0xb9 ||
+      p[14] != 0x85 || p[15] != 4) return false;
+  unsigned tables[2] = {AstCampaignRead16(p + 7), AstCampaignRead16(p + 12)};
+  for (unsigned t = 0; t < 2; t++) {
+    if (tables[t] < 0x8000 || tables[t] > 0xfff8) return false;
+    for (unsigned e = 0; e < 4; e++) {
+      unsigned a = AstCampaignRead16(rom + AstCampaignRomOffset(0x8c0000 | (tables[t] + 2 * e)));
+      if (a < 0x8000 || a > 0x10000 - 120) return false;
+      for (unsigned m = 0; m < 60; m++)
+        (t ? ast_campaign.delays : ast_campaign.masks)[e][m] =
+            AstCampaignRead16(rom + AstCampaignRomOffset(0x8c0000 | (a + m * 2)));
+    }
+  }
+  // AST sparse glyph graphics directory: five presence bytes per record.
+  // Build cumulative byte offsets; these are not dialogue pointers.
+  const uint8 *text = rom + AstCampaignRomOffset(0x8ea7b0);
+  if (memcmp(text, "\x8b\xa9\x7f\x48\xab\xc2\x30\x9c\x00\x5b\xa2\x00\x00\x9b\xbf", 15) ||
+      memcmp(text + 18, "\xeb\x85\x00\xbf", 4)) return false;
+  uint32 addr = text[15] | text[16] << 8 | text[17] << 16;
+  size_t off = AstCampaignRomOffset(addr);
+  if ((addr & 0xffff) < 0x8000 || off + 512 * 5 > size) return false;
+  uint16 total = 0;
+  for (unsigned i = 0; i < 512; i++) {
+    ast_campaign.glyph_index[i] = total;
+    for (unsigned j = 0; j < 5; j++) {
+      unsigned bits = rom[off + i * 5 + j];
+      for (; bits; bits &= bits - 1) total++;
+    }
+  }
+  ast_campaign.glyph_index[512] = total;
+  // The 5-byte directory specifies nonzero bytes of 44-byte tile records.
+  // The 4 leading bytes are implicitly zero. Data ends at the directory.
+  size_t tile_off = AstCampaignRomOffset(0x8eb1d7);
+  if (off < tile_off || off - tile_off != total) return false;
+  const uint8 *tile = rom + tile_off;
+  memset(ast_campaign.packed_tiles, 0, sizeof(ast_campaign.packed_tiles));
+  for (unsigned i = 0; i < 512; i++) {
+    unsigned k = ast_campaign.glyph_index[i];
+    for (unsigned j = 0; j < 40; j++)
+      if (rom[off + i * 5 + j / 8] & (0x80 >> (j % 8)))
+        ast_campaign.packed_tiles[i][j + 4] = tile[k++];
+    if (k != ast_campaign.glyph_index[i + 1]) return false;
+  }
+  // The original save initializer chooses 31-word presets from bank $84.
+  static const uint32 save_loaders[] = {0x8cd3c5, 0x8ce269, 0x8ce57f, 0x8cec00};
+  const uint8 *loader = rom + AstCampaignRomOffset(save_loaders[week - 1]);
+  if (memcmp(loader, "\x8b\xa9\x84\x48\xab\xc2\x30", 7) || loader[19] != 0xbf || loader[43] != 0xb9) return false;
+  unsigned table = AstCampaignRead16(loader + 20), data = AstCampaignRead16(loader + 44);
+  if (table < 0x8000 || table > 0xfff8 || data < 0x8000) return false;
+  unsigned offset = AstCampaignRead16(rom + AstCampaignRomOffset(0x8c0000 | table) + (week - 1) * 2);
+  if (data + offset + 62 > 0x10000) return false;
+  memcpy(ast_campaign.save_defaults, rom + AstCampaignRomOffset(0x840000 | (data + offset)), 62);
+  memcpy(ast_campaign.save_defaults_debug, rom + AstCampaignRomOffset(0x840000 | data), 62);
+  // Restored $A4:82ff screen setup; validate the active DMA operands.
+  if (!original) {
+    const uint8 *screen = rom + AstCampaignRomOffset(0xa48300);
+    if (memcmp(screen, "\x30\xa9\x80\x8d\x21\x21", 6) ||
+        memcmp(rom + AstCampaignRomOffset(0xa48314), "\xa9\x18\xa4\xa2\x00\x90\xa0\x00\x10", 9) ||
+        memcmp(rom + AstCampaignRomOffset(0xa48328), "\xa9\x18\xa4\xa2\x00\xa0\xa0\x00\x08", 9) ||
+        memcmp(rom + AstCampaignRomOffset(0xa48363), "\xa9\x22\xa4\xa2\x00\x8f\xa0\x60\x00", 9)) return false;
+    memcpy(ast_campaign.save_screen_tiles, rom + AstCampaignRomOffset(0xa49000), 0x1000);
+    memcpy(ast_campaign.save_screen_map, rom + AstCampaignRomOffset(0xa4a000), 0x800);
+    memcpy(ast_campaign.save_screen_palette, rom + AstCampaignRomOffset(0xa48f00), 0x60);
+  }
+  ast_campaign.original = original;
+  ast_campaign.week = week;
+  ast_campaign.save_debug = AstCampaignRead16(rom + AstCampaignRomOffset(0x9f800e)) != 0;
+  if (!ZeldaConfigureAstItemGraphics(rom, size) || !ZeldaConfigureAstInitialState(rom, size, week)) return false;
+  if (original && (!ZeldaConfigureAstDialogue(rom, size) || !ZeldaConfigureAstAvatarGraphics(rom, size) || !ZeldaConfigureAstTilesets(rom, size) || !ZeldaConfigureAstWorldLoad(rom, size) || !ZeldaConfigureAstHud(rom, size, week) || !ZeldaConfigureAstDungeonRooms(rom, size) || !ZeldaConfigureAstOverworldExits(rom, size))) return false;
+  ast_campaign.configured = true;
+  return true;
+}
+
+// Original broadcast $12:5000 maps to restored $70:2000. Three
+// 0x500-byte banks are the live save, backup, and carry-over copy.
+static void AstSaveSet(unsigned off, uint16 v) {
+  g_zenv.sram[off] = v; g_zenv.sram[off + 1] = v >> 8;
+}
+static unsigned AstSaveGet(unsigned off) { return AstCampaignRead16(g_zenv.sram + off); }
+void ZeldaAstCommitWorkingSave(void) {
+  // Original $80:8996: update the per-room byte, commit the 0x500-byte
+  // working save, then calculate the wrapping byte sum over three 4 KiB banks.
+  if (g_ram[0x40c] != 0xff) g_ram[0xf37e + (g_ram[0x40c] >> 1)] = g_ram[0xf371];
+  memcpy(g_zenv.sram + 0x2000, g_ram + 0xf000, 0x500);
+  AstSaveSet(4, 0); AstSaveSet(2, 0xffff);
+  uint16 checksum = 0;
+  for (unsigned i = 0; i < 0x3000; i++) checksum += g_zenv.sram[i];
+  AstSaveSet(4, checksum); AstSaveSet(2, checksum ^ 0xffff);
+}
+
+static void AstSaveClearResult(void) {
+  if (!g_zenv.sram[0x2421]) return;
+  uint8 score = g_zenv.sram[0x2421];
+  AstCampaignSet(0, score);
+  AstSaveSet(0x2420, 0);
+  AstCampaignSet(0xf420, 0);
+  g_zenv.sram[0x236e] = score;
+  if (score < g_zenv.sram[0x236f]) g_zenv.sram[0x236f] = score;
+}
+static void AstRestoreMinuteOverride(void) {
+  // 65816 long word access to $7f:ffff crosses into mirrored $80:0000.
+  uint16 minute = AstCampaignGet(0xf4ff);
+  if (minute) { g_ram[0x1ffff] = minute; g_ram[0] = minute >> 8; }
+}
+void ZeldaAstInitializeSave(void) {
+  if (!ast_campaign.configured || g_zenv.sram_size != 0x4000) abort();
+  uint8 *s = g_zenv.sram;
+  unsigned episode = (ast_campaign.week - 1) * 2;
+  uint8 keep[10];
+  memcpy(keep, s + 0x2416, 2);
+  AstCampaignSet(0xbf, 1);
+  AstCampaignSet(0, 0);
+  if (AstSaveGet(0x23e3) != 0x55aa || (uint16)(g_ram[0x1fff1] - s[0x2411]) >= 2) {
+    memset(s + 0x2000, 0, 0x500);
+    memcpy(s + 0x2340, ast_campaign.save_debug && !(g_ram[0xf0] & 0x20) ?
+        ast_campaign.save_defaults_debug : ast_campaign.save_defaults, 62);
+    AstSaveSet(0x240e, 0xff);
+  }
+  // Preserve the four extra words after the potential reset, as on hardware.
+  memcpy(keep + 2, s + 0x2418, 8);
+  if (AstSaveGet(0x240e) != episode) {
+    AstSaveClearResult();
+    memcpy(s + 0x2500, s + 0x2000, 0x500);
+    memset(s + 0x2000, 0, 0x500);
+  }
+  bool same_identity = AstSaveGet(0x2410) == AstCampaignGet(0x1fff0) &&
+      AstSaveGet(0x2412) == AstCampaignGet(0x1fff2);
+  // Restoration W1 hook publishes an override before testing the hour.
+  if (!ast_campaign.original && ast_campaign.week == 1 && same_identity && g_ram[0xf4ff])
+    g_ram[0x1ffff] = g_ram[0xf4ff];
+  if (same_identity && s[0x2414] == g_ram[0x1fff9]) {
+    memcpy(g_ram + 0xf000, s + 0x2000, 0x500);
+    if (!ast_campaign.original) AstRestoreMinuteOverride();
+    if (g_ram[0xf421]) {
+      uint8 score = g_ram[0xf421];
+      AstCampaignSet(0, score);
+      if (g_ram[0x1ffff] >= 0x35) {
+        AstCampaignSet(0xf420, 0);
+        g_ram[0xf36e] = score;
+        if (score < g_ram[0xf36f]) g_ram[0xf36f] = score;
+      }
+    }
+  } else {
+    AstSaveClearResult();
+    memcpy(s + 0x2a00, s + 0x2000, 0x500);
+    memcpy(g_ram + 0xf000, s + 0x2500, 0x500);
+    if (!ast_campaign.original && ast_campaign.week > 1) AstRestoreMinuteOverride();
+    for (unsigned i = 0; i < 6; i++) memset(g_ram + 0xf000 + i * 32, 0, 24);
+    g_ram[0xf2d6] &= 15; g_ram[0xf2db] &= 15;
+    g_ram[0xf2de] &= 15; g_ram[0xf2e5] &= 31;
+    AstCampaignSet(0xf3c8, AstCampaignGet(0xf3c8) & ~1);
+    if (!ast_campaign.original && ast_campaign.week > 1 && !AstCampaignGet(0xf3c8)) {
+      g_ram[0x1ffff] = 6; g_ram[0] = 0;
+      AstCampaignSet(0xf4ff, 6); AstSaveSet(0x24ff, 6);
+    }
+    AstCampaignSet(0xf404, 0); AstCampaignSet(0xf366, 0);
+    unsigned v = (AstCampaignGet(0xf0d6) & 0xfff) | 0xf000;
+    AstCampaignSet(0xf0d6, v); AstSaveSet(0x20d6, v);
+    AstCampaignSet(0xf420, 0); g_ram[0xf3ce] = 0;
+    g_ram[0xf36f] = g_ram[0xf36e];
+  }
+  memcpy(s + 0x2416, keep, sizeof(keep));
+}
+
+bool ZeldaAstOriginalCampaign(void) { return ast_campaign.configured && ast_campaign.original; }
+
+uint8 ZeldaDecodeMainModule(uint8 wire, bool original) {
+  if (!original) return wire < 28 ? wire : 0xff;
+  if (wire == 0) return 0;
+  return wire <= 0x14 && wire != 0x10 ? wire + 4 : 0xff;
+}
+
+uint8 ZeldaEncodeMainModule(uint8 canonical, bool original) {
+  if (!original) return canonical < 28 ? canonical : 0xff;
+  if (canonical == 0) return 0;
+  return canonical >= 5 && canonical <= 24 && canonical != 20 ? canonical - 4 : 0xff;
+}
+
+uint8 ZeldaGetMainModule(void) {
+  return ZeldaDecodeMainModule(main_module_index, ZeldaAstOriginalCampaign());
+}
+
+void ZeldaSetMainModule(uint8 canonical) {
+  uint8 wire = ZeldaEncodeMainModule(canonical, ZeldaAstOriginalCampaign());
+  if (wire == 0xff) abort();
+  main_module_index = wire;
+}
+
+void ZeldaSetSavedMainModule(uint8 canonical) {
+  uint8 wire = ZeldaEncodeMainModule(canonical, ZeldaAstOriginalCampaign());
+  if (wire == 0xff) abort();
+  saved_module_for_menu = wire;
+}
+
+
+// Original broadcast continuation, including its three helper calls.
+// No reference state copy.
+// The restoration retains this code but jumps into its added menu instead.
+bool ZeldaAstFinalizeInitialState(void) {
+  if (!ast_campaign.start_ready || !g_zenv.ast_mode || ast_campaign.start_debug || g_zenv.sram_size != 0x4000) return false;
+  unsigned identity = AstSaveGet(0x2416);
+  unsigned avatar = g_zenv.sram[0x1c];
+  if (identity < 1 || identity > 7 || avatar > 1) return false;
+  unsigned episode = (ast_campaign.start_week - 1) * 2;
+  unsigned index = ast_campaign.start_week - 1;
+  AstSaveSet(0x240e, episode);
+  AstCampaignSet(0xf40e, episode);
+  for (unsigned off = 0x23db; off <= 0x23e1; off += 2) {
+    AstSaveSet(off, 0x010a);
+    AstCampaignSet(off + 0xd000, 0x010a);
+  }
+  g_zenv.sram[0x23c7] = g_ram[0xf3c7] = 2;
+  AstSaveSet(0x23e3, ast_campaign.start_signature);
+  AstCampaignSet(0xf3e3, ast_campaign.start_signature);
+  for (unsigned i = 0; i < 3; i++) {
+    static const unsigned src[] = {0x1fff0, 0x1fff2, 0x1fff9};
+    uint16 v = AstCampaignGet(src[i]);
+    AstSaveSet(0x2410 + i * 2, v);
+    AstCampaignSet(0xf410 + i * 2, v);
+  }
+  // The original stores a single word at X=$000f, not a buffer clear loop.
+  for (unsigned off = 0x1abf; off <= 0x1aff; off += 0x10) AstCampaignSet(off, 0);
+  AstCampaignSet(0xc00d, 7); AstCampaignSet(0xc013, 7);
+  AstCampaignSet(0xc00f, 0); AstCampaignSet(0xc015, 0);
+  AstCampaignSet(0x219, 0x6040); AstCampaignSet(0x21d, 0x4841);
+  AstCampaignSet(0x21f, 0x007f); AstCampaignSet(0x221, 0xffff);
+  AstCampaignSet(0x2b2, episode);
+  AstCampaignSet(0xf416, identity);
+  unsigned off = 0x2418 + index * 2;
+  uint16 bits = AstSaveGet(off) | ast_campaign.start_identity_masks[identity - 1];
+  AstCampaignSet(off + 0xd000, bits);
+  AstSaveSet(0x2e18 + index * 2, bits);
+  AstCampaignSet(0xf404, AstCampaignGet(0xf404) & ~1);
+  AstCampaignSet(0x4db, 0);
+  g_ram[0x204] = 0x80;
+  if (g_ram[0xf422]) g_ram[0xf359] = g_ram[0xf422];
+  g_ram[0xf349] = g_ram[0xf422] = 0;
+  // The original continuation emits an AST wire ID even when tested with
+  // restored-ROM configuration data.
+  g_ram[0x4aa] = 1; main_module_index = ZeldaEncodeMainModule(5, true); submodule_index = 0;
+  static const unsigned clear[] = {0x10e, 0x710, 0xab2, 0x1e70, 0x2b9, 0x1e88, 0x1e8a};
+  for (unsigned i = 0; i < sizeof(clear) / sizeof(clear[0]); i++) g_ram[clear[i]] = 0;
+  // The original reads avatar selection from $10:501c; use the equivalent
+  // persistent offset, not a read of the missing broadcast hardware.
+  g_ram[0x1e7e] = ast_campaign.start_avatar[avatar];
+  if (episode) {
+    for (unsigned i = 0; i < 4; i++)
+      if (g_ram[0xf35c + i] == 8) g_ram[0xf35c + i] = 2;
+  }
+  ZeldaAstCommitWorkingSave();
+  // The first two episodes initialize a stage from minute thresholds.
+  if (index < 2) {
+    unsigned minute = g_ram[0x1ffff];
+    if (minute >= ast_campaign.start_thresholds[0][index]) {
+      if (minute < ast_campaign.start_thresholds[1][index]) g_ram[0x4db] = 1;
+      else if (minute < ast_campaign.start_thresholds[2][index]) g_ram[0x4db] = 2;
+      else if (minute < ast_campaign.start_thresholds[3][index]) g_ram[0x4db] = 1;
+    }
+  }
+  return true;
+}
+
+// Restoration-only save presentation. Native PPU writes, not a reference copy.
+static void AstSaveScreenUpload(unsigned word, const uint8 *data, unsigned size) {
+  zelda_ppu_write_word(VMADDL, word);
+  for (unsigned i = 0; i < size; i += 2) {
+    zelda_ppu_write(VMDATAL, data[i]);
+    zelda_ppu_write(VMDATAH, data[i + 1]);
+  }
+}
+static unsigned AstSaveScreenDigit(unsigned value) {
+  value &= 255;
+  AstCampaignSet(0, value % 10); // assembly temporary, not gameplay state
+  AstCampaignSet(0x4d1, (value % 10) * 2);
+  AstCampaignSet(0x4cf, (value / 10) * 2);
+  return (value / 10 * 16) | (value % 10);
+}
+static unsigned AstSaveScreenScore(unsigned off) {
+  unsigned sum = 0, carry = 0;
+  for (int i = 6; i >= 0; i -= 2) {
+    unsigned next = sum + AstSaveGet(off + i) + carry;
+    sum = next & 0xffff; carry = next >> 16;
+  }
+  return sum & 255;
+}
+void ZeldaAstPrepareSavePresentation(void) {
+  if (!ast_campaign.configured || ast_campaign.original || !g_zenv.ast_intro_save_pending) abort();
+  zelda_ppu_write(INIDISP, 0x80);
+  zelda_ppu_write(BGMODE, 1);
+  zelda_ppu_write(BG1SC, 0);
+  zelda_ppu_write(BG2SC, 8);
+  zelda_ppu_write(BG12NBA, 0x21);
+  zelda_ppu_write(TM, 1);
+  zelda_ppu_write(TS, 0);
+  for (unsigned reg = BG1HOFS; reg < 0x2114; reg++) {
+    zelda_ppu_write(reg, 0); zelda_ppu_write(reg, 0);
+  }
+  zelda_ppu_write(VMAIN, 0x80);
+  zelda_ppu_write(CGADD, 0x80);
+  zelda_ppu_write(BG1VOFS, 0); zelda_ppu_write(BG1VOFS, 0);
+  AstSaveScreenUpload(0x1000, ast_campaign.save_screen_tiles, sizeof(ast_campaign.save_screen_tiles));
+  AstSaveScreenUpload(0, ast_campaign.save_screen_map, sizeof(ast_campaign.save_screen_map));
+  zelda_ppu_write_word(VMADDL, 0x3000);
+  // This restored code has a disabled DMA and reads an unmapped $30:60xx
+  // range instead. Current LoROM reference returns the address-bank open bus.
+  // Scope this to the restoration profile; do not infer original AST graphics.
+  AstCampaignSet(0xd2, 0x30);
+  AstCampaignSet(0xd0, g_ram[0x1ffe0] == 0 ? 0x6000 : g_ram[0x1ffe0] == 1 ? 0x6500 : 0x6a00);
+  for (unsigned i = 0; i < 128; i++) g_ram[0xe312 + i * 2] = 0x30;
+  unsigned v = g_ram[0x1ffe1];
+  g_ram[0xe328] = (v >> 4) + 4 + ((v >> 3) & 1);
+  g_ram[0xe32a] = (v & 15) + 4;
+  g_ram[0xe324] = 15;
+  AstCampaignSet(0x1ffb8, AstSaveScreenDigit(g_ram[0x1ffff]));
+  AstSaveSet(0x24f8, AstSaveScreenDigit(AstSaveScreenScore(0x23e5)));
+  g_zenv.sram[0x24fe] = g_ram[0xf4fe] = ast_campaign.week;
+  if (g_zenv.sram[0x29fa] == 1 && !g_zenv.sram[0x236e]) {
+    g_zenv.sram[0x24fa] = 1;
+    g_zenv.sram[0x201c] = g_zenv.sram[0x251c];
+    if (g_zenv.sram[0x201c] == 1) g_ram[0x1ffc0] = 1;
+    g_zenv.sram[0x236e] = g_zenv.sram[0x286e];
+    // Week 4 restoration clears field $F349 and remaps $F35A value 3 to 2.
+    if (ast_campaign.week == 4) {
+      g_ram[0xf349] = g_zenv.sram[0x2849] = 0;
+      if (g_zenv.sram[0x285a] == 3) g_ram[0xf35a] = g_zenv.sram[0x285a] = 2;
+    }
+    AstSaveSet(0x24f8, AstSaveScreenDigit(AstSaveScreenScore(0x28e5)));
+  }
+  zelda_ppu_write(CGADD, 0);
+  for (unsigned i = 0; i < sizeof(ast_campaign.save_screen_palette); i++)
+    zelda_ppu_write(CGDATA, ast_campaign.save_screen_palette[i]);
+  // Stop at the first display/beam poll. No NMI, clock tick or state reseed.
+}
+
+const uint8 *ZeldaAstGlyphRecord(unsigned glyph) {
+  if (!ast_campaign.configured || glyph >= 512 ||
+      WORD(g_ram[0x15b00 + glyph * 2]) != ast_campaign.glyph_index[glyph])
+    Die("AST glyph index unavailable");
+  return ast_campaign.packed_tiles[glyph];
+}
+
+void ZeldaAstBuildGlyphIndex(void) {
+  if (!ast_campaign.configured) abort();
+  for (unsigned i = 0; i < 513; i++)
+    AstCampaignSet(0x15b00 + i * 2, ast_campaign.glyph_index[i]);
+}
+
+// AST's original sparse two-tile graphics decoder ($8E:A06A).
+// It prepares WRAM tiles in the layout consumed by the existing NMI/graphics paths.
+void ZeldaAstBuildIntroTiles(void) {
+  if (!ast_campaign.configured) abort();
+  AstCampaignSet(0x1cd9, 0);
+  for (unsigned i = 0; i < 512; i++) {
+    unsigned x = (i / 16) * 32 + i % 16;
+    const uint8 *record = ast_campaign.packed_tiles[i];
+    uint8 *scratch = g_ram + 0x10000;
+    memset(scratch, 0, 64);
+    for (unsigned half = 0; half < 2; half++) {
+      const uint8 *src = record + half * 22;
+      uint8 *dst = scratch + half * 32;
+      memcpy(dst, src, 16);
+      for (unsigned j = 0; j < 6; j++) {
+        unsigned v = src[21 - j];
+        for (int k = 14 + (1 - j % 2); k >= 0; k -= 2, v >>= 1)
+          dst[16 + k] = (dst[16 + k] >> 1) | ((v & 1) << 7);
+      }
+      for (unsigned k = 0; k < 16; k++)
+        dst[k] = (dst[k] << 1) | (dst[16 + k] >> 7);
+    }
+    if (i == 0xcc) memset(scratch, 0, 64);
+    memcpy(g_ram + 0x2000 + x * 16, scratch, 16);
+    memcpy(g_ram + 0x2100 + x * 16, scratch + 32, 16);
+    AstCampaignSet(0x11200, (uint16)((i << 8) | (i >> 8)));
+    memset(g_ram + 0xbfc0, 0, 50);
+    memcpy(g_ram + 0xbfc0, record, 44);
+  }
+}
+
+static void AstCampaignPreFrame(void) {
+  unsigned h = g_ram[0x1fff9], m = g_ram[0x1ffff];
+  unsigned bcd = (m / 10) * 16 + m % 10;
+  if (!ast_campaign.configured) abort();
+  AstCampaignSet(0x4cb, h / 10 * 2);
+  AstCampaignSet(0x4cd, h % 10 * 2);
+  AstCampaignSet(0x4cf, m / 10 * 2);
+  AstCampaignSet(0x4d1, m % 10 * 2);
+  AstCampaignSet(0x4d3, bcd);
+  if (AstCampaignGet(0x4d5) != bcd) {
+    unsigned e = AstCampaignGet(0x2b2);
+    if ((e & 1) || e > 6 || m >= 60) abort();
+    unsigned mask = ast_campaign.masks[e / 2][m];
+    AstCampaignSet(0x4d5, bcd);
+    AstCampaignSet(0x19ea, 48);
+    AstCampaignSet(0x4d9, ast_campaign.delays[e / 2][m]);
+    // AST33: minute dispatch shifts right, visits slots 15..0. Only
+    // inactive/retirement paths are implemented; active handlers are next.
+    for (int slot = 30; slot >= 0; slot -= 2, mask >>= 1) {
+      if (mask & 1) {
+        if (!AstCampaignGet(0x1e40 + slot)) abort();
+      } else if (!AstCampaignGet(0x1e20 + slot)) {
+        AstCampaignSet(0x1e00 + slot, 0);
+        AstCampaignSet(0x1e20 + slot, 0);
+        AstCampaignSet(0x1e40 + slot, 0);
+      }
+    }
+    AstCampaignSet(0x4d7, 0);
+    sound_effect_1 = 6;
+  }
+  for (unsigned slot = 0; slot < 32; slot += 2)
+    if (AstCampaignGet(0x1e40 + slot)) abort(); // not yet ported active event handlers
+  unsigned t = AstCampaignGet(0x2b6);
+  if (t) AstCampaignSet(0x2b6, t - 1);
+  t = (uint16)(AstCampaignGet(0x19ea) + 1);
+  if (t >= 48) {
+    t = 0;
+    AstCampaignSet(0x19ec, (AstCampaignGet(0x19ec) + 1) & 1);
+  }
+  AstCampaignSet(0x19ea, t);
+  for (unsigned off = 0x1e72; off <= 0x1e74; off += 2) {
+    t = AstCampaignGet(off);
+    if (t) AstCampaignSet(off, t - 1);
+    if (AstCampaignGet(off) == 1) abort(); // expiry callbacks still outstanding
+  }
+}
+
+void ZeldaAstClockTick(void) {
+  // Restored standalone reference reports no broadcast packet. This is
+  // the ordinary countdown tail of $80:F836 and $B8:8180, not BS-X I/O.
+  uint16 ticks = AstCampaignGet(0x1fffa) - 1;
+  if (!ticks) abort(); // rollover, autosave and end-of-week hooks not yet integrated
+  AstCampaignSet(0x1fffa, ticks);
+  if (!ast_campaign.original && ticks <= 3600 && ticks % 300 == 0 && g_ram[0xf4fa] == 1)
+    abort(); // restoration timed overlay hook, not yet implemented
+}
+
 static void ZeldaRunGameLoop() {
+  if (g_zenv.ast_mode) AstCampaignPreFrame();
   frame_counter++;
   ClearOamBuffer();
   Module_MainRouting();
+  if (g_zenv.ast_intro_presentation_pending || g_zenv.ast_intro_save_pending) return;
   NMI_PrepareSprites();
   nmi_boolean = 0;
 }
 
-void ZeldaInitialize() {
+static void ZeldaInitializeForGame(bool ast) {
+  size_t sram_size = ast ? 0x4000 : 0x2000;
+  ast_campaign.configured = false;
+  g_zenv.ast_mode = ast;
+  g_zenv.ast_reference_seeded = false;
+  g_zenv.ast_intro_presentation_pending = false;
+  g_zenv.ast_intro_save_pending = false;
   g_zenv.dma = dma_init(NULL);
   g_zenv.ppu = ppu_init();
+  g_zenv.ppu->renderBuffer = NULL;
+  g_zenv.ppu->renderPitch = 0;
+  g_zenv.ppu->renderFlags = 0;
   g_zenv.ram = g_ram;
-  g_zenv.sram = (uint8*)calloc(8192, 1);
+  g_zenv.sram = (uint8*)calloc(sram_size, 1);
+  if (!g_zenv.sram) abort();
+  g_zenv.sram_size = sram_size;
   g_zenv.vram = g_zenv.ppu->vram;
   g_zenv.player = SpcPlayer_Create();
   SpcPlayer_Initialize(g_zenv.player);
   dma_reset(g_zenv.dma);
   ppu_reset(g_zenv.ppu);
 }
+
+void ZeldaInitialize() { ZeldaInitializeForGame(false); }
+void ZeldaInitializeAst() { ZeldaInitializeForGame(true); }
 
 static void ZeldaRunPolyLoop() {
   if (intro_did_run_step && !nmi_flag_update_polyhedral) {
@@ -283,14 +819,19 @@ static void ZeldaRunPolyLoop() {
 }
 
 void ZeldaRunFrameInternal(uint16 input, int run_what) {
-  if (animated_tile_data_src == 0)
+  if (g_zenv.ast_mode) {
+    // Native AST reset has not been ported yet. Never run ALTTP reset over
+    // a reference-seeded AST state (animated_tile_data_src can be zero).
+    if (!g_zenv.ast_reference_seeded || g_zenv.ast_intro_presentation_pending || g_zenv.ast_intro_save_pending) abort();
+  } else if (animated_tile_data_src == 0) {
     ZeldaInitializationCode();
+  }
 
   if (run_what & 2)
     ZeldaRunPolyLoop();
   if (run_what & 1)
     ZeldaRunGameLoop();
-  Interrupt_NMI(input);
+  if (!g_zenv.ast_intro_presentation_pending && !g_zenv.ast_intro_save_pending) Interrupt_NMI(input);
 }
 
 
@@ -362,6 +903,8 @@ void loadFunc(void *ctx, void *data, size_t data_size) {
 }
 
 static void InternalSaveLoad(SaveLoadFunc *func, void *ctx) {
+  // Do not emit an ALTTP snapshot with a truncated AST campaign save.
+  if (g_zenv.sram_size != 0x2000) abort();
   uint8 junk[58] = { 0 };
   func(ctx, junk, 27);
   func(ctx, g_zenv.player->ram, 0x10000);  // apu ram
@@ -378,11 +921,12 @@ static void InternalSaveLoad(SaveLoadFunc *func, void *ctx) {
 
 void ZeldaReset(bool preserve_sram) {
   frame_ctr_dbg = 0;
+  g_zenv.ast_reference_seeded = false;
   dma_reset(g_zenv.dma);
   ppu_reset(g_zenv.ppu);
   memset(g_zenv.ram, 0, 0x20000);
   if (!preserve_sram)
-    memset(g_zenv.sram, 0, 0x2000);
+    memset(g_zenv.sram, 0, g_zenv.sram_size);
   ZeldaApuLock();
   ZeldaRestoreMusicAfterLoad_Locked(true);
   ZeldaApuUnlock();
@@ -869,6 +1413,7 @@ void PatchCommand(char c) {
 
 
 void ZeldaReadSram() {
+  if (g_zenv.sram_size != 0x2000) abort(); // AST save format not yet implemented
   FILE *f = fopen("saves/sram.dat", "rb");
   if (f) {
     if (fread(g_zenv.sram, 1, 8192, f) != 8192)
@@ -879,6 +1424,7 @@ void ZeldaReadSram() {
 }
 
 void ZeldaWriteSram() {
+  if (g_zenv.sram_size != 0x2000) abort(); // never overwrite an ALTTP save with AST
   rename("saves/sram.dat", "saves/sram.bak");
   FILE *f = fopen("saves/sram.dat", "wb");
   if (f) {

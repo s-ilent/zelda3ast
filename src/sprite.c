@@ -13,6 +13,7 @@
 #include "tile_detect.h"
 #include "sprite_main.h"
 #include "assets.h"
+#include "ast_sprite_config.inc"
 static const uint16 kOamGetBufferPos_Tab0[6] = {0x171, 0x201, 0x31, 0xc1, 0x141, 0x1d1};
 static const uint16 kOamGetBufferPos_Tab1[48] = {
    0x30,  0x50,  0x80,  0xb0,  0xe0, 0x110, 0x140, 0x170, 0x1d0, 0x1d4, 0x1dc, 0x1e0, 0x1e4, 0x1ec, 0x1f0, 0x1f8,
@@ -777,7 +778,7 @@ void Sprite_HitTimer31(int k) {
   if (sprite_type[k] != 0x7a || is_in_dark_world)
     return;
   if (sprite_health[k] <= sprite_give_damage[k]) {
-    dialogue_message_index = 0x140;
+    dialogue_message_index = ast_sprites.enabled ? 0x4ab : 0x140;
     Sprite_ShowMessageMinimal();
   }
 }
@@ -812,7 +813,7 @@ void SpriteStunned_MainEx(int k, bool second_entry) {
   }
   Sprite_CheckTileProperty(k, 0x68);
 
-  if (kSpriteInit_Flags3[sprite_type[k]] & 0x10) {
+  if ((ast_sprites.enabled ? ast_sprites.props[7][sprite_type[k]] : kSpriteInit_Flags3[sprite_type[k]]) & 0x10) {
     sprite_flags3[k] |= 0x10;
     if (sprite_tiletype == 32)
       sprite_flags3[k] &= ~0x10;
@@ -954,7 +955,7 @@ void Sprite_ShowMessageUnconditional(uint16 msg) {  // 85e219
   messaging_module = 0;
   submodule_index = 2;
   saved_module_for_menu = main_module_index;
-  main_module_index = 14;
+  ZeldaSetMainModule(14);
   Sprite_NullifyHookshotDrag();
   link_speed_setting = 0;
   Link_CancelDash();
@@ -988,7 +989,7 @@ void Sprite_ShowMessageMinimal() {  // 85fa8e
   messaging_module = 0;
   submodule_index = 2;
   saved_module_for_menu = main_module_index;
-  main_module_index = 14;
+  ZeldaSetMainModule(14);
 }
 
 void Prepare_ApplyRumbleToSprites() {  // 8680fa
@@ -1107,7 +1108,7 @@ void Sprite_SpawnSecret(int k) {  // 868264
   }
 }
 
-void Sprite_Main() {  // 868328
+static void Sprite_PrepareFrame() {
   if (!player_is_indoors) {
     ancilla_floor[0] = 0;
     ancilla_floor[1] = 0;
@@ -1116,12 +1117,30 @@ void Sprite_Main() {  // 868328
     ancilla_floor[4] = 0;
     Sprite_ProximityActivation();
   }
-  is_in_dark_world = (savegame_is_darkworld != 0);
+  is_in_dark_world = (ZeldaAstOriginalCampaign() ? g_ram[0xf3cc] : savegame_is_darkworld) != 0;
   if (submodule_index == 0)
     drag_player_x = drag_player_y = 0;
   Oam_ResetRegionBases();
   Garnish_ExecuteUpperSlots();
-  Follower_Main();
+  if (ZeldaAstOriginalCampaign()) {
+    // Dynamic original follower and the additional bee/inventory hook are
+    // not yet ported. Only execute the observed no-follower/no-hook path.
+    if (g_ram[0xf3ce]) abort();
+    unsigned ep = g_ram[0x2b2];
+    bool bee_hook = main_module_index != 0x17 &&
+        ((!ep && !g_ram[0xf359] && g_ram[0xf35c] == 8) ||
+         (ep == 4 && g_ram[0x1e0a] && (g_ram[0xf35c] == 8 ||
+          g_ram[0xf35d] == 8 || g_ram[0xf35e] == 8 || g_ram[0xf35f] == 8)));
+    if (bee_hook) {
+      bool already_spawned = false;
+      for (int i = 15; i >= 0; i--)
+        if (sprite_state[i] && sprite_type[i] == 0xb2 && sprite_head_dir[i])
+          already_spawned = true;
+      if (!already_spawned) abort();
+    }
+  } else {
+    Follower_Main();
+  }
   byte_7E0FB2 = flag_is_sprite_to_pick_up;
   flag_is_sprite_to_pick_up = 0;
   HIBYTE(dungmap_var8) = 0x80;
@@ -1138,6 +1157,15 @@ void Sprite_Main() {  // 868328
   Ancilla_Main();
   Overlord_Main();
   archery_game_out_of_arrows = 0;
+}
+
+void ZeldaAstSpriteFramePrefix(void) {
+  assert(ZeldaAstOriginalCampaign() && player_is_indoors && submodule_index == 15);
+  Sprite_PrepareFrame();
+}
+
+void Sprite_Main() {  // 868328
+  Sprite_PrepareFrame();
   for (int i = 15; i >= 0; i--) {
     cur_object_index = i;
     Sprite_ExecuteSingle(i);
@@ -1621,7 +1649,7 @@ void CarriedSprite_CheckForThrow(int k) {  // 86df6d
   static const int8 kSpriteHeld_Throw_Yvel[4] = {-62, 63, 0, 0};
   static const uint8 kSpriteHeld_Throw_Zvel[4] = {4, 4, 4, 4};
 
-  if (main_module_index == 14)
+  if (ZeldaGetMainModule() == 14)
     return;
 
   if (player_near_pit_state != 2) {
@@ -1639,7 +1667,7 @@ void CarriedSprite_CheckForThrow(int k) {  // 86df6d
   sprite_state[k] = sprite_unk4[k];
   sprite_z_vel[k] = 0;
   sprite_unk3[k] = 0;
-  sprite_flags3[k] = sprite_flags3[k] & ~0x10 | kSpriteInit_Flags3[sprite_type[k]] & 0x10;
+  sprite_flags3[k] = sprite_flags3[k] & ~0x10 | (ast_sprites.enabled ? ast_sprites.props[7][sprite_type[k]] : kSpriteInit_Flags3[sprite_type[k]]) & 0x10;
   int j = link_direction_facing >> 1;
   sprite_x_vel[k] = kSpriteHeld_Throw_Xvel[j];
   sprite_y_vel[k] = kSpriteHeld_Throw_Yvel[j];
@@ -2063,20 +2091,20 @@ void Sprite_MoveXY(int k) {  // 86e92c
 
 void Sprite_MoveX(int k) {  // 86e932
   if (sprite_x_vel[k] != 0) {
-    uint32 t = sprite_x_subpixel[k] + (sprite_x_lo[k] << 8) + (sprite_x_hi[k] << 16) + ((int8)sprite_x_vel[k] << 4);
+    uint32 t = sprite_x_subpixel[k] + (sprite_x_lo[k] << 8) + (sprite_x_hi[k] << 16) + ((int8)sprite_x_vel[k] * 16);
     sprite_x_subpixel[k] = t, sprite_x_lo[k] = t >> 8, sprite_x_hi[k] = t >> 16;
   }
 }
 
 void Sprite_MoveY(int k) {  // 86e93e
   if (sprite_y_vel[k] != 0) {
-    uint32 t = sprite_y_subpixel[k] + (sprite_y_lo[k] << 8) + (sprite_y_hi[k] << 16) + ((int8)sprite_y_vel[k] << 4);
+    uint32 t = sprite_y_subpixel[k] + (sprite_y_lo[k] << 8) + (sprite_y_hi[k] << 16) + ((int8)sprite_y_vel[k] * 16);
     sprite_y_subpixel[k] = t, sprite_y_lo[k] = t >> 8, sprite_y_hi[k] = t >> 16;
   }
 }
 
 void Sprite_MoveZ(int k) {  // 86e96c
-  uint16 z = (sprite_z[k] << 8 | sprite_z_subpos[k]) + ((int8)sprite_z_vel[k] << 4);
+  uint16 z = (sprite_z[k] << 8 | sprite_z_subpos[k]) + ((int8)sprite_z_vel[k] * 16);
   sprite_z_subpos[k] = z;
   sprite_z[k] = z >> 8;
 }
@@ -2291,9 +2319,19 @@ void Sprite_CalculateSwordDamage(int k) {  // 86ed3f
 }
 
 void Sprite_ApplyCalculatedDamage(int k, int a) {  // 86ed89
+  if (Sprite_IsAstConfigured()) g_ram[0xcf3] = 0;
   if ((sprite_flags3[k] & 0x40) || sprite_type[k] >= 0xD8)
     return;
-  uint8 dmg = kEnemyDamages[damage_type_determiner * 8 | enemy_damage_data[sprite_type[k] * 16 | damage_type_determiner]];
+  unsigned cls = damage_type_determiner;
+  unsigned sub = enemy_damage_data[sprite_type[k] * 16 | cls];
+  uint8 dmg;
+  if (Sprite_IsAstConfigured() && cls == 0 && g_ram[0x2b2] != 0 && g_ram[0x2b2] != 4 && g_ram[0x1e0c]) {
+    static const uint8 ast_boomerang[8] = {0,1,32,4,4,4,0,0};
+    if (sub >= 8) abort();
+    dmg = ast_boomerang[sub];
+  } else {
+    dmg = kEnemyDamages[cls * 8 | sub];
+  }
   Sprite_GiveDamage(k, dmg, a);
 }
 
@@ -2417,7 +2455,8 @@ void Sprite_MiniMoldorm_Recoil(int k) {  // 86eec8
       sprite_die_action[k] = 3;
     if (sprite_unk1[k] != 0) {
       sprite_unk1[k] = 0;
-      sprite_flags5[k] = 0;
+      if (!Sprite_IsAstConfigured() || !g_ram[0x1e16])
+        sprite_flags5[k] = 0;
     }
   }
 
@@ -3621,7 +3660,7 @@ void Sprite_DisableAll() {  // 89c22f
 }
 
 void Dungeon_LoadSprites() {  // 89c290
-  const uint8 *src = kDungeonSprites + kDungeonSpriteOffs[dungeon_room_index2];
+  const uint8 *src = ast_sprites.enabled ? AstDungeonList(dungeon_room_index2) : kDungeonSprites + kDungeonSpriteOffs[dungeon_room_index2];
   byte_7E0FB1 = dungeon_room_index2 >> 3 & 0xfe;
   byte_7E0FB0 = (dungeon_room_index2 & 0xf) << 1;
   sort_sprites_setting = *src++;
@@ -3646,7 +3685,7 @@ int Dungeon_LoadSingleSprite(int k, const uint8 *src) {  // 89c327
     Dungeon_LoadSingleOverlord(src);
     return k - 1;
   }
-  if (!(kSpriteInit_DeflBits[type] & 1) && (sprite_where_in_room[dungeon_room_index2] & (1 << k)))
+  if (!((ast_sprites.enabled ? ast_sprites.props[4][type] : kSpriteInit_DeflBits[type]) & 1) && (sprite_where_in_room[dungeon_room_index2] & (1 << k)))
     return k;
   sprite_state[k] = 8;
   tmp_counter = y;
@@ -3700,7 +3739,7 @@ void Sprite_ResetAll_noDisable() {  // 89c452
   byte_7E0FC6 = 0;
   sprite_limit_instance = 0;
   sort_sprites_setting = 0;
-  if (follower_indicator != 13)
+  if ((ZeldaAstOriginalCampaign() ? g_ram[0xf3ce] : follower_indicator) != 13)
     super_bomb_indicator_unk2 = 0xfe;
   memset(sprite_where_in_room, 0, 0x1000);
   memset(overworld_sprite_was_loaded, 0, 0x200);
@@ -3721,8 +3760,8 @@ void Sprite_OverworldReloadAll_justLoad() {  // 89c49d
 void Overworld_LoadSprites() {  // 89c4ac
   sprcoll_x_base = (overworld_area_index & 7) << 9;
   sprcoll_y_base = ((overworld_area_index & 0x3f) >> 2 & 0xe) << 8;
-  sprcoll_x_size = sprcoll_y_size = kOverworldAreaSprcollSizes[BYTE(overworld_area_index)] << 8;
-  const uint8 *src = GetOverworldSpritePtr(overworld_area_index);
+  sprcoll_x_size = sprcoll_y_size = (ast_sprites.enabled ? ast_sprites.bank9[0x4829 + BYTE(overworld_area_index)] : kOverworldAreaSprcollSizes[BYTE(overworld_area_index)]) << 8;
+  const uint8 *src = ast_sprites.enabled ? AstOverworldList(overworld_area_index) : GetOverworldSpritePtr(overworld_area_index);
   uint8 b;
 
   for (; (b = src[0]) != 0xff; src += 3) {
@@ -3964,23 +4003,41 @@ void Sprite_KillSelf(int k) {  // 89f1f8
     sprite_N[k] = 0xff;
 }
 
+bool Sprite_IsAstConfigured(void) { return ast_sprites.enabled; }
+
+// One sample represents the low byte read after latching the H counter.
+void Sprite_SetAstCounterSource(uint8 (*sample)(void *), void *context) {
+  ast_sprites.counter_sample = sample;
+  ast_sprites.counter_context = context;
+}
+bool Sprite_AstHasCounterSource(void) { return ast_sprites.enabled && ast_sprites.counter_sample != NULL; }
+uint8 Sprite_AstRandom(bool *carry) {
+  if (!Sprite_AstHasCounterSource() || !carry) abort();
+  unsigned sum = (unsigned)ast_sprites.counter_sample(ast_sprites.counter_context) + frame_counter + *carry;
+  sum = (sum & 255) + byte_7E0FA1 + (sum >> 8);
+  *carry = sum > 255;
+  return byte_7E0FA1 = (uint8)sum;
+}
+
+uint8 Sprite_GetInitBumpDamage(unsigned type) { return ast_sprites.enabled ? ast_sprites.props[5][type] : kSpriteInit_BumpDamage[type]; }
+
 void SpritePrep_LoadProperties(int k) {  // 8db818
   SpritePrep_ResetProperties(k);
   int j = sprite_type[k];
-  sprite_flags2[k] = kSpriteInit_Flags2[j];
-  sprite_health[k] = kSpriteInit_Health[j];
-  sprite_flags4[k] = kSpriteInit_Flags4[j];
-  sprite_flags5[k] = kSpriteInit_Flags5[j];
-  sprite_defl_bits[k] = kSpriteInit_DeflBits[j];
-  sprite_bump_damage[k] = kSpriteInit_BumpDamage[j];
-  sprite_flags[k] = kSpriteInit_Flags[j];
+  sprite_flags2[k] = (ast_sprites.enabled ? ast_sprites.props[0][j] : kSpriteInit_Flags2[j]);
+  sprite_health[k] = (ast_sprites.enabled ? ast_sprites.props[1][j] : kSpriteInit_Health[j]);
+  sprite_flags4[k] = (ast_sprites.enabled ? ast_sprites.props[2][j] : kSpriteInit_Flags4[j]);
+  sprite_flags5[k] = (ast_sprites.enabled ? ast_sprites.props[3][j] : kSpriteInit_Flags5[j]);
+  sprite_defl_bits[k] = (ast_sprites.enabled ? ast_sprites.props[4][j] : kSpriteInit_DeflBits[j]);
+  sprite_bump_damage[k] = (ast_sprites.enabled ? ast_sprites.props[5][j] : kSpriteInit_BumpDamage[j]);
+  sprite_flags[k] = (ast_sprites.enabled ? ast_sprites.props[6][j] : kSpriteInit_Flags[j]);
   sprite_room[k] = player_is_indoors ? dungeon_room_index2 : overworld_area_index;
-  sprite_flags3[k] = kSpriteInit_Flags3[j];
-  sprite_oam_flags[k] = kSpriteInit_Flags3[j] & 0xf;
+  sprite_flags3[k] = (ast_sprites.enabled ? ast_sprites.props[7][j] : kSpriteInit_Flags3[j]);
+  sprite_oam_flags[k] = (ast_sprites.enabled ? ast_sprites.props[7][j] : kSpriteInit_Flags3[j]) & 0xf;
 }
 
 void SpritePrep_LoadPalette(int k) {  // 8db85c
-  int f = kSpriteInit_Flags3[sprite_type[k]];
+  int f = (ast_sprites.enabled ? ast_sprites.props[7][sprite_type[k]] : kSpriteInit_Flags3[sprite_type[k]]);
   sprite_flags3[k] = f;
   sprite_oam_flags[k] = f & 15;
 }

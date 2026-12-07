@@ -54,6 +54,7 @@ void Hud_AnimateHeartRefill();
 bool Hud_RefillMagicPower();
 void Hud_RestoreTorchBackground();
 void Hud_RebuildIndoor();
+bool ZeldaConfigureAstHud(const uint8 *rom, size_t size, unsigned week);
 void Hud_Rebuild();
 const uint16 *Hud_GetItemBoxPtr(int item);
 int GetCurrentItemButtonIndex();

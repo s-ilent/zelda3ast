@@ -298,7 +298,30 @@ static void Hud_GotoNextItem(uint8 *item, uint8 first_item_index) {
   }
 }
 
+static void Hud_OriginalAstFloorIndicator(void) {
+  uint16 *tile = (uint16 *)(g_ram + 0xc872);
+  if (!hud_floor_changed_timer) {
+    tile[0] = tile[1] = tile[32] = tile[33] = 0x7f;
+    return;
+  }
+  WORD(hud_floor_changed_timer) = hud_floor_changed_timer == 0xbf ? 0 : hud_floor_changed_timer + 1;
+  tile[0] = 0x251e; tile[1] = 0x250f;
+  tile[32] = 0x2520; tile[33] = 0x251f;
+  unsigned k = 0, j = dung_cur_floor;
+  if ((int16)dungeon_room_index_prev < 0) {
+    sound_effect_ambient = 5;
+    k = 1; j ^= 0xff;
+  } else if (!WORD(dung_cur_floor) && dungeon_room_index != 2 && g_ram[0xf3c7] < 2) {
+    sound_effect_ambient = 3;
+  }
+  assert(j < 11);
+  tile[k] = kDungFloorIndicator_Gfx0[j];
+  tile[k + 32] = kDungFloorIndicator_Gfx1[j];
+  flag_update_hud_in_nmi++;
+}
+
 void Hud_FloorIndicator() {  // 8afd0c
+  if (ZeldaAstOriginalCampaign()) { Hud_OriginalAstFloorIndicator(); return; }
   uint16 a = hud_floor_changed_timer;
   if (a == 0) {
     Hud_RemoveSuperBombIndicator();
@@ -368,7 +391,10 @@ static int MaxRupees() {
   return enhanced_features0 & kFeatures0_CarryMoreRupees ? 9999 : 999;
 }
 
+static void Hud_OriginalAstRefillLogic(void);
+
 void Hud_RefillLogic() {  // 8ddb92
+  if (ZeldaAstOriginalCampaign()) { Hud_OriginalAstRefillLogic(); return; }
   if (overworld_map_state)
     return;
   if (link_magic_filler) {
@@ -693,7 +719,48 @@ uint8 Hud_LookupInventoryItem(uint8 item) {
   return kNewStyleInventory ? kHudItemToItemNew[item] : kHudItemToItemOrg[item];
 }
 
+// Original AST uses a different inventory order and HUD tilemap. The data
+// tables are loaded from the selected episode, not from ALTTP's assets.
+static uint8 ast_hud_equipped[16];
+static uint16 ast_hud_base[199], ast_hud_clock[20], ast_hud_magic[17][4];
+static ItemBoxGfx ast_hud_icons[15][10];
+static uint8 ast_hud_icon_counts[15];
+static bool ast_hud_ready;
+
+static unsigned AstHudRead16(const uint8 *p) { return p[0] | p[1] << 8; }
+
+bool ZeldaConfigureAstHud(const uint8 *rom, size_t size, unsigned week) {
+  ast_hud_ready = false;
+  if (!rom || size != 0x100000 || week < 1 || week > 4) return false;
+  const uint8 *bank = rom + 0x50000; // LoROM bank $8A
+  unsigned delta = week >= 3 ? 2 : 0;
+  #define AST_HUD_ROM(a) (bank + (a) - 0x8000 - delta)
+  const uint8 *r = AST_HUD_ROM(0xe628);
+  if (r[0] != 0x20 || r[3] != 0x6b || r[6] != 0x8b ||
+      AstHudRead16(r + 8) != 397 || AstHudRead16(r + 11) != 0xed71 - delta ||
+      AstHudRead16(r + 14) != 0xc780) return false;
+  memcpy(ast_hud_base, AST_HUD_ROM(0xed71), sizeof(ast_hud_base));
+  memcpy(ast_hud_equipped, AST_HUD_ROM(0xe5d6), sizeof(ast_hud_equipped));
+  memcpy(ast_hud_clock, AST_HUD_ROM(0xe76b), sizeof(ast_hud_clock));
+  memcpy(ast_hud_magic, AST_HUD_ROM(0xece9), sizeof(ast_hud_magic));
+  for (unsigned i = 0; i < 15; i++) {
+    unsigned p = AstHudRead16(AST_HUD_ROM(0xe64f) + i * 2);
+    unsigned end = i == 14 ? 0xe39a - delta : AstHudRead16(AST_HUD_ROM(0xe64f) + (i+1)*2);
+    if (p < 0x8000 || end <= p || end - p > 80 || (end-p)%8) return false;
+    ast_hud_icon_counts[i] = (end-p)/8;
+    memcpy(ast_hud_icons[i], bank + p - 0x8000, end-p);
+  }
+  #undef AST_HUD_ROM
+  ast_hud_ready = true;
+  return true;
+}
+
 void Hud_UpdateEquippedItem() {  // 8ddfaf
+  if (ZeldaAstOriginalCampaign()) {
+    assert(ast_hud_ready && hud_cur_item < 16);
+    current_item_y = ast_hud_equipped[hud_cur_item];
+    return;
+  }
   if (hud_cur_item >= kHudItem_Bottle1)
     link_item_bottle_index = hud_cur_item - kHudItem_Bottle1 + 1;
 
@@ -900,6 +967,23 @@ void Hud_RestoreNormalMenu() {  // 8de346
 }
 
 void Hud_SearchForEquippedItem() {  // 8de399
+  if (ZeldaAstOriginalCampaign()) {
+    bool any = false;
+    for (unsigned i = 0; i < 20; i++) any |= g_ram[0xf340+i] != 0;
+    if (!any) {
+      hud_cur_item = g_ram[0x203] = hud_var1 = 0;
+      return;
+    }
+    // Original search wraps at slot 15. Reject impossible fixtures with
+    // only non-selectable inventory bytes rather than hang forever.
+    assert(hud_cur_item <= 15);
+    if (!hud_cur_item) hud_cur_item = 1;
+    for (unsigned n = 0; n < 15; n++) {
+      if (g_ram[0xf33f + hud_cur_item]) return;
+      hud_cur_item = hud_cur_item == 15 ? 1 : hud_cur_item + 1;
+    }
+    abort();
+  }
   if (!Hud_HaveAnyItems()) {
     hud_cur_item = 0;
     hud_var1 = 0;
@@ -1461,7 +1545,163 @@ static void Hud_Update_Inventory() {  // 8dfc09
     dst[HUDXY(10, 0)] = 0x247f;
 }
 
+// Original $8A:E628 (weeks 3/4: E626). Reuse the shared heart and
+// item tile drawing helpers, with original AST's layout and save offsets.
+static void Hud_OriginalAstDrawHearts(void);
+static void Hud_OriginalAstDrawCounters(void);
+static void Hud_RebuildOriginalAst(void) {
+  assert(ast_hud_ready && hud_cur_item <= 15);
+  memcpy(g_ram + 0xc780, ast_hud_base, sizeof(ast_hud_base));
+  #define AT(a) (*(uint16 *)(g_ram + (a)))
+  if (g_ram[0xf340]) {
+    bool silver = g_ram[0xf340] >= 3;
+    if (silver) { AT(0xc816)=0x2486; AT(0xc818)=0x2487; }
+    g_ram[0xf340] = (silver ? 3 : 1) + (g_ram[0xf379] != 0);
+  }
+  if (hud_cur_item) {
+    unsigned item = g_ram[0xf33f + hud_cur_item];
+    if (hud_cur_item == 3) item = 1;
+    if (hud_cur_item == 15) {
+      assert(item <= 4);
+      item = g_ram[0xf35b + item];
+    }
+    assert(item < ast_hud_icon_counts[hud_cur_item-1]);
+    Hud_DrawItem((uint16 *)(g_ram + 0xc7c4), &ast_hud_icons[hud_cur_item-1][item]);
+  }
+  #undef AT
+  Hud_OriginalAstDrawHearts();
+  Hud_OriginalAstDrawCounters();
+  flag_update_hud_in_nmi++;
+}
+
+static void Hud_OriginalAstDrawHearts(void) {
+  #define AT(a) (*(uint16 *)(g_ram + (a)))
+  for (unsigned i=0;i<10;i++) AT(0xc7e8+i*2)=AT(0xc828+i*2)=0x207f;
+  static const uint16 empty[] = {0x24a2,0x24a2,0x24a2}, filled[] = {0x24a2,0x24a1,0x24a0};
+  Hud_UpdateHearts_Inner((uint16 *)(g_ram+0xc7e8), empty, g_ram[0xf36e]);
+  Hud_UpdateHearts_Inner((uint16 *)(g_ram+0xc7e8), filled, (g_ram[0xf36f]+3)&~3);
+  #undef AT
+}
+
+static void Hud_OriginalAstDrawCounters(void) {
+  #define AT(a) (*(uint16 *)(g_ram + (a)))
+  if (g_ram[0xf37d]) { AT(0xc884)=0x2851; AT(0xc886)=0x28f7; }
+  unsigned magic=(g_ram[0xf370]+7)>>3;
+  assert(magic <= 16);
+  for(unsigned i=0;i<4;i++) AT(0xc8ca-i*2)=ast_hud_magic[magic][i];
+  unsigned score=AT(0xf363) | (unsigned)g_ram[0xf365]<<16;
+  // The original has six decimal scratch digits but displays the last five.
+  for(unsigned i=0;i<5;i++) { AT(0xc7e4-i*2)=0x2490+score%10; score/=10; }
+  unsigned bombs=g_ram[0xf342], arrows=g_ram[0xf379], keys=g_ram[0xf371];
+  uint8 digits[4];
+  Hud_IntToDecimal(bombs,digits);
+  AT(0xc7d6)=bombs && AT(0x1e08)?0x2524:0x2400|digits[2];
+  AT(0xc7d8)=bombs && AT(0x1e08)?0x254f:0x2400|digits[3];
+  Hud_IntToDecimal(arrows,digits);
+  AT(0xc856)=arrows && AT(0x1e1e)?0x2524:0x2400|digits[2];
+  AT(0xc858)=arrows && AT(0x1e1e)?0x254f:0x2400|digits[3];
+  AT(0xc85c)=keys==0xff?0x247f:0x2490+keys%10;
+  if(keys==0xff) AT(0xc81c)=0x247f;
+  static const uint16 clock_dst[]={0xc7ca,0xc7cc,0xc7d0,0xc7d2};
+  for(unsigned i=0;i<4;i++) {
+    unsigned n=g_ram[0x4cb+i*2]; assert(n<=18 && !(n&1));
+    AT(clock_dst[i])=ast_hud_clock[n];
+    AT(clock_dst[i]+0x40)=ast_hud_clock[n+1];
+  }
+  AT(0xc7ce)=AT(0x19ec)?0x2523:0x207f;
+  AT(0xc80e)=AT(0x19ec)?0xa523:0x207f;
+  #undef AT
+}
+
+static void Hud_OriginalAstRefillLogic(void) {
+  if (overworld_map_state) return;
+  uint8 *s = g_ram + 0xf340;
+  if (s[0x35]) {
+    if (s[0x30] >= 128) { s[0x30] = 128; s[0x35] = 0; }
+    else {
+      s[0x35]--; s[0x30]++;
+      if (!(frame_counter & 3) && !sound_effect_1) sound_effect_1 = 45;
+    }
+  }
+  unsigned goal = WORD(s[0x20]) | (unsigned)s[0x22] << 16;
+  unsigned score = WORD(s[0x23]) | (unsigned)s[0x25] << 16;
+  // The FF goal bank is an unverified forced-decrement path.
+  if (s[0x22] == 0xff) abort();
+  if (score != goal) {
+    if (score > goal) score--;
+    else {
+      score++;
+      if ((score >> 16) && (score & 0xffff) >= 0x86a0) {
+        WORD(s[0x20]) = 0x869f; s[0x22] = 1;
+      }
+    }
+    WORD(s[0x23]) = score; s[0x25] = score >> 16;
+    if (!sound_effect_1) {
+      if (!(rupee_sfx_sound_delay++ & 7)) sound_effect_1 = 41;
+    } else rupee_sfx_sound_delay = 0;
+  } else rupee_sfx_sound_delay = 0;
+  if (s[0x37]) {
+    assert(s[0x32] < 8); s[0x37]--;
+    if (s[2] != kMaxBombsForLevel[s[0x32]]) s[2]++;
+  }
+  if (s[0x38]) {
+    assert(s[0x33] < 8); s[0x38]--;
+    if (s[0x39] != kMaxArrowsForLevel[s[0x33]]) s[0x39]++;
+    if (s[0] & 1) {
+      s[0]++;
+      Hud_SearchForEquippedItem();
+      overworld_map_state++;
+      Hud_OriginalAstDrawHearts();
+      Hud_OriginalAstDrawCounters();
+      flag_update_hud_in_nmi++;
+      Hud_UpdateEquippedItem();
+      Hud_RebuildOriginalAst();
+      overworld_map_state = 0;
+    }
+  }
+  assert(s[0x2e] <= 160);
+  if (!flag_is_link_immobilized && !s[0x34] && s[0x2f] < kMaxHealthForLevel[s[0x2e] >> 3]) {
+    if (link_lowlife_countdown_timer_beep) link_lowlife_countdown_timer_beep--;
+    else if (!sound_effect_1) {
+      link_lowlife_countdown_timer_beep = 31;
+      sound_effect_1 = 43;
+    }
+  }
+  if (!is_doing_heart_animation && s[0x34]) {
+    if (s[0x2f] >= s[0x2e]) {
+      s[0x2f] = s[0x2e]; s[0x34] = 0;
+    } else {
+      unsigned health = s[0x2f] + 8;
+      s[0x2f] = health >= s[0x2e] ? s[0x2e] : health;
+      if (!sound_effect_2) sound_effect_2 = 13;
+      s[0x34] -= 8;
+      is_doing_heart_animation++;
+      animate_heart_refill_countdown = 7;
+    }
+  }
+  if (is_doing_heart_animation) {
+    Hud_OriginalAstDrawCounters();
+    if (!--animate_heart_refill_countdown) {
+      static const uint16 frames[] = {0x24a3,0x24a4,0x24a3,0x24a0};
+      unsigned n = ((uint16)((s[0x2f] & ~7) - 1) >> 3);
+      assert(n < 20 && animate_heart_refill_countdown_subpos < 4);
+      unsigned idx = n < 10 ? n : n + 22;
+      animate_heart_refill_countdown = 1;
+      ((uint16 *)(g_ram+0xc7e8))[idx] = frames[animate_heart_refill_countdown_subpos];
+      animate_heart_refill_countdown_subpos = (animate_heart_refill_countdown_subpos + 1) & 3;
+      if (!animate_heart_refill_countdown_subpos) {
+        Hud_RebuildOriginalAst(); is_doing_heart_animation = 0;
+      }
+    }
+  } else {
+    Hud_OriginalAstDrawHearts();
+    Hud_OriginalAstDrawCounters();
+  }
+  flag_update_hud_in_nmi++;
+}
+
 void Hud_Rebuild() {  // 8dfa70
+  if (ZeldaAstOriginalCampaign()) { Hud_RebuildOriginalAst(); return; }
   // Ensure all of the 165 hud words are initialized.
   // This was broken by my previous reorg... quick fix for now.
   if (hud_tile_indices_buffer[HUDXY(8, 2)] == 0) {

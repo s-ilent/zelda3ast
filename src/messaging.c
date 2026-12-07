@@ -274,7 +274,7 @@ void TransferMode7Characters() {  // 80e399
     HIBYTE(dst[i]) = src[i];
 }
 
-void Module0E_Interface() {  // 80f800
+static void Interface_PrepareFrame(void) {
   bool skip_run = false;
   if (player_is_indoors) {
     if (submodule_index == 3) {
@@ -294,6 +294,15 @@ void Module0E_Interface() {  // 80f800
     if (submodule_index != 2)
       OrientLampLightCone();
   }
+}
+
+void ZeldaAstDialogueFramePrefix(void) {
+  assert(ZeldaAstOriginalCampaign() && main_module_index == 0x0a && submodule_index == 2 && player_is_indoors);
+  Interface_PrepareFrame();
+}
+
+void Module0E_Interface() {  // 80f800
+  Interface_PrepareFrame();
   RunInterface();
   BG2HOFS_copy = BG2HOFS_copy2 + bg1_x_offset;
   BG2VOFS_copy = BG2VOFS_copy2 + bg1_y_offset;
@@ -369,7 +378,7 @@ void Module0E_0B_SaveMenu() {  // 80f9fa
     nmi_load_bg_from_vram = 1;
     if (choice_in_multiselect_box) {
       sound_effect_ambient = 15;
-      main_module_index = 23;
+      ZeldaSetMainModule(23);
       submodule_index = 1;
       index_of_changable_dungeon_objs[0] = 0;
       index_of_changable_dungeon_objs[1] = 0;
@@ -816,7 +825,7 @@ void Death_Func15(bool count_as_death) {  // 89f50f
     if (sram_progress_indicator) {
       if (subsubmodule_index == 0)
         SaveGameFile();
-      main_module_index = 5;
+      ZeldaSetMainModule(5);
       submodule_index = 0;
       nmi_load_bg_from_vram = 0;
     } else {
@@ -1251,7 +1260,7 @@ void WorldMap_SetUpHDMA() {  // 8abc96
   TMW_copy = 0;
   TSW_copy = 0;
 
-  if (main_module_index == 20) {
+  if (ZeldaGetMainModule() == 20) {
     HdmaSetup(0xABDDD, 0xABDDD, 0x42, (uint8)M7A, (uint8)M7D, 0);
     HDMAEN_copy = 0xc0;
   } else if (submodule_index != 10) {
@@ -2111,14 +2120,275 @@ void CopySaveToWRAM() {  // 8ccfbb
     mosaic_level = 0;
 
   hud_var1 = 128;
-  main_module_index = 5;
+  ZeldaSetMainModule(5);
   submodule_index = 0;
   which_entrance = 0;
   nmi_disable_core_updates = 0;
   hud_palette = 0;
 }
 
+// Original Japanese dialogue: bank $9C:8000..C072, $FB terminators.
+// This is distinct from the sparse graphics directory at $7F:5B00.
+static struct {
+  uint8 stream[0x4073];
+  uint16 pointers[366];
+  bool ready;
+} ast_dialogue;
+
+bool ZeldaConfigureAstDialogue(const uint8 *rom, size_t size) {
+  ast_dialogue.ready = false;
+  if (!rom || size != 0x100000) return false;
+  const uint8 *bank = rom + 0xe0000;
+  static const uint8 lengths[] = {1,1,1,1,1,1,1,2,2,2,1};
+  if (memcmp(bank + 0x4073, lengths, sizeof(lengths))) return false;
+  unsigned pos = 0, count = 1;
+  ast_dialogue.pointers[0] = 0x8000;
+  while (pos < sizeof(ast_dialogue.stream)) {
+    unsigned cmd = bank[pos], n = lengths[cmd < 0xf6 ? 0 : cmd - 0xf5];
+    if (cmd == 0xfe) {
+      if (pos + 1 >= sizeof(ast_dialogue.stream)) return false;
+      unsigned ext = bank[pos + 1];
+      if (ext < 0x67 || ext > 0x7f) return false;
+      n += bank[0x4016 + ext] >> 7;
+    }
+    if (n > sizeof(ast_dialogue.stream) - pos) return false;
+    pos += n;
+    if (cmd == 0xfb) {
+      if (count >= 366) return false;
+      ast_dialogue.pointers[count++] = 0x8000 + pos;
+    }
+  }
+  if (count != 366 || ast_dialogue.pointers[365] != 0xc073) return false;
+  memcpy(ast_dialogue.stream, bank, sizeof(ast_dialogue.stream));
+  ast_dialogue.ready = true;
+  return true;
+}
+
+void ZeldaAstBuildMessagePointers(void) {
+  if (!ast_dialogue.ready) Die("AST message directory unavailable");
+  for (unsigned i = 0; i < 366; i++)
+    WORD(g_ram[0x171c0 + i * 2]) = ast_dialogue.pointers[i];
+}
+
+// Original $8E:992A: preserve its mixed-width command/glyph buffer.
+// The stream cursor remains on the terminating $FB; the output gets $7F7F.
+void ZeldaAstLoadDialogueBuffer(void) {
+  if (!ast_dialogue.ready || dialogue_message_index >= 365) Die("Invalid AST message index");
+  unsigned start = WORD(g_ram[0x171c0 + dialogue_message_index * 2]);
+  if (start != ast_dialogue.pointers[dialogue_message_index]) Die("AST message directory not initialized");
+  const uint8 *src = ast_dialogue.stream + start - 0x8000;
+  unsigned len = ast_dialogue.pointers[dialogue_message_index + 1] - start;
+  unsigned y = 0, x = 0;
+  uint8 *dst = g_ram + 0x11200;
+  WORD(dst[0]) = 0x7f7f;
+  for (;;) {
+    if (y >= len || x + 8 >= 0x600) Die("Invalid AST message buffer");
+    unsigned cmd = src[y];
+    if (cmd == 0xfb) break;
+    if (cmd < 0xf6 || cmd == 0xff) {
+      WORD(dst[x]) = cmd << 8; x += 2; y++;
+    } else if (cmd == 0xfd || cmd == 0xfc) {
+      if (y + 1 >= len) Die("Truncated AST glyph");
+      WORD(dst[x]) = (src[y+1] << 8) | (cmd == 0xfd ? 1 : 0x7a); x += 2; y += 2;
+    } else if (cmd <= 0xfa) {
+      static const uint8 commands[] = {0x73,0x74,0x75,0x76,0x7e};
+      dst[x++] = commands[cmd - 0xf6]; y++;
+    } else if (cmd == 0xfe) {
+      if (++y >= len) Die("Truncated AST command");
+      unsigned ext = src[y];
+      if (ext == 0x6a) {
+        unsigned n = 4;
+        for (unsigned i = 0; i < 4; i++) {
+          uint16 v = WORD(g_zenv.sram[0x23db + 2*i]);
+          uint16 glyph = ((v & 15) | ((v >> 1) & 0xfff0));
+          glyph = (glyph << 8) | (glyph >> 8);
+          WORD(dst[x + 2*i]) = glyph == 0xcc00 ? 0xff00 : glyph;
+        }
+        while (n && WORD(dst[x + (n-1)*2]) == 0xff00) n--;
+        x += n*2; y++;
+      } else if (ext == 0x6b || ext == 0x6c || ext == 0x6d) {
+        if (y + 1 >= len) Die("Truncated AST command parameter");
+        unsigned param = src[y+1];
+        if (ext == 0x6b) text_render_state = param;
+        else if (ext == 0x6d) {
+          if (param > 1) Die("Invalid AST window position");
+          text_msgbox_topleft = kText_Positions[param];
+        } else {
+          if (param >= 4) Die("Invalid AST dialogue number");
+          unsigned v = dialogue_number[param >> 1];
+          if (param & 1) v >>= 4;
+          WORD(dst[x]) = (0xa0 + (v & 15)) << 8; x += 2;
+        }
+        y += 2;
+      } else if (ext == 0x6e || (ext >= 0x77 && ext <= 0x7a)) {
+        if (y + 1 >= len) Die("Truncated AST command parameter");
+        WORD(dst[x]) = ext | src[y+1] << 8; x += 2; y += 2;
+      } else if (ext >= 0x67 && ext <= 0x7f) {
+        // Original 16-bit overlapping store, advancing only one byte.
+        if (y + 1 >= len) Die("Truncated AST command");
+        WORD(dst[x]) = ext | src[y+1] << 8; x++; y++;
+      } else Die("Unknown AST dialogue command");
+    } else Die("Unknown AST dialogue byte");
+  }
+  WORD(dst[x]) = 0x7f7f;
+  dialogue_msg_read_pos = x;
+  dialogue_msg_src_offs = y;
+}
+
+// Original $8E:98F7, normal dialogue only (not attract/death dialogue).
+void ZeldaAstInitializeDialogue(void) {
+  if (!ZeldaAstOriginalCampaign() || ZeldaGetMainModule() != 14) Die("Unsupported AST text context");
+  Attract_DecompressStoryGFX();
+  memcpy(&text_msgbox_topleft_copy, kText_InitializationData, 32);
+  RenderText_SetDefaultWindowPosition();
+  ZeldaAstLoadDialogueBuffer();
+  memset(g_ram + 0x10000, 0, 0x780);
+  dialogue_msg_src_offs = 0;
+  dialogue_msg_read_pos = 0;
+  text_next_position = 0;
+  nmi_subroutine_index = nmi_disable_core_updates = 2;
+}
+
+// Composite 16 plane bytes across two adjacent SNES tiles ($8E:9F7A).
+static void AstTextComposite(const uint8 *src, unsigned width, unsigned tile, unsigned shift) {
+  if (tile >= 120 || shift >= 8 || width > 8) Die("Invalid AST glyph position");
+  unsigned mask = (0xffffu ^ (((1u << width) - 1) << (16 - width))) | 0u;
+  mask = ((mask >> shift) | (0xffffu << (16 - shift))) & 0xffffu;
+  uint8 *dst = g_ram + 0x10000 + tile*16;
+  for (unsigned i = 0; i < 16; i++) {
+    unsigned bits = ((unsigned)src[i] << 8) >> shift;
+    dst[i] = (dst[i] & (mask >> 8)) | (bits >> 8);
+    dst[i+16] = (dst[i+16] & mask) | bits;
+  }
+}
+
+static void AstTextDrawGlyph(void) {
+  uint8 *buf = g_ram + 0x11200;
+  uint16 code = WORD(buf[dialogue_msg_read_pos]);
+  unsigned glyph = swap16(code) & 0x1ff;
+  if (code != 0xff00) sound_effect_2 = 12;
+  unsigned tile = dialogue_msg_src_offs;
+  if (tile > 98 || text_next_position > 7) Die("Invalid AST text cursor");
+  for (unsigned i = 0; i < 3; i++) {
+    g_ram[0x1301 + (tile+i)*2] = dialogue_text_color;
+    g_ram[0x1329 + (tile+i)*2] = dialogue_text_color;
+  }
+  RenderText_Refresh();
+  const uint8 *record = ZeldaAstGlyphRecord(glyph);
+  memset(g_ram + 0xbfc0, 0, 50);
+  memcpy(g_ram + 0xbfc0, record, 44);
+  unsigned shift = text_next_position;
+  for (unsigned half = 0; half < 2; half++)
+    AstTextComposite(record + half*22, 8, tile + half*20, shift);
+  tile++;
+  for (unsigned half = 0; half < 2; half++) {
+    uint8 *scratch = g_ram + 0x11f80;
+    memset(scratch, 0, 16);
+    const uint8 *src = record + half*22;
+    for (unsigned j = 0; j < 6; j++) {
+      unsigned v = src[21-j];
+      for (int k = 14 + (1-j%2); k >= 0; k -= 2, v >>= 1)
+        scratch[k] = (scratch[k] >> 1) | ((v & 1) << 7);
+    }
+    AstTextComposite(scratch, 3, tile + half*20, shift);
+  }
+  tile += (shift + 3) >> 3;
+  dialogue_msg_src_offs = tile;
+  text_next_position = (shift + 3) & 7;
+  dialogue_msg_read_pos += 2;
+  vwf_line_speed_cur = vwf_line_speed;
+}
+
+// Normalized cursor and original fixed 11-pixel glyph step. Commands are
+// still separately guarded until their full state machines are verified.
+static void AstTextNormalizeCursor(void) {
+  for (;;) {
+    unsigned p = dialogue_msg_src_offs;
+    if (p >= 0x63) p = 0;
+    else if (p >= 0x3b && p < 0x50) p = 0x50;
+    else if (p >= 0x13 && p < 0x28) p = 0x28;
+    else if ((p == 0x12 || p == 0x3a || p == 0x62) && text_next_position >= 6) {
+      dialogue_msg_src_offs++;
+      continue;
+    } else return;
+    dialogue_msg_src_offs = p;
+    text_next_position = 0;
+    return;
+  }
+}
+
+// Original scroll shifts the 20x6 tile image up by one scanline at a time.
+static void AstTextScroll(void) {
+  uint8 *pixels = g_ram + 0x10000;
+  for (unsigned repeat = 0; repeat <= dialogue_scroll_speed; repeat++) {
+    for (unsigned i = 0; i < 0x780; i += 16) {
+      memmove(pixels+i, pixels+i+2, 14);
+      WORD(pixels[i+14]) = WORD(pixels[i+0x140]);
+    }
+    for (unsigned i = 0x64e; i < 0x780; i += 16) WORD(pixels[i]) = 0;
+    if (!(++byte_7E1CDF & 15)) {
+      dialogue_msg_read_pos++;
+      dialogue_msg_src_offs = 0x50;
+      text_next_position = 0;
+      break;
+    }
+  }
+}
+
+void ZeldaAstDrawDialogueCharacter(void) {
+  for (unsigned iterations = 0;; iterations++) {
+    if (iterations >= 512 || dialogue_msg_read_pos >= 0x600) Die("Invalid AST text progression");
+    AstTextNormalizeCursor();
+    const uint8 *src = g_ram + 0x11200 + dialogue_msg_read_pos;
+    unsigned cmd = src[0] & 0x7f;
+    if (cmd < 0x67) {
+      if (vwf_line_speed_cur >= 2) vwf_line_speed_cur--;
+      else {
+        bool immediate = !vwf_line_speed_cur;
+        AstTextDrawGlyph();
+        unsigned p = dialogue_msg_src_offs;
+        if (immediate && p != 0x13 && p != 0x3b && p != 0x63) continue;
+      }
+    } else switch (cmd) {
+    case 0x73: AstTextScroll(); break;
+    case 0x74: case 0x75: case 0x76:
+      dialogue_msg_src_offs = (cmd - 0x74) * 0x28;
+      dialogue_msg_read_pos++;
+      text_next_position = 0;
+      break;
+    case 0x79:
+      sound_effect_2 = src[1]; dialogue_msg_read_pos += 2; break;
+    case 0x7a:
+      vwf_line_speed = vwf_line_speed_cur = src[1]; dialogue_msg_read_pos += 2; break;
+    case 0x7e: case 0x7f:
+      if (text_wait_countdown2) {
+        if (--text_wait_countdown2 == 1) sound_effect_2 = 36;
+      } else if (cmd == 0x7e ? ((filtered_joypad_H | filtered_joypad_L) & 0xc0) :
+                 (main_module_index != 0x17 && (filtered_joypad_H | filtered_joypad_L))) {
+        if (cmd == 0x7e) dialogue_msg_read_pos++;
+        else text_render_state = 4;
+        text_wait_countdown2 = 28;
+      }
+      break;
+    default: Die("Unsupported AST dialogue command");
+    }
+    break;
+  }
+  nmi_subroutine_index = nmi_disable_core_updates = 2;
+}
+
 void RenderText() {  // 8ec440
+  if (ZeldaAstOriginalCampaign()) {
+    if (!messaging_module) {
+      ZeldaAstBuildMessagePointers();
+      ZeldaAstInitializeDialogue();
+      return;
+    }
+    if (messaging_module != 1 || text_render_state > 4) Die("Unsupported AST dialogue render state");
+    if (text_render_state == 3) ZeldaAstDrawDialogueCharacter();
+    else kText_Render[text_render_state]();
+    return;
+  }
   kMessaging_Text[messaging_module]();
 }
 
@@ -2132,7 +2402,7 @@ void RenderText_PostDeathSaveOptions() {  // 8ec455
 }
 
 void Text_Initialize() {  // 8ec483
-  if (main_module_index == 20)
+  if (ZeldaGetMainModule() == 20)
     ResetHUDPalettes4and5();
   Attract_DecompressStoryGFX();
   Text_Initialize_initModuleStateLoop();
@@ -2397,7 +2667,7 @@ RESTART:;
       goto RESTART;
     break;
   case kTextCmd_NextPic:  // RenderText_Draw_NextImage
-    if (main_module_index == 20) {
+    if (ZeldaGetMainModule() == 20) {
       PaletteFilterHistory();
       if (!BYTE(palette_filter_countdown))
         goto COMMAND_DONE;
@@ -2753,9 +3023,10 @@ uint16 *RenderText_DrawBorderRow(uint16 *d, int y) {  // 8ed2ab
   y >>= 1;
   *d++ = swap16(text_msgbox_topleft_copy);
   text_msgbox_topleft_copy += 0x20;
-  *d++ = 0x2F00;
+  bool ast = ZeldaAstOriginalCampaign();
+  *d++ = ast ? 0x2D00 : 0x2F00;
   *d++ = kText_BorderTiles[y];
-  for(int i = 0; i < 22; i++)
+  for(int i = 0; i < (ast ? 21 : 22); i++)
     *d++ = kText_BorderTiles[y+1];
   *d++ = kText_BorderTiles[y+2];
   *d = 0xffff;
@@ -2764,21 +3035,24 @@ uint16 *RenderText_DrawBorderRow(uint16 *d, int y) {  // 8ed2ab
 
 void Text_BuildCharacterTilemap() {  // 8ed2ec
   uint16 *vwf300 = (uint16 *)&g_ram[0x1300];
-  for (int i = 0; i < 126; i++)
+  bool ast = ZeldaAstOriginalCampaign();
+  if (ast) text_tilemap_cur = 0x3980;
+  for (int i = 0; i < (ast ? 120 : 126); i++)
     vwf300[i] = text_tilemap_cur++;
   RenderText_Refresh();
 }
 
 void RenderText_Refresh() {  // 8ed307
   RenderText_DrawBorderInitialize();
-  text_msgbox_topleft_copy += 0x21;
+  bool ast = ZeldaAstOriginalCampaign();
+  text_msgbox_topleft_copy += ast ? 0x22 : 0x21;
   uint16 *d = vram_upload_data;
   uint16 *s = (uint16 *)&g_ram[0x1300];
   for (int j = 0; j != 6; j++) {
     *d++ = swap16(text_msgbox_topleft_copy);
     text_msgbox_topleft_copy += 0x20;
-    *d++ = 0x2900;
-    for (int i = 0; i != 21; i++)
+    *d++ = ast ? 0x2700 : 0x2900;
+    for (int i = 0; i != (ast ? 20 : 21); i++)
       *d++ = *s++;
   }
   *d = 0xffff;
@@ -2787,6 +3061,10 @@ void RenderText_Refresh() {  // 8ed307
 
 
 void Text_GenerateMessagePointers() {  // 8ed3eb
+  if (g_zenv.ast_mode) {
+    ZeldaAstBuildGlyphIndex();
+    return;
+  }
   // This is not actually used. Only for ram compat.
   MemBlk dialogue = FindIndexInMemblk(g_zenv.dialogue_blk, 1);
   uint32 p = 0x1c8000;
@@ -2931,5 +3209,5 @@ void DisplaySelectMenu() {
   subsubmodule_index = 0;
   submodule_index = 11;
   saved_module_for_menu = main_module_index;
-  main_module_index = 14;
+  ZeldaSetMainModule(14);
 }

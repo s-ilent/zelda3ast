@@ -137,11 +137,32 @@ void Intro_SetupScreen() {  // 828000
   TM_copy = 16;
   TS_copy = 0;
   Intro_InitializeBackgroundSettings();
+  if (g_zenv.ast_mode) {
+    zelda_ppu_write(SETINI, 0);
+    zelda_ppu_write(BG12NBA, 0x22);
+    zelda_ppu_write(BG34NBA, 7);
+    zelda_ppu_write(OBSEL, 2);
+  }
   CGWSEL_copy = 0x20;
   load_chr_halfslot_even_odd = 20;
   Graphics_LoadChrHalfSlot();
   load_chr_halfslot_even_odd = 0;
-  LoadOWMusicIfNeeded();
+  if (g_zenv.ast_mode) {
+    // AST $82:852B, not ALTTP's LoadOWMusicIfNeeded entry.
+    if (flag_which_music_type) {
+      flag_which_music_type = 0;
+      zelda_apu_write(APUI00, 0xff);
+      LoadOverworldSongs();
+    } else if (link_item_moon_pearl) {
+      link_player_handler_state = 0;
+      link_timer_tempbunny = 0;
+      link_need_for_poof_for_transform = 0;
+      link_is_bunny = 0;
+      link_is_bunny_mirror = 0;
+    }
+  } else {
+    LoadOWMusicIfNeeded();
+  }
 
   // why 17?
   for(int i = 0; i < 17; i++)
@@ -150,8 +171,10 @@ void Intro_SetupScreen() {  // 828000
   for (int i = 0; i < 17; i++)
     g_zenv.vram[0x27f0 + i] = 0;
 
-  R16 = 0x1ffe;
-  R18 = 0x1bfe;
+  if (!g_zenv.ast_mode) {
+    R16 = 0x1ffe;
+    R18 = 0x1bfe;
+  }
 }
 
 void Intro_LoadTextPointersAndPalettes() {  // 828116
@@ -288,7 +311,7 @@ void Module18_GanonEmerges() {  // 829edc
     if (submodule_index == 10) {
       overworld_screen_index = 91;
       player_is_indoors = 0;
-      main_module_index = 24;
+      ZeldaSetMainModule(24);
       submodule_index = 0;
       overworld_map_state = 2;
     }
@@ -319,7 +342,7 @@ void Module18_GanonEmerges() {  // 829edc
       flag_unk1 = 0;
       Sprite_SpawnBatCrashCutscene();
       link_direction_facing = 2;
-      saved_module_for_menu = 9;
+      ZeldaSetSavedMainModule(9);
       player_is_indoors = 0;
       overworld_map_state++;
       subsubmodule_index = 128;
@@ -361,7 +384,7 @@ void Module19_TriforceRoom() {  // 829fec
     Overworld_EnterSpecialArea();
     Overworld_LoadOverlays2();
     subsubmodule_index++;
-    main_module_index = 25;
+    ZeldaSetMainModule(25);
     submodule_index = 0;
     break;
   case 3:  //
@@ -389,7 +412,7 @@ void Module19_TriforceRoom() {  // 829fec
     BYTE(link_x_coord) = 120;
     link_is_on_lower_level = 2;
     music_control = 32;
-    main_module_index = 25;
+    ZeldaSetMainModule(25);
     submodule_index = 0;
     break;
   }
@@ -417,7 +440,7 @@ void Module19_TriforceRoom() {  // 829fec
     Main_ShowTextMessage();
     RenderText();
     BYTE(R16) = 0x80;
-    main_module_index = 25;
+    ZeldaSetMainModule(25);
     subsubmodule_index++;
     break;
   case 8:  //
@@ -425,7 +448,7 @@ void Module19_TriforceRoom() {  // 829fec
     AdvancePolyhedral();
     if (subsubmodule_index == 11) {
       music_control = 33;
-      main_module_index = 25;
+      ZeldaSetMainModule(25);
       link_direction = 0;
       link_direction_last = 0;
       submodule_index++;
@@ -436,7 +459,7 @@ void Module19_TriforceRoom() {  // 829fec
     RenderText();
     if (!submodule_index) {
       overworld_map_state = 0;
-      main_module_index = 25;
+      ZeldaSetMainModule(25);
       subsubmodule_index++;
     }
     break;
@@ -463,7 +486,7 @@ void Module19_TriforceRoom() {  // 829fec
     break;
   case 14:  //
     if (!--INIDISP_copy) {
-      main_module_index = 26;
+      ZeldaSetMainModule(26);
       submodule_index = 0;
       subsubmodule_index = 0;
       irq_flag = 255;
@@ -504,6 +527,70 @@ void Polyhedral_InitializeThread() {  // 89f7de
 }
 
 void Module00_Intro() {  // 8cc120
+  // AST submodule 1 initializes sparse glyph data and restoration UI.
+  // Never accidentally execute the ALTTP intro after the shared setup.
+  if (g_zenv.ast_mode && submodule_index != 0) {
+    if (submodule_index == 2 && subsubmodule_index == 6) {
+      // AST intro 02: shared setup and persistent state selection.
+      irq_flag = 0xff;
+      TM_copy = 0x15;
+      TS_copy = player_is_indoors = 0;
+      COLDATA_copy0 = 0x20;
+      COLDATA_copy1 = 0x40;
+      COLDATA_copy2 = 0x80;
+      memset(g_ram + 0x20, 0, 0x70);
+      memset(g_ram + 0xd00, 0, 0x300);
+      memset(g_ram + 0xbf, 0, 6);
+      DecompressEnemyDamageSubclasses();
+      HIBYTE(R16) = 0;
+      ZeldaAstInitializeSave();
+      if (ZeldaAstOriginalCampaign()) {
+        if (!ZeldaAstFinalizeInitialState()) abort();
+        return;
+      }
+      g_zenv.ast_intro_save_pending = true; // stop at first presentation poll
+      ZeldaAstPrepareSavePresentation();
+      return;
+    }
+    if (submodule_index == 1 && subsubmodule_index == 5) {
+      subsubmodule_index++;
+      EraseTileMaps_normal();
+      zelda_ppu_write(OBSEL, 2);
+      BYTE(overworld_screen_index) = 0;
+      palette_main_indoors = 0;
+      overworld_palette_aux3_bp7_lo = 0;
+      R16 = R18 = 0;
+      BYTE(darkening_or_lightening_screen) = 2;
+      BYTE(palette_filter_countdown) = 31;
+      mosaic_target_level = 0;
+      BYTE(unused_config_gfx) = 0;
+      submodule_index++;
+      return;
+    }
+    if (submodule_index == 1 && subsubmodule_index == 4) {
+      if (follower_indicator != 0) abort();
+      subsubmodule_index++;
+      LoadFollowerGraphics();
+      return;
+    }
+    if (submodule_index == 1 && subsubmodule_index == 3) {
+      subsubmodule_index++;
+      LoadItemGFXIntoWRAM4BPPBuffer();
+      return;
+    }
+    if (submodule_index == 1 && subsubmodule_index == 2) {
+      subsubmodule_index++;
+      ZeldaAstBuildIntroTiles();
+      return;
+    }
+    if (submodule_index != 1 || subsubmodule_index != 1) abort();
+    subsubmodule_index++;
+    Text_GenerateMessagePointers();
+    // Original tail jumps to broadcast presentation; restoration replaces
+    // it with a standalone screen. Neither is implemented natively yet.
+    g_zenv.ast_intro_presentation_pending = true;
+    return;
+  }
   uint8 skip_at = enhanced_features0 & kFeatures0_SkipIntroOnKeypress ? 4 : 8;
 
   if (submodule_index >= skip_at && ((filtered_joypad_L & 0xc0 | filtered_joypad_H) & 0xd0)) {
@@ -528,6 +615,19 @@ void Module00_Intro() {  // 8cc120
 
 void Intro_Init() {  // 8cc15d
   Intro_SetupScreen();
+  if (g_zenv.ast_mode) {
+    // AST module 00, submodule 0: skip the ALTTP logo and clear all
+    // of the high WRAM except the last 0x30 bytes (broadcast state).
+    subsubmodule_index = 1;
+    flag_update_cgram_in_nmi++;
+    submodule_index++;
+    // The first loop stops at X=0 before storing that word. Preserve
+    // the first word of every 4 KiB block; the final short loop includes X=0.
+    for (unsigned off = 0x2000; off < 0x1f000; off += 0x1000)
+      memset(g_ram + off + 2, 0, 0xffe);
+    memset(g_ram + 0x1f000, 0, 0xfd0);
+    return;
+  }
   INIDISP_copy = 15;
   subsubmodule_index = 0;
   flag_update_cgram_in_nmi++;
@@ -640,7 +740,7 @@ void Intro_WaitPlayer() {  // 8cc2d4
   Intro_PeriodicSwordAndIntroFlash();
   if (!--subsubmodule_index) {
     submodule_index++;
-    main_module_index = 20;
+    ZeldaSetMainModule(20);
     submodule_index = 0;
     BYTE(link_x_coord) = 0;
   }
@@ -657,7 +757,7 @@ void FadeMusicAndResetSRAMMirror() {  // 8cc2f0
   memset(&link_y_coord, 0, 0x70);
   memset(save_dung_info, 0, 256 * 5);
 
-  main_module_index = 1;
+  ZeldaSetMainModule(1);
   death_var4 = 1;
   submodule_index = 0;
 }

@@ -17,6 +17,11 @@ struct Dsp;
 typedef struct ZeldaEnv {
   uint8 *ram;
   uint8 *sram;
+  size_t sram_size;
+  bool ast_mode;
+  bool ast_intro_presentation_pending; // native original intro reaches presentation boundary
+  bool ast_intro_save_pending; // native intro stops after SRAM-dependent setup
+  bool ast_reference_seeded; // development entry, not a native reset
   uint16 *vram;
   struct Ppu *ppu;
   struct SpcPlayer *player;
@@ -45,6 +50,28 @@ void zelda_ppu_write_word(uint32_t adr, uint16_t val);
 void HdmaSetup(uint32 addr6, uint32 addr7, uint8 transfer_unit, uint8 reg6, uint8 reg7, uint8 indirect_bank);
 
 void ZeldaInitialize();
+// AST development runtime; save/replay format not yet supported.
+void ZeldaInitializeAst();
+// Temporary ROM-backed extraction, shared with the development runner.
+bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week);
+void ZeldaAstClockTick(void);
+void ZeldaAstBuildGlyphIndex(void);
+const uint8 *ZeldaAstGlyphRecord(unsigned glyph);
+void ZeldaAstInitializeSave(void);
+void ZeldaAstCommitWorkingSave(void);
+void ZeldaAstPrepareSavePresentation(void);
+bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week);
+bool ZeldaAstFinalizeInitialState(void);
+bool ZeldaAstOriginalCampaign(void);
+// Native code uses upstream module identities. Original AST keeps its wire
+// indices in WRAM. AST slot 0x10 is a no-op; slots 0x15-0x17 are unresolved.
+// 0xff means no correspondence; mapping does not imply handler parity.
+uint8 ZeldaDecodeMainModule(uint8 wire, bool original);
+uint8 ZeldaEncodeMainModule(uint8 canonical, bool original);
+uint8 ZeldaGetMainModule(void);
+void ZeldaSetMainModule(uint8 canonical);
+void ZeldaSetSavedMainModule(uint8 canonical);
+void ZeldaAstBuildIntroTiles(void);
 void ZeldaReset(bool preserve_sram);
 void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags);
 void ZeldaRunFrameInternal(uint16 input, int run_what);

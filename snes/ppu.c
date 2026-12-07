@@ -1328,7 +1328,10 @@ void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
       break;
     }
     case 0x01: {
-      assert(val == 2);
+      // OBSEL: tile base in word addresses, name-table offset and size.
+      ppu->objTileAdr1 = (val & 7) << 13;
+      ppu->objTileAdr2 = (ppu->objTileAdr1 + (((val >> 3) & 3) + 1) * 0x1000) & 0x7fff;
+      ppu->objSize = val >> 5;
       break;
     }
     case 0x02: {
@@ -1354,8 +1357,9 @@ void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
     }
     case 0x05: {  // BGMODE
       ppu->mode = val & 0x7;
-      assert(val == 7 || val == 9);
-      assert(ppu->mode == 1 || ppu->mode == 7);
+      // Restored AST startup also uses modes 0, 1 and 3. This models
+      // the register only; optimized rendering remains unverified.
+      assert(val == 0 || val == 1 || val == 3 || val == 7 || val == 9);
       assert((val & 0xf0) == 0);
       break;
     }
@@ -1442,7 +1446,7 @@ void ppu_write(Ppu* ppu, uint8_t adr, uint8_t val) {
       break;
     }
     case 0x1a: {  // M7SEL
-      assert(val == 0x80);
+      assert(val == 0x80 || val == 0);
       ppu->m7largeField = val & 0x80;
       ppu->m7charFill = val & 0x40;
       ppu->m7yFlip = val & 0x2;

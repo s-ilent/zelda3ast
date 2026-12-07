@@ -12,12 +12,12 @@
 #include "sprite_main.h"
 #include "assets.h"
 
-static const uint8 kAncilla_Pflags[68] = {
+static const uint8 kAncilla_Pflags[70] = {
   0,    8,  0xc, 0x10, 0x10,    4, 0x10, 0x18,    8,    8,    8,    0, 0x14, 0, 0x10, 0x28,
   0x18, 0x10, 0x10, 0x10, 0x10,  0xc,    8,    8, 0x50,    0, 0x10,    8, 0x40, 0,  0xc, 0x24,
   0x10,  0xc,    8, 0x10, 0x10,    4,  0xc, 0x1c,    0, 0x10, 0x14, 0x14, 0x10, 8, 0x20, 0x10,
   0x10, 0x10,    4,    0, 0x80, 0x10,    4, 0x30, 0x14, 0x10,    0, 0x10,    0, 0,    8,    0,
-  0x10,    8, 0x78, 0x80,
+  0x10,    8, 0x78, 0x80, 4, 0x10,
 };
 static const int8 kFireRod_Xvel2[12] = {0, 0, -40, 40, 0, 0, -48, 48, 0, 0, -64, 64};
 static const int8 kFireRod_Yvel2[12] = {-40, 40, 0, 0, -48, 48, 0, 0, -64, 64, 0, 0};
@@ -666,6 +666,37 @@ void Ancilla_ExecuteAll() {  // 88832b
   }
 }
 
+static void AstAncilla45_OpeningAnnouncement(int k) {
+  if (ancilla_aux_timer[k]) ancilla_aux_timer[k]--;
+  if (!ancilla_aux_timer[k]) {
+    if (main_module_index != 0x0a) {
+      link_disable_sprite_damage = flag_is_link_immobilized = link_pose_for_item = 0;
+      ancilla_type[k] = 0;
+      return;
+    }
+  } else if (ancilla_aux_timer[k] == 1) {
+    if (main_module_index == 0x16) ancilla_aux_timer[k]++;
+    else { dialogue_message_index = 0x41; Main_ShowTextMessage(); }
+  }
+  Point16U info;
+  Ancilla_PrepAdjustedOamCoord(k, &info);
+  Oam_AllocateFromRegionC(16);
+  OamEnt *oam = GetOamCurPtr();
+  for (int i = 0; i < 4; i++) {
+    // Original $88:CC7F tables; raw coordinates and extended size bits.
+    uint16 x = info.x + (i & 1)*16, y = info.y + (i >> 1)*16;
+    if ((x >> 8) == 0 && (y >> 8) == 0) {
+      oam[i].x = x;
+      oam[i].y = y < 0xf0 ? y : 0xf0;
+    } else {
+      oam[i].y = 0xf0;
+    }
+    oam[i].charnum = 0x66 + i*2;
+    oam[i].flags = 0x39;
+    bytewise_extended_oam[oam + i - oam_buf] = 2;
+  }
+}
+
 void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
   if (k < 6) {
     ancilla_oam_idx[k] = Ancilla_AllocateOamFromRegion_A_or_D_or_F(k, ancilla_numspr[k]);
@@ -674,6 +705,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
   if (submodule_index == 0 && ancilla_timer[k] != 0)
     ancilla_timer[k]--;
 
+  if (ZeldaAstOriginalCampaign() && type == 0x45) { AstAncilla45_OpeningAnnouncement(k); return; }
   kAncilla_Funcs[type - 1](k);
 }
 
@@ -3236,6 +3268,8 @@ do_draw:
 
 void Ancilla20_Blanket(int k) {  // 88c013
   static const uint8 kBedSpread_Char[8] = {0xa, 0xa, 0xa, 0xa, 0xc, 0xc, 0xa, 0xa};
+  static const uint8 kAstBedSpread_Char[8] = {0x86, 0x86, 0x86, 0x86, 0x88, 0x88, 0x86, 0x86};
+  const uint8 *chars = ZeldaAstOriginalCampaign() ? kAstBedSpread_Char : kBedSpread_Char;
   static const uint8 kBedSpread_Flags[8] = {0, 0x60, 0xa0, 0xe0, 0, 0x60, 0xa0, 0xe0};
   Point16U pt;
   Ancilla_PrepOamCoord(k, &pt);
@@ -3250,7 +3284,7 @@ void Ancilla20_Blanket(int k) {  // 88c013
   int j = link_pose_during_opening ? 4 : 0;
   uint16 x = pt.x, y = pt.y;
   for (int i = 3; i >= 0; i--, j++, oam++) {
-    Ancilla_SetOam(oam, x, y, kBedSpread_Char[j], kBedSpread_Flags[j] | 0xd | HIBYTE(oam_priority_value), 2);
+    Ancilla_SetOam(oam, x, y, chars[j], kBedSpread_Flags[j] | 0xd | HIBYTE(oam_priority_value), 2);
     x += 16;
     if (i == 2)
       x -= 32, y += 8;
@@ -4679,7 +4713,7 @@ void Ancilla27_Duck(int k) {  // 88dde8
     goto endif_1;
   }
 
-  if (!Ancilla_CheckLinkCollision(k, 1, &coll) || main_module_index == 15)
+  if (!Ancilla_CheckLinkCollision(k, 1, &coll) || ZeldaGetMainModule() == 15)
     goto endif_1;
 
   if (!player_is_indoors) {
@@ -4749,7 +4783,7 @@ endif_5:
     if (!ancilla_L[k] && ancilla_step[k]) {
       submodule_index = 10;
       saved_module_for_menu = main_module_index;
-      main_module_index = 14;
+      ZeldaSetMainModule(14);
     }
   }
 }
@@ -5745,7 +5779,12 @@ void AncillaAdd_Blanket(uint8 a) {  // 898091
   ancilla_floor[k] = link_is_on_lower_level;
   ancilla_floor2[k] = link_is_on_lower_level_mirror;
   ancilla_objprio[k] = 0;
-  Ancilla_SetXY(k, 0x938, 0x2162);
+  if (ZeldaAstOriginalCampaign()) {
+    const AstBedInfo *b = ZeldaAstGetBedInfo();
+    Ancilla_SetXY(k, b->blanket_x, b->blanket_y);
+  } else {
+    Ancilla_SetXY(k, 0x938, 0x2162);
+  }
 }
 
 void AncillaAdd_Snoring(uint8 a, uint8 y) {  // 8980c8
@@ -6268,6 +6307,18 @@ void AncillaAdd_DwarfPoof(uint8 ain, uint8 yin) {  // 89915f
   int x = tagalong_x_lo[j] | tagalong_x_hi[j] << 8;
   int y = tagalong_y_lo[j] | tagalong_y_hi[j] << 8;
   Ancilla_SetXY(k, x, y + 4);
+}
+
+// Original AST $89:918E: timed opening announcement (ancilla $45).
+void ZeldaAstAddOpeningAnnouncement(void) {
+  assert(ZeldaAstOriginalCampaign());
+  int k = Ancilla_AddAncilla(0x45, 1);
+  if (k < 0) return;
+  sound_effect_2 = Link_CalculateSfxPan() | 0x0f;
+  flag_is_link_immobilized = 1;
+  link_pose_for_item = 2;
+  ancilla_aux_timer[k] = 0x60;
+  Ancilla_SetXY(k, link_x_coord - 8, link_y_coord - 30);
 }
 
 void AncillaAdd_BushPoof(uint16 x, uint16 y) {  // 8991c3

@@ -26,6 +26,7 @@ struct Snes {
   // input
   bool debug_cycles;
   bool disableHpos;
+  bool astReference; // restored AST reference execution, not native game mode
   Input* input1;
   Input* input2;
   

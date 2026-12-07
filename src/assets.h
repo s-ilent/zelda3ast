@@ -7,6 +7,8 @@ enum {
 extern const uint8 *g_asset_ptrs[kNumberOfAssets];
 extern uint32 g_asset_sizes[kNumberOfAssets];
 extern MemBlk FindInAssetArray(int asset, int idx);
+// Caller owns the writable asset buffer for the runtime lifetime.
+bool ZeldaInstallAssetPack(uint8 *data, size_t length);
 
 #define kSoundBank_intro ((uint8*)g_asset_ptrs[0])
 #define kSoundBank_intro_SIZE (g_asset_sizes[0])
