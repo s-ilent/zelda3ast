@@ -8,6 +8,7 @@ from pathlib import Path
 from probe_registry import REGISTRY, validate, PREFIX_MARKERS, validate_prefix
 from reference_control import execute as execute_reference
 from lifetime_audit import prepare as prepare_lifetime, parse as parse_lifetime, summarize as summarize_lifetime, validate_discard_code
+from perturbation_audit import prepare as prepare_perturbation, execute as execute_perturbation
 from restored_controls import execute as execute_restored
 from verification_integrity import read_csv, validate_exit_identities, validate_room_identities, validate_prefix_identities, failure_summary
 from pristine_control import export_upstream, install_headless_loader, extract_assets, first_trace_difference
@@ -17,7 +18,7 @@ if not __debug__:
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('corpus',type=Path,nargs='?')
 parser.add_argument('results',type=Path,nargs='?')
-parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime'),default='full')
+parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
 parser.add_argument('--list-probes',action='store_true')
@@ -146,6 +147,9 @@ with tempfile.TemporaryDirectory() as tmp:
     if args.suite=='lifetime':
         report['lifetime_instrumentation']=prepare_lifetime(src,lifetime_probe,here)
         save_report()
+    perturbation_probe=t/'perturbation_probe.c'
+    if args.suite=='perturbation':
+        report['perturbation_instrumentation']=prepare_perturbation(perturbation_probe,here);save_report()
     objs=build_objects(src,t/'candidate-objects',common)
     if args.pristine_upstream:
         base=t/'pristine'
@@ -161,13 +165,18 @@ with tempfile.TemporaryDirectory() as tmp:
     names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','compare_probe'),
            'base':('original_overworld_exit_probe','compare_probe'),
            'restored-controls':('compare_probe',),
-           'lifetime':('original_overworld_properties_probe',)}
+           'lifetime':('original_overworld_properties_probe',),
+           'perturbation':('original_overworld_properties_probe',)}
     selected=names[args.suite] if args.suite in names else tuple(p.name for p in registered)
     for name in selected:
-        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else [str(here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
+        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else [str(here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
     print('compiled',len(selected),'selected probes',flush=True)
     report['build_and_setup_seconds']=round(time.monotonic()-started,3)
     save_report()
+    if args.suite=='perturbation':
+        results=execute_perturbation(t/'original_overworld_properties_probe',t,assets,out,report,capture,save_report,write_rows)
+        report['counts']=dict(variants=len(results),influence_cases=sum(r['result']=='INFLUENCE' for r in results),snapshots=sum(r['counts']['snapshots'] for r in results),injections=sum(r['injections'] for r in results))
+        report['status']='FAIL' if report['counts']['influence_cases'] else 'PASS';save_report();sys.exit(1 if report['status']=='FAIL' else 0)
     if args.suite=='lifetime':
         life=[];hud=[];frame_rows=[];boundaries=[];discards=[];prefix_rows=[]
         for w in range(1,5):

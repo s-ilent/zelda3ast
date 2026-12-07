@@ -364,3 +364,51 @@ liveness after $82:852B. Untouched values must remain unresolved rather
 than be treated as dead. A mutation surviving the isolated HUD mask is
 not thereby proven harmless in arbitrary game paths. No comparison masks
 or fixture semantics have changed. Keep the observation CSVs private.
+
+## Native scratch perturbation (E07)
+
+```sh
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/results --suite perturbation --jobs 4
+```
+
+This optional diagnostic compiles the unmodified engine once and instruments
+a temporary copy of the existing chained original-ROM properties probe.
+Each original episode executes in separate processes: one unmodified
+control, two low-WRAM XOR patterns ($FF, alternating $55/$AA for $0000–000F),
+one $0074/$0075 complement, and one complement of $00BD–00CD plus
+route-specific $007C–007F and $00B7–00B9. The latter includes route-specific
+bytes only where the existing fixture's comparison permits them. No stack
+bytes are targeted. Only native WRAM changes, and the reference is never
+used to seed or restore it. Every accepted frame boundary and each of the
+first four outdoor prefixes receives the next intervention; the final
+properties boundary has no injection. The first frame is not perturbed.
+All original probe comparisons, fixture logic and assertions remain active.
+
+The independent control and variant boundary snapshots include exact
+$0000–01FF bytes, 64-bit FNV-1a digests of remaining native WRAM, SRAM,
+VRAM, CGRAM and OAM, and reference memory-region digests. Validate
+episode/identity/frame/stage, reference PC, stack minimum, route,
+reference digests, input and emitted trace fields, and injection counts.
+Original frame and final-prefix comparisons still compare actual memory
+against the reference with their preexisting exclusions. Intermediate
+prefix comparisons between native runs use the exact low-WRAM snapshot
+and the region digests (not a new exact full-memory comparison).
+Report target-only differences, propagation to other already-excluded
+bytes, differences outside the existing mask and other region differences
+separately. A genuine compared influence fails the suite; malformed
+output, unrelated nonzero exit or changed reference path also cannot pass.
+The private raw logs preserve the snapshots and injection events.
+
+Fresh E07 result: all 16 episode/pattern variants complete, 55,452
+control/variant boundary comparisons, 55,340 injection events, and
+802,430 individual byte flips. 327,972 byte/boundary differences persisted
+within the targeted scratch groups, none propagated into other excluded
+bytes or compared regions. Each pattern covers 13,723 logical frames
+and 140 outdoor prefixes across four episodes. In post-run evidence
+validation, all 112 initial-frame variant snapshots matched the control
+exactly, and both unperturbed control comparison CSVs were byte-identical
+to the fresh AST83 baseline. The default full gate with pristine upstream
+also passed. These are cumulative, finite-pattern perturbations, not
+single-byte causal isolation, exhaustive proof of all scratch values,
+native instruction-level access analysis, or verification past $82:852B.
+The current comparison masks are deliberately unchanged.
