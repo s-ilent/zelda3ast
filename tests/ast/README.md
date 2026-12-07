@@ -557,3 +557,44 @@ updated input/trace file hashes, produced a successful original probe exit
 but replay rejected at frame 26, PC $80:8088, native low WRAM $00F0
 ($04 vs $01). The next frame diverged in position on both implementations.
 No engine, existing probe, or comparison exclusion changes.
+
+## Historical ROM-data audits (E10)
+
+```sh
+python3 tests/ast/run_overworld_compare.py --list-audits
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/results --suite audits
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/results --suite audits --audit original_room_objects --audit original_hud
+```
+
+The optional, compiler-free audit suite runs all 11 retained Python audit
+scripts (or a named subset) unchanged. All nine required ROM inputs (US,
+four original and four restored) are independently hash-validated first,
+even for a subset. Unambiguous archive membership is required. Only
+validated members are copied to private temporary archives; supplemental
+images are not needed. Each audit executes in an isolated Python process
+with assertions enabled. The runner preserves private stdout/stderr and
+requires the exact expected output filenames, row counts, column structure
+and canonical SHA-256 of each CSV's ordered fields (JSON array of rows
+including header, compact UTF-8 JSON serialization). CRLF/LF differences
+are intentionally normalized. The controls were independently reproduced
+from the 13 corresponding CSVs in the verified AST83 recovery manifest;
+only aggregate digests and row counts are retained in Git. No ROM bytes,
+extracted data or per-record provenance are committed.
+
+All 11 audits reproduce 1,000 provenance rows in 13 tables: room objects
+and doors (576); HUD (100); module identity/routing (100); world loading
+(68); entrance (60); item graphics (56); glyphs, intro damage, intro
+tilemap clear, original/restored finalization, and text index (8 each).
+A selected room/HUD run reproduces 676 rows. The full suite rejects a
+single altered original-ROM byte before invoking an audit and rejects
+a modified glyph audit output with the same row count. These are source
+ROM structure, identity and historical provenance checks, not a test that
+the current native engine consumes each audited record correctly. In
+particular historical status labels and candidate module correspondences
+are not present-day implementation or parity claims. Runtime differential,
+replay and mandatory ALTTP gates remain separate.
+
+The original 11 audit files and engine sources are unchanged. Fresh E10
+full+pristine gate passed and all four legacy CSVs are byte-identical.
+Private audit output, including addresses and per-record hashes, stays
+outside Git. Do not upload ROMs or generated asset tables to GitHub.

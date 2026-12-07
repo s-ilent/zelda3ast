@@ -12,6 +12,7 @@ from perturbation_audit import prepare as prepare_perturbation, execute as execu
 from restored_controls import execute as execute_restored
 from controller_replay import prepare as prepare_replay, execute as execute_replay
 from replay_scenarios import SCENARIOS, ROOM_EXIT
+from data_audit import AUDITS, BY_NAME as AUDIT_NAMES, execute as execute_audits
 from verification_integrity import read_csv, validate_exit_identities, validate_room_identities, validate_prefix_identities, failure_summary
 from pristine_control import export_upstream, install_headless_loader, extract_assets, first_trace_difference
 here=Path(__file__).resolve().parent
@@ -20,15 +21,20 @@ if not __debug__:
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('corpus',type=Path,nargs='?')
 parser.add_argument('results',type=Path,nargs='?')
-parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay'),default='full')
+parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay','audits'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
 parser.add_argument('--replay-from',type=Path,help='private controller recording directory; requires replay suite')
 parser.add_argument('--scenario',choices=sorted(SCENARIOS),help='controller replay scenario (default: room-exit)')
 parser.add_argument('--list-scenarios',action='store_true')
 parser.add_argument('--list-probes',action='store_true')
+parser.add_argument('--list-audits',action='store_true')
+parser.add_argument('--audit',action='append',choices=sorted(AUDIT_NAMES),help='select historical data audit(s); requires audits suite')
 parser.add_argument('--probe',action='append',choices=sorted(REGISTRY))
 args=parser.parse_args()
+if args.list_audits:
+    for audit in AUDITS:print(audit.name, 'tables:',len(audit.outputs),'rows:',sum(o.rows for o in audit.outputs))
+    sys.exit(0)
 if args.list_scenarios:
     for scenario in SCENARIOS.values():print(scenario.name,scenario.fixture,'episodes:',','.join(map(str,scenario.weeks)),'fixtures:',sum(len(scenario.cases(w)) for w in scenario.weeks),'probe:',scenario.probe)
     sys.exit(0)
@@ -39,6 +45,8 @@ if args.list_probes:
 if args.corpus is None or args.results is None:parser.error('corpus and results required')
 if (args.suite=='probes') != bool(args.probe):parser.error('--probe requires --suite probes and vice versa')
 if args.probe and len(set(args.probe))!=len(args.probe):parser.error('duplicate --probe')
+if args.audit and args.suite!='audits':parser.error('--audit requires audits suite')
+if args.audit and len(set(args.audit))!=len(args.audit):parser.error('duplicate --audit')
 if args.pristine_upstream and args.suite not in ('full','base','reference'):parser.error('--pristine-upstream requires full, base or reference')
 if args.suite=='reference' and not args.pristine_upstream:parser.error('reference suite requires --pristine-upstream')
 if args.scenario and args.suite!='replay':parser.error('--scenario requires replay suite')
@@ -108,6 +116,13 @@ def write_rows(path,rows):
         wr=csv.DictWriter(f,fieldnames=list(rows[0]));wr.writeheader();wr.writerows(rows)
 with tempfile.TemporaryDirectory() as tmp:
     t=Path(tmp)
+    if args.suite=='audits':
+        report['source_head']=subprocess.check_output(['git','rev-parse','HEAD'],cwd=source,text=True).strip()
+        report['test_files_sha256']={p.name:sha(p.read_bytes()) for p in sorted(here.iterdir()) if p.is_file() and p.suffix in ('.py','.json')}
+        report['counts']=execute_audits(here,corpus,out,t,hashes,[AUDIT_NAMES[n] for n in args.audit] if args.audit else AUDITS,report,capture,save_report)
+        report['status']='PASS';save_report()
+        print('data audits PASS',report['counts'],flush=True)
+        sys.exit(0)
     # Use the live checkout (including edits to tracked files), not a historical patch stack.
     src=t/'zelda3';src.mkdir()
     tracked=subprocess.check_output(['git','ls-files','-z'],cwd=source).decode().split('\0')
