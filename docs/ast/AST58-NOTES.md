@@ -1,0 +1,13 @@
+# AST58 — Native follower graphics initialization
+
+Parent AST57-native-item-graphics.zip, pinned upstream 45a149d8b4bb8098f53d1009f76e76e7d8b79bbf. Fourteen cumulative patches.
+
+The restored intro at 00/01/04 dispatches via $8C:CE12 to $8E:84A3, the relocated follower graphics loader. Native Module00_Intro now calls the unchanged LoadFollowerGraphics, guarding follower_indicator == 0 at this startup boundary. Extend the temporary graphics override with sprite packs 102 and 101 from the existing split tables; same checked extraction/decompression. Other follower states and other gameplay packs are not claimed supported.
+
+The optional scratch allowance at 00/01/04 is restricted to offsets $02–0A, $0C, $0E–0F and $C8–CD (exact mask 0xD7FC for first 16 bytes). The comparator's strict default is unchanged. Test-only bus observation checks *actual* differing offsets before advancing: no differing byte is read before its first write in this frame; some bytes are not accessed at all, and this does not prove lifetime-wide deadness. Mask 0x37D7FC for W1 and 0x3FD7FC for W2–4, written masks 0x37C03C / 0x3FC03C. No reseed between glyph/item/follower frames. The final boundary 00/01/05 remains a raw divergence, not exempted. All four have 17 WRAM differences confined to the same exact scratch set, and zero SRAM/VRAM/CGRAM/OAM differences. Complete $7F:4000–4BFF decompressed buffers and $7E:B940–BD3F converted follower graphics match. No native rendered-pixel or gameplay claim.
+
+## Tests
+All input hashes verified, all thirteen AST57 patches applied to pinned source, new native patch compiled with -O0. All five AST stages across four restored episodes run twice, including existing corruption sentinels; 48 result rows. New native US 120-frame and differential US 10-frame traces equal AST57's saved pristine-matched traces. Fresh all-in-one upstream rebuild attempted but interrupted by execution limit during setup; current US regressions use the previously verified upstream traces rather than a newly rebuilt pristine executable. Earlier asset provenance CSVs retained unchanged; no new original-ROM pack provenance claimed. `python run_compare.py /path/to/corpus /path/to/output` is the cumulative fresh-run recipe (allow sufficient wall time). No ROM, extracted asset, or executable distributed.
+
+## Next
+Investigate 00/01/05; retain scratch liveness checks, do not reseed. The reference-only presentation bridge still interrupts native boot, so this is three consecutive post-presentation native frames, not a complete boot. Original broadcast startup, production asset extraction, desktop and continuous gameplay remain open.

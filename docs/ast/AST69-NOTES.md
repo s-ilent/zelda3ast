@@ -1,0 +1,19 @@
+# AST69 — Original dungeon room headers and floor maps
+Parent AST68-original-entrance-nmi.zip. Pinned snesrev 45a149d8b4bb8098f53d1009f76e76e7d8b79bbf. 25 cumulative patches; no ROMs, binaries or extracted assets included.
+
+## Implementation
+- Original room header loader $81:B607–B7FB: 144 room slots; relocated header directory and palette records read from original instruction operands. Room and door directories $9F:8021/$9F:81D1. Shared Dungeon_LoadHeader and adjacent-door logic; original lower adjacency bound $90 and original 16-bit overlay clear. Preserve raw WRAM.
+- Shared Dungeon_ResetRoomState; original prefix $81:873A–880F including room-object state reset, extra 16-bit stores and 32-byte torch-timer clearing. Full Dungeon_LoadRoom explicitly guards original AST until remaining object drawing is implemented.
+- Original $80:E764 floor expansion: two 256-word map arrays, each block expands through a four-word Map16 dictionary to four 2x2 Map8 descriptors (16 KiB total WRAM tilemaps). New explicit ZeldaConfigureAstDungeonFloors requires matching 2 MiB supplemental reconstruction. Original ROM references $4A:8000 dictionary and $4B–4F maps; reconstruction relocates them by -$20 banks. Original $8C:8000 supplies Map8 descriptors. Raw 1 MiB ROM lacks broadcast floor data; do not silently mirror these banks. Extracted payloads are not included. The 2 MiB files are separate from the 4 MiB restored English ROMs and are pinned by SHA-256.
+
+## Evidence
+- 6,912 header and 6,912 reset-prefix comparisons: 144 room slots x 12 fixtures x 4 original ROMs. All non-scratch WRAM exact. Stop at final RTS with correct stack depth, not the same RTS used by an inner helper. Synthetic transitions and save data, not arbitrary gameplay.
+- 576 floor comparisons (all room slots x 4); original 65816 code with test-only supplemental PSRAM mapping (read-only $4A–4F:$8000+). Exact non-scratch WRAM including both 64x64 tilemaps. The reconstructed payload's historical fidelity is not independently proved. No code from the supplemental ROM runs. The native implementation consumes its dictionary and floor arrays only.
+- 224 chained intro-to-world tests (84 overworld, 140 dungeon), dungeon path through original $81:8813 immediately after floor JSL. Exact non-scratch WRAM, SRAM, VRAM, CGRAM, OAM. Fixture equipment and entrance inputs assigned independently before world-loading, zero armor; no reference output reseed. HDMA-disabled prefix only; not full frame or full room draw.
+- Eight restored smoke runs match AST68 (64 rows). Cold fixture must leave AST61_FIXTURE unset. 120 ALTTP native frames and 10 differential frames match retained pristine control rebuilt in AST66. Earlier suites historical, not all rerun. All 25 patches apply cleanly from pinned source; three changed files match tested candidate. Updated full runner syntax checked, not executed end-to-end. New individual probes built/run separately.
+
+## Reproduce
+python run_compare.py <corpus directory> <output directory>. New original_room_header_probe.c, original_room_prefix_probe.c, original_room_floor_probe.c, original_world_floor_probe.c. Last two take matching supplemental 2 MiB image as fourth positional argument; original_world_floor also links test-only save mapping. original-room-provenance.csv records directories, counts and source hashes. No original PSRAM hardware model claimed.
+
+## Next
+Continue $81:8813 through the room object stream: original two 4-byte object lists (calls $81:B0E1/B0E6), then shared-style object/door dispatch at $81:88C6; movable block and torch counts differ from ALTTP. Need verify object parameters, tile tables, room stream termination and special object semantics. Then room upload, tile attributes, palettes, full dispatcher, independent boot and actual render. Floor loading remains a separately configured/tested native path; no shipping host integration, full draw, VRAM upload or playability claim. Earlier limitations remain.

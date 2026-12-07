@@ -1,0 +1,34 @@
+#define main ast_previous_probe_main
+#include "compare_probe.c"
+#undef main
+int main(int argc,char **argv) {
+  assert(argc==4); size_t os,as;
+  uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
+  unsigned week=atoi(argv[3]); assert(os==0x100000 && week>=1 && week<=4);
+  assert(ZeldaInstallAssetPack(assets,as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
+  assert(Sprite_ConfigureAst(orig,os,week,false)); assert(ZeldaConfigureAstCampaign(orig,os,week));
+  uint8 ref_ram[0x20000]; Snes *sn=snes_init(ref_ram);cart_load(sn->cart,1,orig,os,0x4000);
+  static const unsigned entries[]={0x9fb8d6,0x9fbe84,0x9fc5c8,0x9fc07c};
+  puts("week,slot,frame,fixture,steps,wram_raw,wram_non_scratch");
+  for(unsigned k=0;k<16;k++) for(unsigned frame=0;frame<12;frame++) for(unsigned f=0;f<8;f++) {
+    snes_reset(sn,true);memset(g_ram,0,0x20000);
+    sprite_state[k]=9;sprite_type[k]=0x16;player_is_indoors=1; main_module_index=3;
+    sprite_graphics[k]=frame&1;sprite_C[k]=frame&~1;
+    sprite_flags2[k]=2;sprite_flags3[k]=(f&1)?0x20:0x10;sprite_oam_flags[k]=5;sprite_obj_prio[k]=0x20;
+    Sprite_SetX(k, f&2 ? 0x1300 : 0x1280);Sprite_SetY(k, f&4 ? 0x12f0 : 0x1240);
+    BG2HOFS_copy2=BG2VOFS_copy2=0x1200; cur_object_index=k; Sprite_Get16BitCoords(k);
+    Oam_ResetRegionBases(); oam_cur_ptr=0x800; oam_ext_cur_ptr=0xa20; memset(g_ram+0x800,0xf0,0x200);
+    memcpy(ref_ram,g_ram,0x20000);
+    Cpu *c=sn->cpu;c->k=entries[week-1]>>16;c->pc=entries[week-1];c->db=c->k;c->dp=0;c->e=false;c->sp=0x1ff;
+    cpu_setFlags(c,0x34);c->a=c->y=0;c->x=k;
+    unsigned steps=0,minsp=c->sp;
+    while(!(c->sp==0x1ff && snes_read(sn,(c->k<<16)|c->pc)==0x6b)) {
+      assert(++steps<10000);cpu_runOpcode(c);if(c->sp<minsp)minsp=c->sp;
+    }
+    ZeldaAstDrawOpeningElder(k);
+    unsigned raw=0,out=0;
+    for(unsigned i=0;i<0x20000;i++)if(g_ram[i]!=ref_ram[i]){raw++;if(i>=16 && !(i>minsp && i<=0x1ff)){out++;fprintf(stderr,"WRAM %05x %02x %02x\n",i,g_ram[i],ref_ram[i]);}}
+    printf("%u,%u,%u,%u,%u,%u,%u\n",week,k,frame,f,steps,raw,out);fflush(stdout);if(out)return 1;
+  }
+  snes_free(sn);return 0;
+}

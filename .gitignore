@@ -31,3 +31,18 @@ __pycache__
 /sprites-gfx
 /glsl-shaders
 /token.txt
+
+# Private game inputs and generated test data
+*.sfc
+*.smc
+*.bs
+*.rom
+*.spc
+*.sav
+*.bps
+*.ips
+*.msu
+*.pcm
+/ast-corpus/
+/ast-results/
+/tests/ast/results/
