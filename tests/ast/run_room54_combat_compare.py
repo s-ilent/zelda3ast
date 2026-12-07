@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ('patrol-117', 1200, '0,0,0,10,1,1'),
         ('patrol-255', 1200, '0,0,0,8,1,1'),
         ('moving-attack', 800, '2,2,5,6,1,1'),
-        ('progression', 2410, '3,3,6,10,0,0'),
+        ('progression', 2485, '3,3,6,10,0,0'),
     ]
     for mode, count, reward in cases:
         args = [str(exe), str(roms[1]), str(src / 'zelda3_assets.dat'), '1', str(supplements[0]), mode]
@@ -93,14 +93,14 @@ with tempfile.TemporaryDirectory() as tmp:
         assert f'ROOM54_FINAL,{mode},{count},{summary}' in result.stderr.splitlines()
         assert f'REWARD_FINAL,{mode},{reward}' in result.stderr.splitlines()
         if mode == 'progression':
-            assert 'DESTINATION_FINAL,0044,2,2' in result.stderr.splitlines()
+            assert 'DESTINATION_FINAL,0044,2,15,5,16,16,0978,09d8' in result.stderr.splitlines()
             assert 'PROGRESSION_FINAL,802,877,973,2091,2362,2378,60,60,2,1,8,0054,0044,2,10' in result.stderr.splitlines()
         if mode in ('no-source', 'contact', 'progression'):
             rejected = subprocess.run(args + ['boundary'], capture_output=True, text=True, timeout=480)
             assert rejected.returncode == -signal.SIGABRT and rejected.stdout == result.stdout
             assert f'EXPECTED_GUARD,{mode},{count+1}' in rejected.stderr.splitlines()
             if mode == 'progression':
-                assert 'AST: unsupported active sprite/path (slot 2, type a7)' in rejected.stderr.splitlines()
+                assert 'Die: Unsupported original AST crystal switch interaction' in rejected.stderr.splitlines()
         rows.extend(dict(mode=mode, **r) for r in frames)
         print(f'{mode}: {count} logical frames' + ('; next frame rejected' if mode in ('no-source', 'contact', 'progression') else ''), flush=True)
     with (out / 'room54-combat-frames.csv').open('w', newline='') as f:

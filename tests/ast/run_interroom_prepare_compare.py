@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compare original inter-room operations and destination actor initializers."""
+"""Compare the original inter-room transition state machine and destination actor preparation/drawing."""
 import csv, hashlib, json, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
@@ -51,8 +51,9 @@ with tempfile.TemporaryDirectory() as tmp:
     units += [str(p.relative_to(src)) for p in sorted((src / 'snes').glob('*.c'))]
     units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
     probes = [('original_interroom_prepare_probe', ['-Wl,--wrap=cart_read']),
-              ('original_transition_actor_prep_probe', [])]
-    rows, actor_rows = [], []
+              ('original_transition_actor_prep_probe', []),
+              ('original_transition_actor_draw_probe', [])]
+    rows, actor_rows, drawing_rows = [], [], []
     objs = []
     for i, unit in enumerate(units):
         obj = t / f'unit{i}.o'
@@ -71,8 +72,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 result.check_returncode()
             if name == 'original_interroom_prepare_probe':
                 line = result.stdout.strip()
-                assert line == f'week={week} init=1052 prepare=1052 filter=504', line
+                finish = (18844, 18060, 17168, 17460)[week-1]
+                assert line == f'week={week} init=1052 prepare=1052 filter=504 upload=7364 palette=1052 scroll=1052 calls=67328 attrs=70484 arrival=1052 finish={finish}', line
                 rows.append(line)
+                print(line, flush=True)
+            elif name == 'original_transition_actor_draw_probe':
+                line = result.stdout.strip()
+                assert line == f'week={week} drawing=2048', line
+                drawing_rows.append(line)
                 print(line, flush=True)
             else:
                 cases = list(csv.DictReader(result.stdout.splitlines()))
@@ -87,4 +94,5 @@ with tempfile.TemporaryDirectory() as tmp:
         writer = csv.DictWriter(f, fieldnames=list(actor_rows[0]))
         writer.writeheader()
         writer.writerows(actor_rows)
-    print('PASS: 4,208 transition initialization, 4,208 destination load, 2,016 filter and 4,096 actor initialization comparisons', flush=True)
+    (out / 'transition-actor-draw-summary.txt').write_text('\n'.join(drawing_rows) + '\n')
+    print('PASS: 4,208 staged transitions, 33,664 background DMA transfers, 269,312 scroll calls, 281,936 attribute calls, 71,532 arrival calls, 4,096 actor initializers and 8,192 actor drawing comparisons', flush=True)

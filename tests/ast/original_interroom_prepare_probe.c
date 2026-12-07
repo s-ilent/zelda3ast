@@ -3,6 +3,7 @@
 #undef main
 #include "src/dungeon.h"
 #include "src/player.h"
+#include "src/nmi.h"
 static const uint8 *supplement;
 uint8_t __real_cart_read(Cart *, uint8_t, uint16_t);
 uint8_t __wrap_cart_read(Cart *c, uint8_t bank, uint16_t addr) {
@@ -27,7 +28,7 @@ int main(int argc,char **argv) {
   assert(Sprite_ConfigureAst(rom,rs,week,false)); assert(ZeldaConfigureAstCampaign(rom,rs,week));
   supplement=ReadWholeFile(argv[4],&fs);assert(ZeldaConfigureAstDungeonFloors(supplement,fs));
   uint8 ref_ram[0x20000]; Snes *sn=snes_init(ref_ram);cart_load(sn->cart,1,rom,rs,0x4000);
-  unsigned init_cases=0, load_cases=0;
+  unsigned init_cases=0, load_cases=0, upload_cases=0, palette_cases=0, scroll_cases=0, scroll_calls=0, attr_calls=0, arrival_cases=0, arrival_calls=0;
   static const int offsets[]={16,-16,1,-1};
   static const uint8 directions[]={8,4,2,1};
   for(unsigned room=0;room<144;room++) for(unsigned d=0;d<4;d++) {
@@ -66,6 +67,8 @@ int main(int argc,char **argv) {
       for(unsigned i=0;i<7;i++) {const uint8 *op=rom+0x10000+(operands[i]&0x7fff);unsigned a=op[0]|op[1]<<8|op[2]<<16;memcpy(g_ram+0xf940+i*128,rom+((a>>16)&31)*0x8000+(a&0x7fff),128);}
       for(unsigned i=0;i<256;i++) main_palette_buffer[i]=(i*29+room*7+variant*23)&0x7fff;
       for(unsigned i=0;i<64;i++)g_ram[0xbdc0+i]=i+room+variant;
+      memcpy(attributes_for_tile,rom+0x728ed,0x140);memcpy(attributes_for_tile+0x1c0,rom+0x728ed+0x140,0x40);
+      g_ram[0xf345]=variant;
       memcpy(ref_ram,g_ram,sizeof(ref_ram));
       ref_ram[0x1fe]=0xff;ref_ram[0x1ff]=0x7f;
       RunTo(sn,0x828add,0x828000,0,0x30,0x1fd);
@@ -94,6 +97,144 @@ int main(int argc,char **argv) {
       assert(!memcmp(g_zenv.ppu->cgram,sn->ppu->cgram,sizeof(sn->ppu->cgram)));
       assert(!memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam)));
       load_cases++;
+      // The upload stages use the direction and quadrant established by an
+      // edge transition. Enumerate both backgrounds, retaining each side's
+      // independently constructed room and decompressed graphics.
+      subsubmodule_index=ref_ram[0xb0]=3;
+      overworld_screen_transition=ref_ram[0x418]=d^1;
+      dung_cur_quadrant_upload=ref_ram[0x45c]=0;
+      static const unsigned starts[]={0x828b15,0x828b56,0x828b41,0x828b56};
+      for(unsigned stage=3;stage<=6;stage++) {
+        memset(g_ram+0x100,0,0x100);memset(ref_ram+0x100,0,0x100);
+        ref_ram[0x1fe]=0xff;ref_ram[0x1ff]=0x7f;
+        RunTo(sn,starts[stage-3],0x828000,0,0x30,0x1fd);
+        switch(stage) {
+        case 3: Dungeon_InterRoomTrans_State3();break;
+        case 4: case 6: Dungeon_InterRoomTrans_State4();break;
+        case 5: Dungeon_InterRoomTrans_notDarkRoom();break;
+        }
+        diffs=0;
+        for(unsigned j=16;j<sizeof(ref_ram);j++) if(!(j>minsp&&j<=0x1ff)&&!(j>=0x7c&&j<=0x7f)&&!(j>=0xb7&&j<=0xb9)&&!(j>=0xc8&&j<=0xcd)&&g_ram[j]!=ref_ram[j]) {
+          if(diffs++<20)fprintf(stderr,"stage %u WRAM %05x %02x %02x\n",stage,j,g_ram[j],ref_ram[j]);
+        }
+        if(diffs){fprintf(stderr,"week=%u room=%02x prev=%02x variant=%u stage=%u diffs=%u\n",week,room,prev,variant,stage,diffs);return 1;}
+        assert(subsubmodule_index==stage+1);upload_cases++;
+        assert(nmi_subroutine_index==1);
+        // Invoke the actual NMI upload subroutine (the dispatcher clears $17).
+        nmi_subroutine_index=ref_ram[0x17]=0;
+        memset(g_ram+0x100,0,0x100);memset(ref_ram+0x100,0,0x100);
+        ref_ram[0x1fe]=0xff;ref_ram[0x1ff]=0x7f;
+        RunTo(sn,0x808e76,0x808000,0,0x30,0x1fd);
+        NMI_UploadTilemap();
+        assert(!memcmp(g_zenv.ppu->vram,sn->ppu->vram,sizeof(sn->ppu->vram)));
+        assert(!memcmp(g_zenv.ppu->cgram,sn->ppu->cgram,sizeof(sn->ppu->cgram)));
+        assert(!memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam)));
+        assert(!memcmp(g_ram+0x1000,ref_ram+0x1000,0x800));
+        assert(!nmi_disable_core_updates && !ref_ram[0x710]);
+      }
+      // Stage 7: palette/translucency and scroll preparation.
+      memset(g_ram+0x100,0,0x100);memset(ref_ram+0x100,0,0x100);
+      ref_ram[0x1fe]=0xff;ref_ram[0x1ff]=0x7f;
+      RunTo(sn,0x828bbc,0x828000,0,0x30,0x1fd);
+      Dungeon_InterRoomTrans_State7();
+      diffs=0;
+      for(unsigned j=16;j<sizeof(ref_ram);j++) if(!(j>minsp&&j<=0x1ff)&&!(j>=0x7c&&j<=0x7f)&&!(j>=0xb7&&j<=0xb9)&&!(j>=0xc8&&j<=0xcd)&&g_ram[j]!=ref_ram[j]) {
+        if(diffs++<40)fprintf(stderr,"stage 7 WRAM %05x %02x %02x\n",j,g_ram[j],ref_ram[j]);
+      }
+      if(diffs){fprintf(stderr,"week=%u room=%02x prev=%02x variant=%u stage=7 diffs=%u\n",week,room,prev,variant,diffs);return 1;}
+      assert(subsubmodule_index==8);palette_cases++;
+      // Set the scroll target one quadrant ahead, the same distance as
+      // an ordinary edge transition, independently on both sides.
+      unsigned dir=d^1;
+      uint16 target=((dir<2?BG2VOFS_copy2:BG2HOFS_copy2)+256)&0x1fc;
+      (&up_down_scroll_target)[dir]=WORD(ref_ram[0x610+dir*2])=target;
+      transition_counter=ref_ram[0x126]=0;
+      for(unsigned call=0;call<64;call++) {
+        memset(g_ram+0x100,0,0x100);memset(ref_ram+0x100,0,0x100);
+        ref_ram[0x1fe]=0xff;ref_ram[0x1ff]=0x7f;
+        RunTo(sn,0x82bc84,0x828000,0,0x30,0x1fd);
+        DungeonTransition_ScrollRoom();
+        diffs=0;
+        for(unsigned j=16;j<0x100;j++) if(!(j>=0x7c&&j<=0x7f)&&!(j>=0xb7&&j<=0xb9)&&!(j>=0xc8&&j<=0xcd)&&g_ram[j]!=ref_ram[j]) {
+          if(diffs++<20)fprintf(stderr,"scroll DP %02x %02x %02x\n",j,g_ram[j],ref_ram[j]);
+        }
+        if(memcmp(g_ram+0x200,ref_ram+0x200,0x1fe00)) {
+          for(unsigned j=0x200;j<sizeof(ref_ram);j++) if(g_ram[j]!=ref_ram[j]) {
+            if(diffs++<20)fprintf(stderr,"scroll WRAM %05x %02x %02x\n",j,g_ram[j],ref_ram[j]);
+          }
+        }
+        if(diffs){fprintf(stderr,"week=%u room=%02x prev=%02x variant=%u call=%u scroll diffs=%u\n",week,room,prev,variant,call,diffs);return 1;}
+        assert(subsubmodule_index==(call==63?9:8));scroll_calls++;
+      }
+      scroll_cases++;
+      // The last four quadrant uploads: stage 8 prepared BG1, then 9–11
+      // alternate BG2/BG1. Run actual DMA between operations.
+      static const unsigned final_starts[]={0x828b48,0x828b33,0x828b48};
+      for(unsigned stage=8;stage<=11;stage++) {
+        if(stage!=8) {
+          memset(g_ram+0x100,0,0x100);memset(ref_ram+0x100,0,0x100);
+          ref_ram[0x1fe]=0xff;ref_ram[0x1ff]=0x7f;
+          RunTo(sn,final_starts[stage-9],0x828000,0,0x30,0x1fd);
+          if(stage==10) Dungeon_InterRoomTrans_State10();else Dungeon_InterRoomTrans_State9();
+          diffs=0;
+          for(unsigned j=16;j<sizeof(ref_ram);j++) if(!(j>minsp&&j<=0x1ff)&&!(j>=0x7c&&j<=0x7f)&&!(j>=0xb7&&j<=0xb9)&&!(j>=0xc8&&j<=0xcd)&&g_ram[j]!=ref_ram[j]) {
+            if(diffs++<20)fprintf(stderr,"stage %u WRAM %05x %02x %02x\n",stage,j,g_ram[j],ref_ram[j]);
+          }
+          if(diffs){fprintf(stderr,"week=%u room=%02x prev=%02x variant=%u stage=%u diffs=%u\n",week,room,prev,variant,stage,diffs);return 1;}
+          assert(subsubmodule_index==stage+1);upload_cases++;
+        }
+        assert(nmi_subroutine_index==1);
+        nmi_subroutine_index=ref_ram[0x17]=0;
+        memset(g_ram+0x100,0,0x100);memset(ref_ram+0x100,0,0x100);
+        ref_ram[0x1fe]=0xff;ref_ram[0x1ff]=0x7f;
+        RunTo(sn,0x808e76,0x808000,0,0x30,0x1fd);
+        NMI_UploadTilemap();
+        assert(!memcmp(g_zenv.ppu->vram,sn->ppu->vram,sizeof(sn->ppu->vram)));
+        assert(!memcmp(g_zenv.ppu->cgram,sn->ppu->cgram,sizeof(sn->ppu->cgram)));
+        assert(!memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam)));
+        assert(!memcmp(g_ram+0x1000,ref_ram+0x1000,0x800));
+        assert(!nmi_disable_core_updates && !ref_ram[0x710]);
+      }
+      assert(subsubmodule_index==12 && dung_cur_quadrant_upload==16);
+      // Independently construct destination attributes via the normal
+      // incremental selector; no reference-derived collision data.
+      RunTo(sn,0x8eafa8,0x8eafd6,0,0x34,0x1ff);
+      Dungeon_LoadCustomTileAttr();
+      assert(!memcmp(attributes_for_tile,ref_ram+0xfe00,0x200));
+      unsigned attr_count=0;
+      while(overworld_map_state!=5) {
+        assert(++attr_count<=70);
+        memset(g_ram+0x100,0,0x100);memset(ref_ram+0x100,0,0x100);
+        ref_ram[0x1fd]=0xff;ref_ram[0x1fe]=0x7f;ref_ram[0x1ff]=0x81;
+        RunTo(sn,0x81b957,0x818000,0,0x30,0x1fc);
+        Dungeon_LoadAttribute_Selectable();
+        assert(overworld_map_state==ref_ram[0x200]);
+        assert(dung_draw_width_indicator==WORD(ref_ram[0xb2]) && dung_draw_height_indicator==WORD(ref_ram[0xb4]));
+        assert(!memcmp(dung_bg2_attr_table,ref_ram+0x12000,0x2000));
+        attr_calls++;
+      }
+      // Finish the state machine with the collision table produced above.
+      unsigned stage_calls=0;
+      static const unsigned finish_starts[]={0x828b5d,0x82bff7,0x828c20,0x828c3c};
+      while(submodule_index==2) {
+        unsigned stage=subsubmodule_index;assert(stage>=12 && stage<=15 && ++stage_calls<100);
+        memset(g_ram+0x100,0,0x100);memset(ref_ram+0x100,0,0x100);
+        ref_ram[0x1fe]=0xff;ref_ram[0x1ff]=0x7f;
+        RunTo(sn,finish_starts[stage-12],0x828000,0,0x30,0x1fd);
+        switch(stage) {
+        case 12:Dungeon_InterRoomTrans_State12();break;
+        case 13:Dungeon_InterRoomTrans_State13();break;
+        case 14:Module07_02_FadedFilter();break;
+        case 15:Dungeon_InterRoomTrans_State15();break;
+        }
+        diffs=0;
+        for(unsigned j=16;j<sizeof(ref_ram);j++) if(!(j>minsp&&j<=0x1ff)&&!(j>=0x7c&&j<=0x7f)&&!(j>=0xb7&&j<=0xb9)&&!(j>=0xc8&&j<=0xcd)&&g_ram[j]!=ref_ram[j]) {
+          if(diffs++<20)fprintf(stderr,"arrival stage %u WRAM %05x %02x %02x\n",stage,j,g_ram[j],ref_ram[j]);
+        }
+        if(diffs){fprintf(stderr,"week=%u room=%02x prev=%02x variant=%u stage=%u diffs=%u\n",week,room,prev,variant,stage,diffs);return 1;}
+        arrival_calls++;
+      }
+      assert(submodule_index==0||submodule_index==5);assert(subsubmodule_index==0);arrival_cases++;
     }
   }
   unsigned filter_cases=0;
@@ -116,5 +257,5 @@ int main(int argc,char **argv) {
       if(diffs){fprintf(stderr,"week=%u stage=%u lights=%u direction=%u count=%u filter diffs=%u\n",week,stage,lights,direction,count,diffs);return 1;}
       filter_cases++;
     }
-  printf("week=%u init=%u prepare=%u filter=%u\n",week,init_cases,load_cases,filter_cases);snes_free(sn);return 0;
+  printf("week=%u init=%u prepare=%u filter=%u upload=%u palette=%u scroll=%u calls=%u attrs=%u arrival=%u finish=%u\n",week,init_cases,load_cases,filter_cases,upload_cases,palette_cases,scroll_cases,scroll_calls,attr_calls,arrival_cases,arrival_calls);snes_free(sn);return 0;
 }
