@@ -5,6 +5,7 @@ No source ROMs or generated assets are included in this checkpoint.
 import argparse, csv, hashlib, os, shutil, subprocess, sys, tempfile, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from pristine_control import export_upstream, install_headless_loader, extract_assets, first_trace_difference
 here=Path(__file__).resolve().parent
 if not __debug__:
     raise SystemExit('Verification requires Python assertions; do not use -O.')
@@ -13,7 +14,9 @@ parser.add_argument('corpus',type=Path)
 parser.add_argument('results',type=Path)
 parser.add_argument('--suite',choices=('full','base','A','B','C','D'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
+parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
 args=parser.parse_args()
+if args.pristine_upstream and args.suite not in ('full','base'):parser.error('--pristine-upstream requires full or base')
 if args.jobs<1:parser.error('--jobs must be positive')
 corpus=args.corpus.resolve(); out=args.results.resolve();out.mkdir(parents=True,exist_ok=True)
 # Selected suites are diagnostic only; full remains the mandatory merge gate.
@@ -107,12 +110,26 @@ with tempfile.TemporaryDirectory() as tmp:
     run([sys.executable,'assets/restool.py','--extract-from-rom'],cwd=src,stdout=subprocess.DEVNULL)
     assets=src/'zelda3_assets.dat'
     common=['cc','-O1','-ffunction-sections','-fdata-sections','-I.','-iquote','src','-I'+str(inc),'-DAST57_SCRATCH_AUDIT']
-    units=[str(p.relative_to(src)) for p in sorted((src/'src').glob('*.c')) if p.name not in ('main.c','config.c','glsl_shader.c','opengl.c')]+[str(p.relative_to(src)) for p in sorted((src/'snes').glob('*.c'))]+['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
-    def compile_unit(pair):
-        i,unit=pair
-        obj=t/f'unit{i}.o';run(common+['-c',unit,'-o',str(obj)],cwd=src);return str(obj)
-    with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-        objs=list(pool.map(compile_unit,enumerate(units)))
+    def build_objects(root, objdir, flags):
+        objdir.mkdir()
+        units=[str(p.relative_to(root)) for p in sorted((root/'src').glob('*.c')) if p.name not in ('main.c','config.c','glsl_shader.c','opengl.c')]+[str(p.relative_to(root)) for p in sorted((root/'snes').glob('*.c'))]+['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
+        def compile_unit(pair):
+            i,unit=pair
+            obj=objdir/f'unit{i}.o';run(flags+['-c',unit,'-o',str(obj)],cwd=root);return str(obj)
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            return list(pool.map(compile_unit,enumerate(units)))
+    objs=build_objects(src,t/'candidate-objects',common)
+    if args.pristine_upstream:
+        base=t/'pristine'
+        report['pristine_upstream']=export_upstream(args.pristine_upstream.resolve(),base)
+        report['pristine_upstream']['loader_shim_sha256']=install_headless_loader(base)
+        base_assets=extract_assets(base,us)
+        report['pristine_upstream']['asset_pack_sha256']=sha(base_assets.read_bytes())
+        report['pristine_upstream']['candidate_asset_pack_sha256']=sha(assets.read_bytes())
+        flags=[f for f in common if f!='-DAST57_SCRATCH_AUDIT']
+        base_objs=build_objects(base,t/'pristine-objects',flags)
+        run(flags+['-DBASELINE',str(here/'compare_probe.c')]+base_objs+['-Wl,--gc-sections','-lm','-o',str(t/'pristine_compare_probe')],cwd=base)
+        save_report()
     names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','compare_probe'),
            'base':('original_overworld_exit_probe','compare_probe')}
     selected=names[args.suite] if args.suite in names else (historical[args.suite][0],)
@@ -172,6 +189,16 @@ with tempfile.TemporaryDirectory() as tmp:
         e=dict(env)
         if n==10:e['AST53_US_COMPARE']='1'
         data=capture(name,[str(t/'compare_probe'),str(src/'zelda3.sfc'),str(assets),str(n)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=e,timeout=90).stdout
+        if args.pristine_upstream:
+            raw=capture('pristine-'+name,[str(t/'pristine_compare_probe'),str(base/'zelda3.sfc'),str(base_assets),str(n)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=e,timeout=90).stdout
+            live=dict(test=name,upstream_sha256=sha(raw),candidate_sha256=sha(data),retained_sha256=control[name])
+            diff=first_trace_difference(data,raw)
+            live['first_difference']=diff
+            live['status']='PASS' if data==raw and sha(raw)==control[name] else 'FAIL'
+            report['pristine_upstream'].setdefault('traces',[]).append(live)
+            save_report()
+            assert data==raw,(name,'pristine trace divergence',diff)
+            assert sha(raw)==control[name],(name,'pristine trace differs from retained control',sha(raw),control[name])
         check(name,data)
     for w in (range(1,5) if args.suite=='full' else ()):
         with zipfile.ZipFile(corpus/f'ast{w}.zip') as z:
