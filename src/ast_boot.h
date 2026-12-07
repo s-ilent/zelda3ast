@@ -16,6 +16,9 @@ typedef enum AstBootResult {
   kAstBootNeedsFirstMain,
   kAstBootNeedsSecondNmi,
   kAstBootNeedsSecondMain,
+  kAstBootNeedsThirdNmi,
+  kAstBootNeedsThirdMain,
+  kAstBootNeedsFourthNmi,
 } AstBootResult;
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -34,4 +37,7 @@ AstBootResult ZeldaAstBootFirstNmi(uint16 input);
 // Execute the first main iteration and its following NMI, each exactly once.
 AstBootResult ZeldaAstBootFirstMain(void);
 AstBootResult ZeldaAstBootSecondNmi(uint16 input);
+AstBootResult ZeldaAstBootSecondMain(void);
+AstBootResult ZeldaAstBootThirdNmi(uint16 input);
+AstBootResult ZeldaAstBootThirdMain(void);
 #endif

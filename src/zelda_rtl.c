@@ -789,6 +789,16 @@ void ZeldaAstBootRunFirstMain(void) {
   ZeldaRunGameLoop();
 }
 
+void ZeldaAstBootRunSecondMain(void) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index || submodule_index != 1 || subsubmodule_index != 1) abort();
+  ZeldaRunGameLoop();
+}
+
+void ZeldaAstBootRunThirdMain(void) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index || submodule_index != 1 || subsubmodule_index != 2) abort();
+  ZeldaRunGameLoop();
+}
+
 static void ZeldaInitializeForGame(bool ast) {
   size_t sram_size = ast ? 0x4000 : 0x2000;
   ast_campaign.configured = false;

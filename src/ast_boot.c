@@ -8,7 +8,7 @@
 #include "nmi.h"
 
 static unsigned boot_week;
-static bool needs_detection, needs_first_nmi, needs_first_main, needs_second_nmi;
+static bool needs_detection, needs_first_nmi, needs_first_main, needs_second_nmi, needs_second_main, needs_third_nmi, needs_third_main;
 
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -112,5 +112,36 @@ AstBootResult ZeldaAstBootSecondNmi(uint16 input) {
   // As in the first NMI, preserve the original controller scratch bytes.
   g_ram[0] = joypad1L_last;
   g_ram[1] = joypad1H_last;
+  needs_second_main = true;
   return kAstBootNeedsSecondMain;
+}
+
+AstBootResult ZeldaAstBootSecondMain(void) {
+  if (!needs_second_main || !ZeldaAstOriginalCampaign())
+    return kAstBootInvalidPhase;
+  needs_second_main = false;
+  ZeldaAstBootRunSecondMain();
+  needs_third_nmi = true;
+  return kAstBootNeedsThirdNmi;
+}
+
+AstBootResult ZeldaAstBootThirdNmi(uint16 input) {
+  if (!needs_third_nmi || !ZeldaAstOriginalCampaign())
+    return kAstBootInvalidPhase;
+  needs_third_nmi = false;
+  if (nmi_boolean || !nmi_disable_core_updates || submodule_index != 1 || subsubmodule_index != 2)
+    abort();
+  Interrupt_NMI(input);
+  g_ram[0] = joypad1L_last;
+  g_ram[1] = joypad1H_last;
+  needs_third_main = true;
+  return kAstBootNeedsThirdMain;
+}
+
+AstBootResult ZeldaAstBootThirdMain(void) {
+  if (!needs_third_main || !ZeldaAstOriginalCampaign())
+    return kAstBootInvalidPhase;
+  needs_third_main = false;
+  ZeldaAstBootRunThirdMain();
+  return kAstBootNeedsFourthNmi;
 }

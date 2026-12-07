@@ -12,7 +12,7 @@
 static bool modem_available, watch_scratch;
 static unsigned scratch_written, scratch_read_early;
 static bool IsScratch(uint32_t adr) {
-  return (adr & 0xffff) <= 5 && ((adr >> 16) == 0x7e || ((adr >> 16) & 0x7f) < 0x40);
+  return (adr & 0xffff) <= 15 && ((adr >> 16) == 0x7e || ((adr >> 16) & 0x7f) < 0x40);
 }
 static uint8_t modem_registers[8];
 static unsigned clock_requests, status_reads, mmc_writes;
@@ -74,6 +74,9 @@ int main(int argc, char **argv) {
   bool first_nmi = argc >= 7;
   bool first_main = argc == 8;
   assert(!first_main || !strcmp(argv[7], "main"));
+  assert(ZeldaAstBootSecondMain() == kAstBootInvalidPhase);
+  assert(ZeldaAstBootThirdNmi(0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootThirdMain() == kAstBootInvalidPhase);
   assert(ZeldaAstBootFirstMain() == kAstBootInvalidPhase);
   assert(ZeldaAstBootSecondNmi(0) == kAstBootInvalidPhase);
   uint16 input = first_nmi ? strtoul(argv[6], NULL, 16) : 0;
@@ -260,14 +263,80 @@ int main(int argc, char **argv) {
         // Reference-only scratch liveness audit, not another compared frame.
         // All five differing direct-page bytes must be overwritten before
         // any read during the following NMI/main prefix.
-        n = 0;
+        n = 0; minsp = c->sp;
         while ((scratch_written & 0x37) != 0x37) {
           assert(++n < 100000);
           cpu_runOpcode(c);
           while (sn->dma->dmaBusy) dma_doDma(sn->dma);
+          if(c->sp<minsp) minsp=c->sp;
         }
         assert(!(scratch_read_early & 0x37));
         assert(!g_zenv.ast_intro_presentation_pending && !g_zenv.ast_intro_save_pending);
+        assert(ZeldaAstBootSecondMain() == kAstBootNeedsThirdNmi);
+        assert(ZeldaAstBootSecondMain() == kAstBootInvalidPhase);
+        for (unsigned stage = 0; stage < 3; stage++) {
+          if (stage == 1) {
+            scratch_written = scratch_read_early = 0;
+            assert(ZeldaAstBootThirdMain() == kAstBootInvalidPhase);
+            assert(ZeldaAstBootThirdNmi(input) == kAstBootNeedsThirdMain);
+            assert(ZeldaAstBootThirdNmi(input) == kAstBootInvalidPhase);
+            sn->portAutoRead[0] = reversed;
+            c->nmiWanted = true;
+          } else if (stage == 2) {
+            assert(ZeldaAstBootThirdMain() == kAstBootNeedsFourthNmi);
+            assert(ZeldaAstBootThirdMain() == kAstBootInvalidPhase);
+          }
+          if (stage) { n = 0; minsp = c->sp; }
+          do {
+            assert(++n < 1200000);
+            cpu_runOpcode(c);
+            while (sn->dma->dmaBusy) dma_doDma(sn->dma);
+            if (c->sp < minsp) minsp = c->sp;
+          } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
+          unsigned expected_steps = stage == 0 ? (modem_available ? 460817 : 460824) :
+                                    stage == 1 ? 185 : (modem_available ? 1025028 : 1025035);
+          assert(n == expected_steps);
+          assert(minsp == (stage == 0 ? 0x1f5 : stage == 1 ? 0x1ee : 0x1f3));
+          assert(ref_ram[0x10] == 0 && ref_ram[0x11] == 1 && ref_ram[0xb0] == (stage == 2 ? 3 : 2));
+          assert(ref_ram[0x12] == (stage == 1) && nmi_boolean == (stage == 1));
+          assert(!g_zenv.ast_reference_seeded && !g_zenv.ast_intro_presentation_pending && !g_zenv.ast_intro_save_pending);
+          // Report raw assembly pointer residue, with exact stage-specific
+          // offsets, in addition to all bytes outside that residue and stack.
+          // $08 is not consumed by the following glyph initializer; see audit.
+          unsigned expected_dp = stage == 0 ? 0xc70f : stage == 1 ? 0xc70c : input ? 0x412f : 0x412c;
+          unsigned dp = 0;
+          raw = outside_stack = 0;
+          for (unsigned j = 0; j < 0x20000; j++) if (ref_ram[j] != g_ram[j]) {
+            raw++;
+            if (j < 16) dp |= 1u << j;
+            else if (j <= 0x1ee || j > 0x1ff) outside_stack++;
+          }
+          assert(raw == (stage == 0 ? 22 : stage == 1 ? 18 : input ? 21 : 19));
+          assert(dp == expected_dp && !outside_stack);
+          assert(!memcmp(native_stack_dma, g_zenv.vram + 0xf8, sizeof(native_stack_dma)));
+          assert(!memcmp(reference_stack_dma, sn->ppu->vram + 0xf8, sizeof(reference_stack_dma)));
+          assert(!memcmp(sn->ppu->vram, g_zenv.vram, 0xf8 * 2));
+          assert(!memcmp(sn->ppu->vram + 0x100, g_zenv.vram + 0x100, (0x8000 - 0x100) * 2));
+          assert(!memcmp(sn->cart->ram, g_zenv.sram, 0x4000));
+          assert(!memcmp(sn->ppu->cgram, g_zenv.ppu->cgram, sizeof(sn->ppu->cgram)));
+          assert(!memcmp(sn->ppu->oam, g_zenv.ppu->oam, sizeof(sn->ppu->oam)));
+          assert(sn->ppu->forcedBlank && g_zenv.ppu->forcedBlank);
+          assert(sn->ppu->brightness == g_zenv.ppu->brightness);
+          assert(!memcmp(g_ram + 0x15b00, ref_ram + 0x15b00, 513 * 2));
+          assert(!memcmp(g_ram + 0x171c0, ref_ram + 0x171c0, 366 * 2));
+          if (stage == 2) {
+            assert(!memcmp(g_ram + 0x2000, ref_ram + 0x2000, 0x4000));
+            // Old second-main pointer residue: every differing byte except
+            // $08 is overwritten before use; $08 is neither read nor written
+            // in the third NMI and glyph-preparation main iteration.
+            assert((scratch_written & 0xc70f) == 0xc60f);
+            assert(!(scratch_read_early & 0xc70f));
+          }
+          printf("%u,%s,%04x,%u,%u,%02x%04x,%04x,%u,%04x,0,%u,0,0,0,0,%04x,%04x\n",
+                 week,argv[5],input,stage,n,c->k,c->pc,minsp,raw,dp,initial_vraw,
+                 stage == 2 ? scratch_written & 0xc70f : 0,
+                 stage == 2 ? scratch_read_early & 0xc70f : 0);
+        }
       }
     }
   }

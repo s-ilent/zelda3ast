@@ -586,8 +586,12 @@ void Module00_Intro() {  // 8cc120
     if (submodule_index != 1 || subsubmodule_index != 1) abort();
     subsubmodule_index++;
     Text_GenerateMessagePointers();
-    // Original tail jumps to broadcast presentation; restoration replaces
-    // it with a standalone screen. Neither is implemented natively yet.
+    // Original $82:816A jumps to the Japanese message directory builder,
+    // $9C:C097. Only the restoration replaces this with presentation.
+    if (ZeldaAstOriginalCampaign()) {
+      ZeldaAstBuildMessagePointers();
+      return;
+    }
     g_zenv.ast_intro_presentation_pending = true;
     return;
   }

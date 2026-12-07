@@ -62,6 +62,7 @@ def main():
         nmi_rows = []
         first_main_rows = []
         main_nmi_rows = []
+        intro_rows = []
         for w in range(1, 5):
             args = [str(exe), str(t / f'original{w}.rom'),
                     str(t / f'supplement{w}.rom'), str(src / 'zelda3_assets.dat'), str(w)]
@@ -90,9 +91,16 @@ def main():
                     main = f'{w},{modem},{input_hex},0,{main_steps},808088,01f4,21,37,0,{vraw},0,0,0,0'
                     second_nmi = f'{w},{modem},{input_hex},1,212,808088,01ee,14,34,0,{vraw},0,0,0,0'
                     actual = subprocess.check_output(args + [modem, input_hex, 'main'], text=True, timeout=30).splitlines()
-                    if actual != [expected, nmi, first_main, main, second_nmi]:
+                    step2 = 460817 if modem == 'idle' else 460824
+                    step3 = 1025028 if modem == 'idle' else 1025035
+                    raw3, dp3 = (19, '412c') if input_hex == '0000' else (21, '412f')
+                    intro = [f'{w},{modem},{input_hex},0,{step2},808088,01f5,22,c70f,0,{vraw},0,0,0,0,0000,0000',
+                             f'{w},{modem},{input_hex},1,185,808088,01ee,18,c70c,0,{vraw},0,0,0,0,0000,0000',
+                             f'{w},{modem},{input_hex},2,{step3},808088,01f3,{raw3},{dp3},0,{vraw},0,0,0,0,c60f,0000']
+                    if actual != [expected, nmi, first_main, main, second_nmi, *intro]:
                         raise RuntimeError(f'week {w}/{modem}/{input_hex}: unexpected main/NMI result: {actual}')
                     main_nmi_rows.extend([main, second_nmi])
+                    intro_rows.extend(intro)
         (out / 'original-reset-prefix.csv').write_text(
             'week,steps,reference_pc,sp,wram_raw,wram_outside_stack,sram,vram,cgram,oam,status\n'
             + '\n'.join(rows) + '\n')
@@ -108,7 +116,12 @@ def main():
             'week,modem,first_input_hex,phase,steps,reference_pc,min_sp,wram_raw,dp_diff_mask_hex,'
             'wram_outside_dp_stack,vram_raw_words,vram_outside_prior_stack_dma,sram,cgram,oam\n'
             + '\n'.join(main_nmi_rows) + '\n')
-        print('4 cold reset prefixes, 8 first-NMI waits, 16 first-NMI returns and 32 main/NMI checkpoints passed; not boot-to-gameplay')
+        (out / 'original-dialogue-glyph-boot.csv').write_text(
+            'week,modem,first_input_hex,stage,steps,reference_pc,min_sp,wram_raw,dp_diff_mask_hex,'
+            'wram_outside_dp_stack,vram_raw_words,vram_outside_prior_stack_dma,sram,cgram,oam,'
+            'second_main_dp_written_hex,second_main_dp_read_early_hex\n'
+            + '\n'.join(intro_rows) + '\n')
+        print('108 cold-start checkpoints passed (48 new dialogue/glyph checkpoints); not boot-to-gameplay')
 
 
 if __name__ == '__main__':
