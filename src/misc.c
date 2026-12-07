@@ -361,7 +361,11 @@ void Module_MainRouting() {  // 8080b5
     return;
   }
   // Dispatch by supported original mechanic, never by fixture identity.
-  if (ZeldaAstOriginalCampaign() && module == 15 && player_is_indoors && submodule_index <= 1) {
+  if (ZeldaAstOriginalCampaign() && module == 15 && submodule_index <= 1) {
+    if (!player_is_indoors) {
+      g_ram[3] = 0xe7;
+      WORD(g_ram[4]) = 0x8299;
+    }
     Module0F_SpotlightClose();
     return;
   }
@@ -708,6 +712,14 @@ AstWorldLoadRoute ZeldaAstWorldLoadPrepareRoute(uint8 *previous_entrance) {
   return override ? kAstWorldLoad_DungeonTemporaryEntrance : kAstWorldLoad_Dungeon;
 }
 
+// Common original pre-dungeon prologue at $82:8259.
+static void AstPrepareDungeonEntry(void) {
+  sound_effect_ambient = 5;
+  g_ram[0x12e] = 0;
+  dungeon_room_index = dungeon_room_index_prev = dung_savegame_state_bits = 0;
+  memset(g_ram + 0xc019, 0, 12);
+}
+
 // Original world-loader continuation, through the overworld return or
 // the first dungeon-specific helper ($82:CF15). The caller still owns
 // temporary entrance restoration; do not dispatch a partial dungeon load.
@@ -724,10 +736,7 @@ void ZeldaAstWorldLoadHudAndRoute(AstWorldLoadRoute route) {
     ZeldaSetMainModule(8);
     submodule_index = subsubmodule_index = death_var4 = 0;
   } else {
-    sound_effect_ambient = 5;
-    g_ram[0x12e] = 0; // original 16-bit store
-    dungeon_room_index = dungeon_room_index_prev = dung_savegame_state_bits = 0;
-    memset(g_ram + 0xc019, 0, 12);
+    AstPrepareDungeonEntry();
   }
 }
 
@@ -739,6 +748,12 @@ void ZeldaAstWorldLoadDungeonEntrance() {
   g_ram[0xf371] = palace == 0xff ? 0xff : g_ram[0xf37e + (palace >> 1)];
   Hud_Rebuild();
   dung_num_lit_torches = hdr_dungeon_dark_with_lantern = 0;
+}
+
+// Original regular dungeon-entry prefix, stopping before room drawing.
+void ZeldaAstDungeonEntryPrefix(void) {
+  AstPrepareDungeonEntry();
+  ZeldaAstWorldLoadDungeonEntrance();
 }
 
 // Original module 01, including restoration of a temporary entrance.

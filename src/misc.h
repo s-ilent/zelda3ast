@@ -62,6 +62,7 @@ typedef enum AstWorldLoadRoute {
 AstWorldLoadRoute ZeldaAstWorldLoadPrepareRoute(uint8 *previous_entrance);
 void ZeldaAstWorldLoadHudAndRoute(AstWorldLoadRoute route);
 void ZeldaAstWorldLoadDungeonEntrance();
+void ZeldaAstDungeonEntryPrefix(void);
 typedef struct AstBedInfo {
   uint16 x,y,blanket_x,blanket_y;
   uint8 timer,direction,pose;
