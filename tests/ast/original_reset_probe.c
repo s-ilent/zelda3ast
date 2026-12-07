@@ -89,6 +89,16 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
   __real_cart_write(c, bank, addr, v);
 }
 
+// Observe the actual original CPU path: the cartridge reset prefix does not
+// execute the separate SPC driver startup or either bank upload routine.
+// This is not proof about pre-cartridge BIOS state or physical APU timing.
+static void RunColdOpcode(Cpu *c) {
+  unsigned addr = ((unsigned)c->k << 16) | c->pc;
+  assert(addr != 0x80894d && addr != 0x80895f && addr != 0x808971 &&
+         addr != 0x8088d4);
+  cpu_runOpcode(c);
+}
+
 // Cold reset only. Optional raw persistent SRAM; no WRAM fixture or PC assignment.
 // The optional continuation uses the explicitly modeled modem above.
 int main(int argc, char **argv) {
@@ -162,7 +172,7 @@ int main(int argc, char **argv) {
   unsigned steps = 0;
   while (c->k != 0x80 || c->pc != 0x8b6f) {
     assert(++steps < 100);
-    cpu_runOpcode(c);
+    RunColdOpcode(c);
     while (sn->dma->dmaBusy) dma_doDma(sn->dma);
   }
   assert(steps == 29);
@@ -192,7 +202,7 @@ int main(int argc, char **argv) {
     assert(ZeldaAstContinueOriginalBoot(modem) == kAstBootInvalidPhase);
     while (c->k != 0x80 || c->pc != 0x8088) {
       assert(++steps < 6000);
-      cpu_runOpcode(c);
+      RunColdOpcode(c);
       while (sn->dma->dmaBusy) dma_doDma(sn->dma);
     }
     assert(sn->nmiEnabled && sn->autoJoyRead && sn->fastMem && !sn->dma->dmaBusy);
@@ -230,7 +240,7 @@ int main(int argc, char **argv) {
       unsigned n = 0, minsp = c->sp;
       do {
         assert(++n < 1000);
-        cpu_runOpcode(c);
+        RunColdOpcode(c);
         while (sn->dma->dmaBusy) dma_doDma(sn->dma);
         if (c->sp < minsp) minsp = c->sp;
       } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
@@ -279,7 +289,7 @@ int main(int argc, char **argv) {
           n = 0; minsp = c->sp;
           do {
             assert(++n < 100000);
-            cpu_runOpcode(c);
+            RunColdOpcode(c);
             while (sn->dma->dmaBusy) dma_doDma(sn->dma);
             if (c->sp < minsp) minsp = c->sp;
           } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
@@ -317,7 +327,7 @@ int main(int argc, char **argv) {
         n = 0; minsp = c->sp;
         while ((scratch_written & 0x37) != 0x37) {
           assert(++n < 100000);
-          cpu_runOpcode(c);
+          RunColdOpcode(c);
           while (sn->dma->dmaBusy) dma_doDma(sn->dma);
           if(c->sp<minsp) minsp=c->sp;
         }
@@ -340,7 +350,7 @@ int main(int argc, char **argv) {
           if (stage) { n = 0; minsp = c->sp; }
           do {
             assert(++n < 1200000);
-            cpu_runOpcode(c);
+            RunColdOpcode(c);
             while (sn->dma->dmaBusy) dma_doDma(sn->dma);
             if (c->sp < minsp) minsp = c->sp;
           } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
@@ -406,7 +416,7 @@ int main(int argc, char **argv) {
           n = 0; minsp = c->sp;
           do {
             assert(++n < 2000000);
-            cpu_runOpcode(c);
+            RunColdOpcode(c);
             while (sn->dma->dmaBusy) dma_doDma(sn->dma);
             if (c->sp < minsp) minsp = c->sp;
           } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
@@ -482,7 +492,7 @@ int main(int argc, char **argv) {
             n = 0; minsp = c->sp;
             do {
               assert(++n < 2000000);
-              cpu_runOpcode(c);
+              RunColdOpcode(c);
               while (sn->dma->dmaBusy) dma_doDma(sn->dma);
               if (c->sp < minsp) minsp = c->sp;
             } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
@@ -552,7 +562,7 @@ int main(int argc, char **argv) {
               n = 0; minsp = c->sp;
               do {
                 assert(++n < 3000000);
-                cpu_runOpcode(c);
+                RunColdOpcode(c);
                 while (sn->dma->dmaBusy) {
                   if (!phase) for (unsigned ch = 0; ch < 8; ch++) {
                     DmaChannel *d = &sn->dma->channel[ch];

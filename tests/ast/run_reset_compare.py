@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Cold reset prefix, independently native and original, with private inputs."""
+import argparse
 import ctypes
 import hashlib
 import json
@@ -15,9 +16,22 @@ source = here.parents[1]
 
 
 def main():
-    if len(sys.argv) != 3:
-        raise SystemExit('usage: run_reset_compare.py PRIVATE_CORPUS PRIVATE_RESULTS')
-    corpus, out = (Path(p).resolve() for p in sys.argv[1:])
+    if not __debug__:
+        raise SystemExit('Assertions must be enabled for verification.')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('corpus', type=Path)
+    parser.add_argument('results', type=Path)
+    parser.add_argument('--desktop', action='store_true',
+                        help='build the real SDL2 desktop executable and run its CLI instead of the headless host probe')
+    args = parser.parse_args()
+    desktop = args.desktop
+    if desktop:
+        missing = [tool for tool in ('make', 'sdl2-config') if shutil.which(tool) is None]
+        if missing:
+            raise SystemExit('Desktop verification blocked: missing ' + ', '.join(missing) +
+                             '. Install SDL2 development headers/libraries and make; no headless fallback.')
+        subprocess.run(['sdl2-config', '--version'], check=True)
+    corpus, out = args.corpus.resolve(), args.results.resolve()
     out.mkdir(parents=True, exist_ok=True)
     hashes = json.loads((here / 'input-hashes.json').read_text())
     with tempfile.TemporaryDirectory() as tmp:
@@ -85,6 +99,12 @@ def main():
         print('135 SHA padding/length cases, 12 ROM digests, 64 revision/episode combinations and 16 invalid inputs passed', flush=True)
         subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'],
                        cwd=src, check=True, stdout=subprocess.DEVNULL)
+        if desktop:
+            # Build from the same private staged sources and generated assets,
+            # using the normal Makefile (including main/config/SDL/renderer).
+            # Never link the probe's SDL or audio lock stubs into this target.
+            shutil.copyfile(source / 'Makefile', src / 'Makefile')
+            subprocess.run(['make', '-j2', 'zelda3'], cwd=src, check=True)
         inc = t / 'include'
         inc.mkdir()
         (inc / 'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
@@ -97,12 +117,16 @@ def main():
                         '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT',
                         str(here / 'original_reset_probe.c'), *units,
                         '-Wl,--gc-sections,--wrap=snes_cpuRead,--wrap=snes_cpuWrite,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(exe)], cwd=src, check=True)
-        # The same native host entry called by main.c; only SDL host functions
-        # are stubbed here, not the parser, file IO or game engine.
-        host = t / 'host_probe'
-        subprocess.run(['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.',
-                        '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT',
-                        str(here / 'ast_host_probe.c'), *units, '-Wl,--gc-sections', '-lm', '-o', str(host)], cwd=src, check=True)
+        if desktop:
+            host = src / 'zelda3'
+            if not host.is_file():
+                raise RuntimeError('Desktop build did not produce the expected executable')
+        else:
+            # Same native host entry, but no actual SDL desktop build.
+            host = t / 'host_probe'
+            subprocess.run(['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.',
+                            '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT',
+                            str(here / 'ast_host_probe.c'), *units, '-Wl,--gc-sections', '-lm', '-o', str(host)], cwd=src, check=True)
         assert hashlib.sha256((src / 'zelda3_assets.dat').read_bytes()).hexdigest() == '0fe2e4bd75d70f06fb9a74cd3a9cb336c838149b831b56e8792114a89292c793'
         def host_args(w, modem, identity, avatar):
             return [str(host), '--campaign', 'ast', '--boot-check', '--episode', str(w),
@@ -252,7 +276,7 @@ def main():
                         shutil.copyfile(fresh, carry)
                     prior = carry
         host_check(replace_arg(base, '--identity', 7) + ['--sram', str(t / 'io-control.sram')], 1, 'SRAM identity/avatar mismatch')
-        print(f'{host_count} read-only native host boot checks and 13 invalid input cases passed', flush=True)
+        print(f'{host_count} read-only {"real desktop executable" if desktop else "headless native host"} boot checks and 13 invalid input cases passed', flush=True)
         # Exercise real host save IO with two independent native-generated saves.
         # Fault injection wraps POSIX calls; no change to engine or reference state.
         save_test = t / 'save_io_test'
