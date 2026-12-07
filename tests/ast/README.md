@@ -210,3 +210,97 @@ behavior or native equivalence. Trace fields include CPU registers, memory
 digests, PPU state and APU cycle count, not full byte-level memory/audio/pixel
 equivalence. This diagnostic suite does not substitute for the mandatory
 full gate or the independent native ALTTP comparison.
+
+## Verification integrity and negative controls (E05)
+
+The full gate now also rejects malformed/duplicate-header CSVs, incorrect
+exit/episode/fixture identity sequences, nonconsecutive room frames and
+incorrect outdoor-prefix identity order. The original counts, return
+boundaries, comparison fields and historical trace hashes remain required.
+
+Failed or timed-out probe processes retain a structured private diagnostic:
+last emitted row, last prefix record, first explicitly reported memory
+difference by region and the last emitted reference PC. For a failing
+outdoor prefix, preceding allowed player-OAM scratch reports are excluded
+from the diagnostic summary (not from comparison); the expected prefix
+boundary is labeled separately from the previous observed frame PC.
+Offsets/values come from probe output, not an instruction-level causality
+trace. A region for which the probe emits only a mismatch flag may have no
+address; raw stderr/stdout remain authoritative.
+
+### Restored startup negative controls
+
+```sh
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/results --suite restored-controls
+```
+
+Runs all seven historical startup recipes (sentinel, first-frame, boundary,
+boundary-corrupt, post-logo, tilemap-corrupt, save-corrupt) and five
+additional warm/other/mismatch/stale/carry save fixtures for each restored
+episode, twice each. The 48 recipe traces (276 rows) must be deterministic;
+the four negative-control recipes per episode must report the expected
+pre-mismatch status. The sentinel verifies exact differing byte offsets in
+WRAM, SRAM, VRAM, CGRAM and OAM; save-corrupt additionally checks high SRAM.
+Original probe assertions also remain active. This is a restoration
+compatibility/negative-control suite, not an original broadcast reference.
+
+**Fixture discontinuity:** the restored compare probe explicitly attaches
+native state from reference at the initial development seed and reattaches
+after the reference-only presentation resume. The latter is a new fixture,
+not a matched native interval. The trace must retain its
+`reference-only-resume,not-compared` row. These comparisons establish
+bounded native behavior after seeding, not independent cold boot or
+continuous native startup. The original chained properties probe also
+sets identical explicit valid equipment, inventory, route and pre-frame
+inputs after the introductory routine; those intervening writes cannot
+establish correctness of the overwritten intro outputs. No claim of
+reset-to-gameplay parity follows from these fixtures.
+
+### Isolated engine mutation checks
+
+```sh
+python3 tests/ast/run_mutations.py /path/to/private/corpus /path/to/private/mutation-results --workers 2 --jobs 2
+```
+
+This is an opt-in diagnostic, not a merge gate. The script copies tracked
+source/test files into temporary local checkouts, requires passing full and
+HUD controls, then makes one exact-anchored source edit per independent
+checkout. No real checkout or reference inputs are modified. It classifies
+an actual nonzero probe exit at the expected fixture/region/address as
+DETECTED; an unrelated compilation, process or reporting failure is ERROR,
+not detection. The report records original and mutated source hashes.
+The deliberately excluded scratch-write case is expected to SURVIVE; the
+overall mutation command succeeds only if the classifications match the
+documented expectations. This is not a general mutation score.
+
+| Fault | Suite | Expected |
+| --- | --- | --- |
+| Preserve indoor flag at ordinary dungeon exit | full | DETECTED, WRAM $7E:001B |
+| Wrong outdoor BGMODE copy | full | DETECTED, WRAM $7E:0094 |
+| Increment floor indicator timer by two | C | DETECTED, WRAM $7E:04A0 |
+| Flip low WRAM scratch at floor-indicator entry | C | SURVIVED, existing $7E:0000 exclusion |
+
+### Initial scratch-mask audit
+
+The original direct exit test excludes only reference-used stack bytes
+above the minimum observed SP and through $01FF. The chained properties
+test excludes low $00–$0F, $BD–$CD, route-dependent $7C–$7F and $B7–$B9,
+reference-used stack bytes, and separately counts $74/$75 player-OAM
+scratch. Its stack minimum accumulates across the fixture. The live HUD
+test excludes low $00–$0F and reference-used stack bytes. These are
+existing exclusions, not a proof that all such bytes are dead at subsequent
+boundaries. In the fresh baseline all 13,723 room frames and 28 prefixes
+had two separately reported OAM-scratch differences. The scratch mutation
+increased raw WRAM differences by one in all 2,048 floor fixtures and was
+not rejected by the HUD suite. Thus a concrete blind spot remains; no
+mask has been widened or tightened based only on this experiment. A
+future boundary-specific read-before-write audit is needed before removing
+or justifying these allowances.
+
+The original properties probe initializes shared fixture inputs and
+then advances native/reference independently within the bounded frame and
+prefix loops. This is a targeted source audit of the focused gate, HUD and
+restored compare probe, not an independent audit of every historical fixture.
+Legacy ALTTP differential normalization is upstream behavior; fresh
+upstream trace matching remains an additional guard, not a raw unmasked
+ALTTP equality claim.

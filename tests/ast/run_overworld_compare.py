@@ -7,6 +7,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from probe_registry import REGISTRY, validate, PREFIX_MARKERS, validate_prefix
 from reference_control import execute as execute_reference
+from restored_controls import execute as execute_restored
+from verification_integrity import read_csv, validate_exit_identities, validate_room_identities, validate_prefix_identities, failure_summary
 from pristine_control import export_upstream, install_headless_loader, extract_assets, first_trace_difference
 here=Path(__file__).resolve().parent
 if not __debug__:
@@ -14,7 +16,7 @@ if not __debug__:
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('corpus',type=Path,nargs='?')
 parser.add_argument('results',type=Path,nargs='?')
-parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference'),default='full')
+parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
 parser.add_argument('--list-probes',action='store_true')
@@ -67,13 +69,15 @@ def capture(label,command,**kw):
     except subprocess.TimeoutExpired as e:
         (out/(label+'.stdout')).write_bytes(e.stdout or b'')
         (out/(label+'.stderr')).write_bytes(e.stderr or b'')
-        report['cases'].append(dict(test=label,status='TIMEOUT',seconds=round(time.monotonic()-before,3)))
+        report['cases'].append(dict(test=label,status='TIMEOUT',seconds=round(time.monotonic()-before,3),diagnostics=failure_summary(e.stdout,e.stderr)))
         save_report()
         raise
     for suffix,data in (('stdout',r.stdout),('stderr',r.stderr)):
         if data is not None:
             (out/(label+'.'+suffix)).write_bytes(data.encode() if isinstance(data,str) else data)
     report['cases'].append(dict(test=label,status='EXECUTED' if r.returncode==0 else 'FAILED',returncode=r.returncode,seconds=round(time.monotonic()-before,3)))
+    if r.returncode:
+        report['cases'][-1]['diagnostics']=failure_summary(r.stdout,r.stderr)
     save_report()
     if r.returncode:
         print('Probe failed:',label,'see private stdout/stderr in results',flush=True)
@@ -112,7 +116,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with zipfile.ZipFile(corpus/'AST-PC-Corpus.zip') as z:
         us=z.read(next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc')))
         assert sha(us)==hashes['us'];report['validated_rom_sha256']['us']=sha(us);(src/'zelda3.sfc').write_bytes(us)
-        for w in (range(1,5) if args.suite not in ('base','reference') else ()):
+        for w in (range(1,5) if args.suite not in ('base','reference','restored-controls') else ()):
             orig=z.read(next(n for n in z.namelist() if f'Dai-{w}-wa' in n and n.endswith('.bs')))
             supp=z.read(next(n for n in z.namelist() if f'(Week {w})' in n and n.endswith('.sfc')))
             assert sha(orig)==hashes[f'original_w{w}'] and sha(supp)==hashes[f'supplement_w{w}']
@@ -150,13 +154,21 @@ with tempfile.TemporaryDirectory() as tmp:
         run(flags+['-DBASELINE',str(here/'compare_probe.c')]+base_objs+['-Wl,--gc-sections','-lm','-o',str(t/'pristine_compare_probe')],cwd=base)
         save_report()
     names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','compare_probe'),
-           'base':('original_overworld_exit_probe','compare_probe')}
+           'base':('original_overworld_exit_probe','compare_probe'),
+           'restored-controls':('compare_probe',)}
     selected=names[args.suite] if args.suite in names else tuple(p.name for p in registered)
     for name in selected:
         run(common+[str(here/(name+'.c'))]+objs+['-Wl,--gc-sections','-lm']+(REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
     print('compiled',len(selected),'selected probes',flush=True)
     report['build_and_setup_seconds']=round(time.monotonic()-started,3)
     save_report()
+    if args.suite=='restored-controls':
+        checks,rows=execute_restored(t/'compare_probe',t,assets,corpus,hashes,report,capture,save_report)
+        write_rows(out/'restored-control-summary.csv',checks)
+        write_rows(out/'restored-control-comparison.csv',rows)
+        report['counts']=dict(recipes=len(checks),rows=len(rows),negative_controls=sum(c['negative_control'] for c in checks))
+        report['status']='PASS';save_report()
+        print('restored controls PASS',report['counts'],flush=True);sys.exit(0)
     if registered:
         env=dict(os.environ)
         for key in ('AST_ROOM_START','AST67_TRACE'):env.pop(key,None)
@@ -202,18 +214,19 @@ with tempfile.TemporaryDirectory() as tmp:
     for w in (range(5) if args.suite=='full' else (0,)):
         orig=t/f'original{w}.bs' if w else src/'zelda3.sfc'
         r=capture(f'overworld-exit-w{w}',[str(t/'original_overworld_exit_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=90)
-        rows=list(csv.DictReader(r.stdout.splitlines()));require_rows(rows,248 if w else 304,('wram_outside_stack','vram','cgram','oam'),f'overworld-exit-w{w}');routine.extend(rows)
+        rows=read_csv(r.stdout);require_rows(rows,248 if w else 304,('wram_outside_stack','vram','cgram','oam'),f'overworld-exit-w{w}');validate_exit_identities(rows,w);routine.extend(rows)
         if not w:continue
         r=capture(f'overworld-properties-w{w}',[str(t/'original_overworld_properties_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
-        rows=list(csv.DictReader(r.stdout.splitlines()))
+        rows=read_csv(r.stdout)
         require_rows(rows,{1:4683,2:3920,3:3605,4:1515}[w],('wram_outside_scratch','sram','vram','cgram','oam'),f'overworld-properties-w{w}')
         for x in rows:
             assert x['native_x']==x['reference_x'] and x['native_y']==x['reference_y'] and x['ref_pc']=='808088',('first coordinate/PC divergence',x)
+        validate_room_identities(rows,w)
         for identity in range(1,8):
             rr=[x for x in rows if int(x['identity'])==identity]
             assert rr[-1]['module']=='4' and rr[-1]['submodule']=='0' and sum(x['module']=='11' for x in rr)==18
         rooms.extend(rows)
-        pr=[dict(zip(prefix_keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_FINAL,')];assert len(pr)==7 and all(all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in pr);prefix.extend(pr)
+        pr=[dict(zip(prefix_keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_FINAL,')];assert len(pr)==7 and all(all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in pr);validate_prefix_identities(pr,w);prefix.extend(pr)
         print('week',w,'frames',len(rows),'outdoor-property cases',len(pr),flush=True)
     write_rows(out/'original-overworld-exit-comparison.csv',routine)
     if args.suite=='full':
