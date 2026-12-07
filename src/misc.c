@@ -330,12 +330,30 @@ static bool AstCanRunStartingRoomWakeup(void) {
       !g_ram[0xf3ce] && !(joypad1H_last & 0xf0) && !joypad1L_last;
 }
 
-// Bounded normal dungeon control: original awake starting rooms, D-pad only.
+// Bounded normal dungeon control: original awake starting rooms.
 static bool AstCanRunStartingRoomAnnouncement(void) {
   return submodule_index == 0 && subsubmodule_index == 0 && player_is_indoors &&
       (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
       link_player_handler_state == kPlayerState_Ground && !g_ram[0xf3ce] &&
       flag_is_link_immobilized && link_pose_for_item == 2;
+}
+
+// Short, stationary sword swings only; charged attacks, beams, and other
+// actors remain outside the verified original starting-room path.
+static bool AstCanRunStartingRoomSword(void) {
+  if (!(joypad1H_last & kJoypadH_B) && !(button_mask_b_y & 0x80) && !button_b_frames)
+    return true;
+  if ((joypad1H_last & kJoypadH_AnyDir) || flag_is_link_immobilized || link_pose_for_item ||
+      (link_sword_type < 1 || link_sword_type > 3) || g_ram[0xf422] || (g_ram[0x2b2] == 4 && g_ram[0x1e00]) ||
+      link_spin_attack_step_counter || (button_b_frames >= 8 && (joypad1H_last & kJoypadH_B)))
+    return false;
+  for (int k = 0; k < 16; k++)
+    if (sprite_state[k] && sprite_type[k] != 0x16 && sprite_type[k] != 0xce && sprite_type[k] != 0x73)
+      return false;
+  for (int k = 0; k < 10; k++)
+    if (ancilla_type[k] && ancilla_type[k] != 0x26 && ancilla_type[k] != 0x20)
+      return false;
+  return true;
 }
 
 static bool AstCanRunStartingRoomMovement(void) {
@@ -345,7 +363,7 @@ static bool AstCanRunStartingRoomMovement(void) {
       link_player_handler_state == kPlayerState_Ground && !link_auxiliary_state &&
       !link_give_damage && !link_cape_mode && !link_is_running && !link_item_in_hand &&
       !link_state_bits && !link_position_mode && !flag_custom_spell_anim_active &&
-      !g_ram[0xf3ce] && !(joypad1H_last & 0xf0) && !joypad1L_last;
+      !g_ram[0xf3ce] && !(joypad1H_last & 0x70) && !joypad1L_last && AstCanRunStartingRoomSword();
 }
 
 void Module_MainRouting() {  // 8080b5
