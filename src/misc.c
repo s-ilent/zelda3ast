@@ -392,6 +392,21 @@ void Module_MainRouting() {  // 8080b5
     Module10_SpotlightOpen();
     return;
   }
+  // Original scripted doorway walk-out, bounded to the verified Week 1/2 exits.
+  // The final step changes submodule to 0 within this call; ordinary control
+  // is still guarded on the next frame.
+  if (ZeldaAstOriginalCampaign() && module == 9 && submodule_index == 10 && !subsubmodule_index &&
+      !player_is_indoors && ow_countdown_transition && ow_countdown_transition <= 16 && !g_ram[0xf3ce] &&
+      ((dungeon_room_index == 0x61 && overworld_screen_index == 0x1e) ||
+       (dungeon_room_index == 0x4e && overworld_screen_index == 0x18)) &&
+      sprite_state[15] == 9 && sprite_type[15] == 0x6c &&
+      Sprite_GetX(15) == 0 && Sprite_GetY(15) == 8) {
+    // Original module 9 wrapper at $82:A2AA, consumed by off-screen OAM prep.
+    g_ram[3] = 0xaa;
+    WORD(g_ram[4]) = 0x82a2;
+    Module09_Overworld();
+    return;
+  }
   // Original observed opening conversation messages only; other dialogue stays guarded.
   if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors &&
       (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&

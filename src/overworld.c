@@ -1270,11 +1270,12 @@ void Module09_0A_WalkFromExiting_FacingDown() {  // 82ac8f
   link_direction_last = 4;
   Link_HandleMovingAnimation_FullLongEntry();
   link_y_coord += 1;
+  if (ZeldaAstOriginalCampaign()) link_y_vel = 1;
   if (--ow_countdown_transition)
     return;
   submodule_index = 0;
   link_y_coord += 3;
-  link_y_vel = 3;
+  link_y_vel = ZeldaAstOriginalCampaign() ? link_y_vel + 3 : 3;
   Overworld_OperateCameraScroll();
   if (BYTE(overworld_screen_trans_dir_bits2))
     OverworldHandleMapScroll();
@@ -1882,6 +1883,8 @@ void Overworld_OperateCameraScroll() {  // 82bb90
       }
     } while (--av);
     WORD(byte_7E069E[0]) = r4;
+    // Original $82:BA43 / $82:BC03 accumulate the scroll in DP $04.
+    if (ZeldaAstOriginalCampaign()) WORD(g_ram[4]) = r4;
     uint8 oi = BYTE(overlay_index);
     if (oi != 0x97 && oi != 0x9d && r4 != 0) {
       if (oi == 0xb5 || oi == 0xbe) {
@@ -1923,6 +1926,7 @@ void Overworld_OperateCameraScroll() {  // 82bb90
       }
     } while (--ax);
     WORD(byte_7E069E[1]) = r4;
+    if (ZeldaAstOriginalCampaign()) WORD(g_ram[4]) = r4;
     uint8 oi = BYTE(overlay_index);
     if (oi != 0x97 && oi != 0x9d && r4 != 0) {
       if (oi == 0x95 || oi == 0x9e) {

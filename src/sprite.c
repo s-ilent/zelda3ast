@@ -1870,7 +1870,7 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   // Original $86:D560 branches on X before loading Z into $04. Its
   // off-screen path uses the existing dispatcher scratch word instead.
   // Limit this adaptation to the verified original opening portal.
-  if (ZeldaAstOriginalCampaign() && ZeldaGetMainModule() == 16 && sprite_type[k] == 0x6c &&
+  if (ZeldaAstOriginalCampaign() && (ZeldaGetMainModule() == 16 || ZeldaGetMainModule() == 9) && sprite_type[k] == 0x6c &&
       (uint16)(x + 0x40) >= 0x170)
     R2 = y - WORD(g_ram[4]);
   ret->flags = sprite_oam_flags[k] ^ sprite_obj_prio[k];
@@ -3842,11 +3842,21 @@ void Sprite_Overworld_ProximityMotivatedLoad(uint16 x, uint16 y) {  // 89c6f5
 }
 
 void Overworld_LoadProximaSpriteIfAlive(uint16 blk) {  // 89c739
+  // Original $89:C92D builds the long pointer at $05-07. Its low
+  // byte overlaps the high byte of the off-screen draw's $04 word.
+  if (ZeldaAstOriginalCampaign() && ZeldaGetMainModule() == 9) {
+    WORD(g_ram[5]) = 0xdf80 + blk;
+    g_ram[7] = 0x7f;
+  }
   uint8 *p5 = sprite_where_in_overworld + blk;
   uint8 sprite_to_spawn = *p5;
   if (!sprite_to_spawn)
     return;
 
+  if (ZeldaAstOriginalCampaign() && ZeldaGetMainModule() == 9) {
+    WORD(g_ram[2]) = 0xef80 + (blk >> 3);
+    g_ram[4] = 0x7f;
+  }
   uint8 loadedmask = (0x80 >> (blk & 7));
   uint8 *loadedp = &overworld_sprite_was_loaded[blk >> 3];
 

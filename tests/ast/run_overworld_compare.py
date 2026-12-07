@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as tmp:
     objs=[]
     for i,unit in enumerate(units):
         obj=t/f'unit{i}.o';run(common+['-c',unit,'-o',str(obj)],cwd=src);objs.append(str(obj))
-    for name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','original_overworld_opening_probe','original_overworld_opening_chain_probe','original_overworld_iris_probe','compare_probe'):
-        run(common+[str(here/(name+'.c'))]+objs+['-Wl,--gc-sections','-lm']+(['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_opening_probe','original_overworld_opening_chain_probe','original_overworld_iris_probe') else [])+['-o',str(t/name)],cwd=src)
-    print('compiled nine focused probes',flush=True)
-    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[];opening=[];opening_chain=[];iris=[]
+    for name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','original_overworld_opening_probe','original_overworld_opening_chain_probe','original_overworld_iris_probe','original_overworld_walkout_probe','compare_probe'):
+        run(common+[str(here/(name+'.c'))]+objs+['-Wl,--gc-sections','-lm']+(['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_opening_probe','original_overworld_opening_chain_probe','original_overworld_iris_probe','original_overworld_walkout_probe') else [])+['-o',str(t/name)],cwd=src)
+    print('compiled ten focused probes',flush=True)
+    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[];opening=[];opening_chain=[];iris=[];walkout=[]
     prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
     opening_keys='week identity stage steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam module submodule'.split()
     for w in range(5):
@@ -98,6 +98,14 @@ with tempfile.TemporaryDirectory() as tmp:
             assert len(ch)==147 and len(ir)==126 and {(int(x['identity']),x['stage']) for x in ir}=={(i,f'iris{n}') for i in range(1,8) for n in range(18)}
             assert all(int(x['week'])==w and int(x['steps'])>0 and (int(x['module']),int(x['submodule']))==((9,10) if x['stage']=='iris17' else (16,1)) and all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in ir)
             iris.extend(ir)
+            r=run([str(t/'original_overworld_walkout_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
+            assert list(csv.DictReader(r.stdout.splitlines()))==rows
+            ch2=[dict(zip(opening_keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
+            assert [x for x in ch2 if not x['stage'].startswith('walk')]==ch
+            wo=[x for x in ch2 if x['stage'].startswith('walk')]
+            assert len(ch2)==259 and len(wo)==112 and {(int(x['identity']),x['stage']) for x in wo}=={(i,f'walk{n}') for i in range(1,8) for n in range(16)}
+            assert all(int(x['week'])==w and int(x['steps'])>0 and (int(x['module']),int(x['submodule']))==((9,0) if x['stage']=='walk15' else (9,10)) and all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in wo)
+            walkout.extend(wo)
         print('week',w,'frames',len(rows),'outdoor-property cases',len(pr),'opening frames',21,'opening chain stages',35,flush=True)
     write_rows(out/'original-room-exit-comparison.csv',rooms);write_rows(out/'original-overworld-exit-comparison.csv',routine);write_rows(out/'original-overworld-properties-comparison.csv',prefix)
     write_rows(out/'original-overworld-map-comparison.csv',maps)
@@ -106,6 +114,7 @@ with tempfile.TemporaryDirectory() as tmp:
     write_rows(out/'original-overworld-opening-frames.csv',opening)
     write_rows(out/'original-overworld-opening-chain.csv',opening_chain)
     write_rows(out/'original-overworld-iris-frames.csv',iris)
+    write_rows(out/'original-overworld-walkout-frames.csv',walkout)
     control={r['test']:r['control_sha256'] for r in csv.DictReader((here/'ast81-regression.csv').open())}
     reg=[];env=dict(os.environ);env.pop('AST53_US_COMPARE',None);env.pop('AST61_FIXTURE',None);env.pop('AST53_DETAIL',None)
     def check(name,data):
@@ -125,4 +134,4 @@ with tempfile.TemporaryDirectory() as tmp:
             data=run([str(t/'compare_probe'),str(p),str(assets),'post-logo'],capture_output=True,env=e,timeout=90).stdout
             check(f'smoke-{w}-{f}.csv',data)
     write_rows(out/'ast83-regression.csv',reg)
-    print('all focused tests passed',len(rooms),len(routine),len(prefix),len(reg),len(maps),sum(int(x['cases']) for x in collision),len(scroll),len(opening),len(opening_chain),len(iris),flush=True)
+    print('all focused tests passed',len(rooms),len(routine),len(prefix),len(reg),len(maps),sum(int(x['cases']) for x in collision),len(scroll),len(opening),len(opening_chain),len(iris),len(walkout),flush=True)

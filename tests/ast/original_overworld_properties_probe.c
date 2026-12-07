@@ -212,13 +212,18 @@ int main(int argc, char **argv) {
 #ifdef AST89_FRAMES
 #ifdef AST90_IRIS
     assert(week <= 2);
+#ifdef AST91_WALKOUT
+    const unsigned load_frames = 37;
+#else
     const unsigned load_frames = 21;
+#endif
 #else
     const unsigned load_frames = 3;
 #endif
     for(unsigned lf=0;lf<load_frames;lf++) {
       assert(lf < 3 ? ZeldaGetMainModule()==8 && submodule_index==lf :
-                      ZeldaGetMainModule()==16 && submodule_index==(lf==3?0:1));
+                      lf < 21 ? ZeldaGetMainModule()==16 && submodule_index==(lf==3?0:1) :
+                      ZeldaGetMainModule()==9 && submodule_index==10);
       c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
       sn->portAutoRead[0]=0; unsigned fs=0;
       while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
@@ -232,12 +237,17 @@ int main(int argc, char **argv) {
       ZeldaRunFrameInternal(0,1);
       char stage[16];
       if(lf<3) snprintf(stage,sizeof(stage),"frame%u",lf);
-      else snprintf(stage,sizeof(stage),"iris%u",lf-3);
+      else if(lf<21) snprintf(stage,sizeof(stage),"iris%u",lf-3);
+      else snprintf(stage,sizeof(stage),"walk%u",lf-21);
       if(!CheckOpening(sn,minsp,week,id,stage,fs))return 1;
       if(!lf)assert(!flag_which_music_type && !ref_ram[0x136] && !memcmp(g_zenv.player->ram+0x36d0,sn->apu->ram+0x36d0,45) && !memcmp(sn->apu->ram+0x36d0,orig+0xd1efd+4,45));
     }
 #ifdef AST90_IRIS
+#ifdef AST91_WALKOUT
+    assert(ZeldaGetMainModule()==9 && submodule_index==0 && !ow_countdown_transition);
+#else
     assert(ZeldaGetMainModule()==9 && submodule_index==10 && spotlight_var1==126);
+#endif
 #else
     assert(ZeldaGetMainModule()==16);
 #endif
