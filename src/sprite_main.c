@@ -8510,6 +8510,12 @@ static bool AstRunOpeningActor73(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && player_is_indoors && !WORD(g_ram[0x2b2]) &&
+      dungeon_room_index == 0x54 && sprite_type[k] == 0xec && sprite_C[k] == 2 &&
+      (sprite_state[k] == 9 || sprite_state[k] == 10)) {
+    Sprite_EC_ThrownItem(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x73) {
     if (!AstRunOpeningActor73(k)) abort();
     return;
@@ -8524,6 +8530,17 @@ void SpriteActive_Main(int k) {  // 869271
   }
   if (Sprite_IsAstConfigured()) {
     if (Sprite_TryRunAstActive(k)) return;
+    // Room $54 short swing and death-animation drawing, after the normal
+    // active path has declined. Reward generation stays guarded in routing.
+    if (ZeldaAstOriginalCampaign() && player_is_indoors && !WORD(g_ram[0x2b2]) &&
+        dungeon_room_index == 0x54 && !enhanced_features0 && sprite_type[k] == 0x4f &&
+        (sprite_state[k] == 9 || sprite_state[k] == 6) && button_b_frames < 13 &&
+        link_sword_type == 2 && link_direction_facing <= 6 && !(link_direction_facing & 1) &&
+        !link_is_running && !link_item_in_hand && !link_position_mode && sprite_A[k] < 4 &&
+        sprite_ai_state[k] <= 1 && (sprite_ai_state[k] != 1 || sprite_delay_main[k])) {
+      Sprite_4E_Popo(k);
+      return;
+    }
     fprintf(stderr, "AST: unsupported active sprite/path (slot %d, type %02x)\n", k, sprite_type[k]);
     abort();
   }
@@ -9935,6 +9952,7 @@ void ThrowableScenery_ScatterIntoDebris(int k) {  // 86ac41
     sprite_state[k] = 0;
   } else {
     sprite_state[k] = 0;
+    if (ZeldaAstOriginalCampaign()) g_ram[0x1e62] = sprite_type[k];
     PrepOamCoordsRet info;
     if (Sprite_PrepOamCoordOrDoubleRet(k, &info))
       return;

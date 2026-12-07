@@ -366,6 +366,48 @@ static bool AstCanRunStartingRoomMovement(void) {
       !g_ram[0xf3ce] && !(joypad1H_last & 0x70) && !joypad1L_last && AstCanRunStartingRoomSword();
 }
 
+// Week 1, room $54: ordinary movement, pot lift/throw, internal north
+// quadrant scroll/shutter, short sword swings and bounded Popo lifecycle.
+// Reward RNG, charged attacks, other inventory/actions and rooms stay closed.
+static bool AstCanRunRoom54Gameplay(void) {
+  if (!player_is_indoors || dungeon_room_index != 0x54 || WORD(g_ram[0x2b2]) ||
+      enhanced_features0 || g_ram[0xf3ce] || link_cape_mode || link_is_running ||
+      link_item_in_hand || link_position_mode || flag_custom_spell_anim_active ||
+      g_ram[0xf422] || link_spin_attack_step_counter || link_sword_type != 2 ||
+      g_ram[0xf37b] != 0x40 || (joypad1H_last & 0x70) || (joypad1L_last & 0x7f) ||
+      (link_state_bits & 0x7f) || link_picking_throw_state > 2 ||
+      (button_b_frames >= 8 && (joypad1H_last & kJoypadH_B)))
+    return false;
+  if (link_player_handler_state != kPlayerState_Ground &&
+      (link_player_handler_state != kPlayerState_RecoilWall || link_incapacitated_timer <= 1))
+    return false;
+  if (link_give_damage && link_give_damage >= g_ram[0xf36f]) return false;
+  if ((joypad1H_last & kJoypadH_B || button_b_frames || (button_mask_b_y & 0x80)) &&
+      ((joypad1H_last & kJoypadH_AnyDir) || joypad1L_last || link_state_bits)) return false;
+  if (submodule_index == 0) {
+    if (subsubmodule_index) return false;
+    // Only the verified pot-facing lift and subsequent throw are admitted.
+    if (joypad1L_last && !(link_state_bits & 0x80) &&
+        (link_x_coord != 0x878 || link_y_coord != 0xb68 || link_direction_facing != 0)) return false;
+  } else if (submodule_index == 1) {
+    if (subsubmodule_index > 7 || link_direction_facing != 0 || joypad1L_last || button_b_frames) return false;
+  } else if (submodule_index == 5) {
+    if (subsubmodule_index || joypad1L_last || button_b_frames) return false;
+  } else return false;
+  for (int k = 0; k < 16; k++) {
+    if (!sprite_state[k]) continue;
+    if (sprite_type[k] == 0x4f) {
+      if ((sprite_state[k] != 9 && sprite_state[k] != 6) || sprite_ai_state[k] > 1 ||
+          sprite_A[k] >= 4 || (sprite_state[k] == 6 && sprite_delay_main[k] <= 1) ||
+          (sprite_ai_state[k] == 1 && sprite_delay_main[k] <= 1)) return false;
+    } else if (sprite_type[k] != 0xec || sprite_C[k] != 2 ||
+               (sprite_state[k] != 9 && sprite_state[k] != 10 && sprite_state[k] != 6)) return false;
+  }
+  for (int k = 0; k < 10; k++)
+    if (ancilla_type[k] && ancilla_type[k] != 0x26) return false;
+  return true;
+}
+
 void Module_MainRouting() {  // 8080b5
   uint8 module = ZeldaGetMainModule();
   // World-load handler is verified only for non-upload audio paths.
@@ -374,7 +416,7 @@ void Module_MainRouting() {  // 8080b5
     ZeldaAstWorldLoadModule();
     return;
   }
-  if (ZeldaAstOriginalCampaign() && module == 7 && ((submodule_index == 15 && subsubmodule_index <= 1) || AstCanRunStartingRoomMovement() || AstCanRunStartingRoomWakeup() || AstCanRunStartingRoomAnnouncement())) {
+  if (ZeldaAstOriginalCampaign() && module == 7 && ((submodule_index == 15 && subsubmodule_index <= 1) || AstCanRunRoom54Gameplay() || AstCanRunStartingRoomMovement() || AstCanRunStartingRoomWakeup() || AstCanRunStartingRoomAnnouncement())) {
     Module07_Dungeon();
     return;
   }

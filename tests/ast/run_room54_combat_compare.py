@@ -1,0 +1,76 @@
+#!/usr/bin/env python3
+"""Original Week 1 room $54: pot, quadrant, sword and contact routes."""
+import csv, hashlib, json, resource, shutil, signal, subprocess, sys, tempfile, zipfile
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+source = here.parents[1]
+corpus = Path(sys.argv[1]).resolve()
+out = Path(sys.argv[2]).resolve()
+out.mkdir(parents=True, exist_ok=True)
+hashes = json.loads((here / 'input-hashes.json').read_text())
+resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+with tempfile.TemporaryDirectory() as tmp:
+    t = Path(tmp)
+    src = t / 'zelda3'
+    src.mkdir()
+    for name in subprocess.check_output(['git', 'ls-files', '-z'], cwd=source).decode().split('\0'):
+        if not name.startswith(('src/', 'snes/', 'third_party/', 'assets/', 'other/')):
+            continue
+        if not (source / name).is_file():
+            continue
+        target = src / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source / name, target)
+    inc = t / 'include'
+    inc.mkdir()
+    (inc / 'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
+    roms = []
+    supplements = []
+    with zipfile.ZipFile(corpus / 'AST-PC-Corpus.zip') as z:
+        for week in range(2):
+            if week:
+                name = next(n for n in z.namelist() if f'Dai-{week}-wa' in n and n.endswith('.bs'))
+            else:
+                name = next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc'))
+            data = z.read(name)
+            assert hashlib.sha256(data).hexdigest() == hashes[f'original_w{week}' if week else 'us']
+            path = t / f'original{week}.bs' if week else src / 'zelda3.sfc'
+            path.write_bytes(data)
+            roms.append(path)
+            if week:
+                name = next(n for n in z.namelist() if f'(Week {week})' in n and n.endswith('.sfc'))
+                data = z.read(name)
+                assert hashlib.sha256(data).hexdigest() == hashes[f'supplement_w{week}']
+                path = t / f'supplement{week}.sfc'
+                path.write_bytes(data)
+                supplements.append(path)
+    subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, check=True, stdout=subprocess.DEVNULL)
+    common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
+    units = [str(p.relative_to(src)) for p in sorted((src / 'src').glob('*.c')) if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')]
+    units += [str(p.relative_to(src)) for p in sorted((src / 'snes').glob('*.c'))]
+    units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
+    exe = t / 'room54_combat'
+    subprocess.run(common + [str(here / 'original_room54_combat_probe.c')] + units + ['-Wl,--gc-sections', '-Wl,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(exe)], cwd=src, check=True)
+    rows = []
+    for mode, count, summary in [('sword', 519, '6,1,1,1,1,1,3,3,0,0'), ('contact', 498, '6,1,1,1,1,1,0,0,4,0')]:
+        args = [str(exe), str(roms[1]), str(src / 'zelda3_assets.dat'), '1', str(supplements[0]), mode]
+        result = subprocess.run(args, capture_output=True, text=True, timeout=480)
+        if result.returncode:
+            print(result.stderr[-8000:], file=sys.stderr)
+            result.check_returncode()
+        frames = list(csv.DictReader(result.stdout.splitlines()))
+        assert len(frames) == count
+        assert all(all(r[k] == '0' for k in ('wram_outside_scratch', 'sram', 'vram', 'cgram', 'oam')) and r['native_x'] == r['reference_x'] and r['native_y'] == r['reference_y'] and r['ref_pc'] == '808088' for r in frames)
+        assert f'ROOM54_FINAL,{mode},{count},{summary}' in result.stderr.splitlines()
+        rejected = subprocess.run(args + ['boundary'], capture_output=True, text=True, timeout=480)
+        assert rejected.returncode == -signal.SIGABRT and rejected.stdout == result.stdout
+        assert f'EXPECTED_GUARD,{mode},{count+1}' in rejected.stderr.splitlines()
+        rows.extend(dict(mode=mode, **r) for r in frames)
+        print(f'{mode}: {count} logical frames; next frame rejected', flush=True)
+    with (out / 'room54-combat-frames.csv').open('w', newline='') as f:
+        writer = csv.DictWriter(f, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+    print(f'PASS: {len(rows)} logical frames; 2 guard rejections', flush=True)

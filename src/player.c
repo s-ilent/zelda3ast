@@ -145,9 +145,27 @@ void Link_Main() {  // 878000
   HandleSomariaAndGraves();
 }
 
+// Original $87:F556 (weeks 1/2), $87:F551 (weeks 3/4).
+// Charge the episode's damage statistic in rounded hearts.
+static bool AstApplyPlayerDamage(uint8 dmg) {
+  g_ram[0x1e62] = dmg;
+  uint8 old = g_ram[0xf36f], health = old - dmg;
+  bool dead = !health || health >= 0xa8;
+  g_ram[0x1e63] = dead;
+  if (dead) health = 0;
+  g_ram[0xf36f] = health;
+  int lost = ((old + 7) >> 3) - ((health + 7) >> 3);
+  if (!(health & 7) && !lost) lost = 1;
+  if ((health & 7) && lost < 0) lost = 1;
+  unsigned ep = WORD(g_ram[0x2b2]);
+  if (ep > 6 || (ep & 1)) Die("Invalid AST damage episode");
+  WORD(g_ram[0xf3ed + ep]) += (uint8)lost;
+  return dead;
+}
+
 void Link_ControlHandler() {  // 87807f
   if (link_give_damage) {
-    if (link_cape_mode) {
+    if (link_cape_mode || (ZeldaAstOriginalCampaign() && link_player_handler_state == kPlayerState_Swimming && !link_item_flippers)) {
       link_give_damage = 0;
       link_auxiliary_state = 0;
       link_incapacitated_timer = 0;
@@ -162,19 +180,24 @@ void Link_ControlHandler() {  // 87807f
         if (countdown_for_blink == 0)
           countdown_for_blink = 58;
         Ancilla_Sfx2_Near(38);
-        number_of_times_hurt_by_sprites++;
-        uint8 new_dmg = link_health_current - dmg;
-        if (new_dmg == 0 || new_dmg >= 0xa8) {
-          mapbak_TM = TM_copy;
-          mapbak_TS = TS_copy;
-          saved_module_for_menu = main_module_index;
-          ZeldaSetMainModule(18);
-          submodule_index = 1;
-          countdown_for_blink = 0;
-          link_hearts_filler = 0;
-          new_dmg = 0;
+        bool original = ZeldaAstOriginalCampaign();
+        if (!original || !g_ram[0x1e12]) {
+          number_of_times_hurt_by_sprites++;
+          uint8 new_dmg = link_health_current - dmg;
+          bool dead = original ? AstApplyPlayerDamage(dmg) : (!new_dmg || new_dmg >= 0xa8);
+          if (dead) {
+            mapbak_TM = TM_copy;
+            mapbak_TS = TS_copy;
+            saved_module_for_menu = main_module_index;
+            ZeldaSetMainModule(18);
+            submodule_index = 1;
+            countdown_for_blink = 0;
+            if (original) g_ram[0xf374] = 0;
+            else link_hearts_filler = 0;
+            new_dmg = 0;
+          }
+          if (!original) link_health_current = new_dmg;
         }
-        link_health_current = new_dmg;
       }
     }
   }
@@ -2189,7 +2212,7 @@ void Link_HandleAPress() {  // 879baa
     }
     static const uint8 kAbilityBitmasks[] = { 0xE0, 0x40, 4, 0xE0, 0xE0, 0xE0, 0xE0, 0xE0 };
 attempt_action:
-    if (!(kAbilityBitmasks[action] & link_ability_flags)) {
+    if (!(kAbilityBitmasks[action] & (ZeldaAstOriginalCampaign() ? g_ram[0xf37b] : link_ability_flags))) {
       bitfield_for_a_button = 0;
       return;
     }
