@@ -66,7 +66,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ('patrol-117', 1200, '0,0,0,10,1,1'),
         ('patrol-255', 1200, '0,0,0,8,1,1'),
         ('moving-attack', 800, '2,2,5,6,1,1'),
-        ('progression', 2485, '3,3,6,10,0,0'),
+        ('progression', 2900, '3,3,6,25,0,0'),
     ]
     for mode, count, reward in cases:
         args = [str(exe), str(roms[1]), str(src / 'zelda3_assets.dat'), '1', str(supplements[0]), mode]
@@ -79,7 +79,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert all(all(r[k] == '0' for k in ('wram_outside_scratch', 'sram', 'vram', 'cgram', 'oam')) and r['native_x'] == r['reference_x'] and r['native_y'] == r['reference_y'] and r['ref_pc'] == '808088' for r in frames)
         summary = ('6,1,1,1,1,1,0,0,4,0' if mode == 'contact' or mode.startswith('patrol-') else
                    '6,1,1,1,1,1,3,3,4,0' if mode == 'moving-attack' else
-                   '6,1,1,1,1,1,3,3,8,1' if mode == 'progression' else '6,1,1,1,1,1,3,3,0,0')
+                   '6,1,1,1,1,1,3,3,12,1' if mode == 'progression' else '6,1,1,1,1,1,3,3,0,0')
         if mode.startswith('patrol-') or mode == 'moving-attack':
             patrol = [r for r in result.stderr.splitlines() if r.startswith(f'PATROL_FINAL,{mode},')]
             assert len(patrol) == 1
@@ -93,18 +93,17 @@ with tempfile.TemporaryDirectory() as tmp:
         assert f'ROOM54_FINAL,{mode},{count},{summary}' in result.stderr.splitlines()
         assert f'REWARD_FINAL,{mode},{reward}' in result.stderr.splitlines()
         if mode == 'progression':
-            assert 'DESTINATION_FINAL,0044,2,15,5,16,16,0978,09d8' in result.stderr.splitlines()
-            assert 'PROGRESSION_FINAL,802,877,973,2091,2362,2378,60,60,2,1,8,0054,0044,2,10' in result.stderr.splitlines()
-        if mode in ('no-source', 'contact', 'progression'):
+            assert 'DESTINATION_FINAL,0054,0,0,0,16,16,095d,0ac0' in result.stderr.splitlines()
+            assert 'PROGRESSION_FINAL,802,877,973,2091,2362,2378,60,60,2,1,12,0044,0054,0,25' in result.stderr.splitlines()
+            assert 'RETURN_FINAL,2486,2673,2751,8000,800f,0003,01' in result.stderr.splitlines()
+        if mode in ('no-source', 'contact'):
             rejected = subprocess.run(args + ['boundary'], capture_output=True, text=True, timeout=480)
             assert rejected.returncode == -signal.SIGABRT and rejected.stdout == result.stdout
             assert f'EXPECTED_GUARD,{mode},{count+1}' in rejected.stderr.splitlines()
-            if mode == 'progression':
-                assert 'Die: Unsupported original AST crystal switch interaction' in rejected.stderr.splitlines()
         rows.extend(dict(mode=mode, **r) for r in frames)
-        print(f'{mode}: {count} logical frames' + ('; next frame rejected' if mode in ('no-source', 'contact', 'progression') else ''), flush=True)
+        print(f'{mode}: {count} logical frames' + ('; next frame rejected' if mode in ('no-source', 'contact') else ''), flush=True)
     with (out / 'room54-combat-frames.csv').open('w', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
-    print(f'PASS: {len(rows)} logical frames; 3 guard rejections', flush=True)
+    print(f'PASS: {len(rows)} logical frames; 2 guard rejections', flush=True)

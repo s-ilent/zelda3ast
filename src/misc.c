@@ -328,6 +328,8 @@ static bool AstDungeonOperationSupported(void) {
   case 0: // player control
   case 4: // locked-door animation
   case 5: // shutters
+  case 10: // torch brightness transition
+  case 22: // crystal barrier animation
     return true;
   case 1: // quadrant transition
     return subsubmodule_index < 8;

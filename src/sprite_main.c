@@ -10681,14 +10681,15 @@ void Sprite_1E_CrystalSwitch(int k) {  // 86b8d0
   SpriteDraw_SingleLarge(k);
   if (Sprite_ReturnIfInactive(k))
     return;
-  if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST crystal switch interaction");
   if (Sprite_CheckDamageToLink_same_layer(k)) {
     Sprite_NullifyHookshotDrag();
     link_speed_setting = 0;
     Sprite_RepelDash();
   }
   if (sprite_delay_main[k] == 0) {
-    Sprite_GarnishSpawn_Sparkle(k, frame_counter & 7, GetRandomNumber() & 7);
+    bool carry = false;
+    uint8 random = ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber();
+    Sprite_GarnishSpawn_Sparkle(k, frame_counter & 7, random & 7);
     sprite_delay_main[k] = 31;
   }
   if (sprite_F[k] == 0) {
@@ -20357,7 +20358,6 @@ void StalfosBone_Draw(int k) {  // 9e9040
 
 void Sprite_A7_Stalfos(int k) {  // 9e906c
   if (sprite_A[k]) {
-    if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST Stalfos bone");
     Sprite_StalfosBone(k);
     return;
   }
@@ -20366,7 +20366,6 @@ void Sprite_A7_Stalfos(int k) {  // 9e906c
     return;
   }
   if (!sprite_delay_main[k]) {
-    if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST Stalfos materialization");
     sprite_x_vel[k] = 1;
     sprite_y_vel[k] = 1;
     if (Sprite_CheckTileCollision(k)) {
@@ -20403,7 +20402,6 @@ void Stalfos_Skellington(int k) {  // 9e90b5
     }
     if (dir != kStalfos_CheckDir[link_direction_facing >> 1]) {
 if_1:
-      if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST Stalfos evasive leap");
       sprite_D[k] = dir;
       ProjectSpeedRet pt = Sprite_ProjectSpeedTowardsLink(k, 32);
       sprite_x_vel[k] = -pt.x;
@@ -20422,10 +20420,8 @@ endif_1:
   Stalfos_Draw(k);
   if (Sprite_ReturnIfInactive(k))
     return;
-  if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST Stalfos airborne AI");
   if (sprite_F[k])
     sprite_z_vel[k] = 0;
-  if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST Stalfos/Zazak ground AI");
   if (Sprite_ReturnIfRecoiling(k))
     return;
   Sprite_CheckDamageToAndFromLink(k);
@@ -20474,7 +20470,6 @@ void Sprite_Zazak_Main(int k) {  // 9e919f
     sprite_head_dir[k] = Sprite_DirectionToFaceLink(k, NULL);
   }
   if (t == 1) {
-    if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST Stalfos bone throw");
     Stalfos_ThrowBone(k);
     sprite_subtype2[k] = 1;
   }
@@ -20485,7 +20480,6 @@ void Sprite_Zazak_Main(int k) {  // 9e919f
     Zazak_Draw(k);
   if (Sprite_ReturnIfInactive(k))
     return;
-  if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST Stalfos/Zazak ground AI");
   if (Sprite_ReturnIfRecoiling(k))
     return;
   Sprite_CheckDamageToAndFromLink(k);
@@ -20494,7 +20488,8 @@ void Sprite_Zazak_Main(int k) {  // 9e919f
   switch (sprite_ai_state[k]) {
   case 0:  // walk then track head
     if (!sprite_delay_main[k]) {
-      sprite_delay_main[k] = kStalfos_Delay[GetRandomNumber() & 3];
+      bool carry = false;
+      sprite_delay_main[k] = kStalfos_Delay[(ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 3];
       sprite_ai_state[k] = 1;
       int j = sprite_head_dir[k];
       sprite_D[k] = j;
@@ -20523,7 +20518,8 @@ void Sprite_Zazak_Main(int k) {  // 9e919f
       }
       sprite_delay_main[k] = 32;
     }
-    sprite_head_dir[k] = kZazak_Dir2[sprite_D[k] * 2 + (GetRandomNumber() & 1)];
+    bool carry = true;
+    sprite_head_dir[k] = kZazak_Dir2[sprite_D[k] * 2 + ((ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 1)];
     sprite_ai_state[k] = 0;
     if (++sprite_C[k] == 4) {
       sprite_C[k] = 0;

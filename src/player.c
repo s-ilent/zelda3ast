@@ -2146,7 +2146,7 @@ void Link_HandleYItem() {  // 879b0e
   if (current_item_active == 5 || current_item_active == 6)
     eq_selected_rod = current_item_active - 5 + 1;
 
-  if (ZeldaAstOriginalCampaign() && current_item_active &&
+  if (ZeldaAstOriginalCampaign() && current_item_active && current_item_active != 9 &&
       ((joypad1H_last & kJoypadH_Y) || link_item_in_hand || link_position_mode || (button_mask_b_y & 0x40)))
     Die("Unsupported original AST Y-item use");
 
@@ -2646,7 +2646,7 @@ fail:
 void LinkItem_Lamp() {  // 87a24d
   if (is_standing_in_doorway || !CheckYButtonPress())
     return;
-  if (link_item_torch && LinkCheckMagicCost(6)) {
+  if ((ZeldaAstOriginalCampaign() ? g_ram[0xf345] : link_item_torch) && LinkCheckMagicCost(6)) {
     AncillaAdd_MagicPowder(0x1a, 0);
     Dungeon_LightTorch();
     AncillaAdd_LampFlame(0x2f, 2);

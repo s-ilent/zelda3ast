@@ -177,7 +177,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=progression ? 2485 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
+    unsigned last_frame=progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -187,6 +187,7 @@ int main(int argc, char **argv) {
     unsigned moving_hit_mask=0;
     unsigned switch_frame=0, shutter_open_frame=0, return_frame=0, east_frame=0, key_frame=0, unlock_frame=0;
     unsigned active_east_mask=0, east_moved_mask=0;
+    unsigned arrived_frame=0, return_started=0, returned_frame=0;
     uint8 initial_keys=g_ram[0xf371];
     uint8 initial_health=g_ram[0xf36f];
     uint16 initial_damage=WORD(g_ram[0xf3ed]);
@@ -210,7 +211,7 @@ int main(int argc, char **argv) {
         frame<1320 ? 0x80 : frame<1451 ? 0x10 : frame<1473 ? 0x20 : frame<1489 ? 0x80 :
         frame<1651 ? 0x10 : frame==1651 || frame==1686 ? 0x100 : frame<1720 ? 0 :
         frame<1737 ? 0x80 : frame<1951 ? 0x10 : frame==1951 || frame==1986 ? 0x100 :
-        frame<2020 ? 0 : frame<2038 ? 0x10 : frame<2049 ? 0x40 : 0x10;
+        frame<2020 ? 0 : frame<2038 ? 0x10 : frame<2049 ? 0x40 : frame<2600 ? 0x10 : 0x20;
     }
     uint16 reversed=0,bits=input;
     for(unsigned i=0;i<16;i++,bits>>=1)reversed=(reversed<<1)|(bits&1);
@@ -254,6 +255,9 @@ int main(int argc, char **argv) {
         if (sprite_ai_state[k]) active_east_mask |= 1u<<k;
         if (sprite_ai_state[k]==2) east_moved_mask |= 1u<<k;
       }
+      if (!arrived_frame && dungeon_room_index==0x44 && submodule_index==0) arrived_frame=frame;
+      if (arrived_frame && !return_started && dungeon_room_index==0x54 && submodule_index==2) return_started=frame;
+      if (return_started && !returned_frame && dungeon_room_index==0x54 && submodule_index==0) returned_frame=frame;
       if (!key_frame && g_ram[0xf371] < initial_keys) key_frame=frame;
       if (key_frame && !unlock_frame && (dung_door_opened & 0x8000) && submodule_index==0) unlock_frame=frame;
     }
@@ -299,13 +303,17 @@ int main(int argc, char **argv) {
     assert(lifted && thrown && broken && scroll && shutter);
     if (progression) {
       fprintf(stderr,"DESTINATION_FINAL,%04x,%u,%u,%u,%u,%u,%04x,%04x\n",dungeon_room_index2,submodule_index,subsubmodule_index,overworld_map_state,incremental_counter_for_vram,dung_cur_quadrant_upload,link_x_coord,link_y_coord);
-      assert(dungeon_room_index2==0x44 && overworld_map_state==5 && incremental_counter_for_vram==16 && dung_cur_quadrant_upload==16);
+      assert(dungeon_room_index2==0x54 && incremental_counter_for_vram==16 && dung_cur_quadrant_upload==16);
+      fprintf(stderr,"RETURN_FINAL,%u,%u,%u,%04x,%04x,%04x,%02x\n",arrived_frame,return_started,returned_frame,dung_door_opened,save_dung_info[0x54],sprite_where_in_room[0x54],g_ram[0xf371]);
+      assert(arrived_frame && return_started && returned_frame);
+      assert((dung_door_opened & 0x8000) && (save_dung_info[0x54] & 0x8000) && (sprite_where_in_room[0x54] & 3)==3);
+      assert(g_ram[0xf371]==initial_keys-1);
       fprintf(stderr,"PROGRESSION_FINAL,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%04x,%04x,%u,%u\n",
         switch_frame,shutter_open_frame,return_frame,east_frame,key_frame,unlock_frame,active_east_mask,east_moved_mask,
         initial_keys,g_ram[0xf371],initial_health-g_ram[0xf36f],dungeon_room_index_prev,dungeon_room_index,submodule_index,native_samples);
       assert(switch_frame && shutter_open_frame && return_frame && east_frame && key_frame && unlock_frame);
       assert(active_east_mask==0x3c && g_ram[0xf371]==initial_keys-1);
-      assert(dungeon_room_index_prev==0x54 && dungeon_room_index==0x44 && submodule_index==2 && subsubmodule_index==15);
+      assert(dungeon_room_index_prev==0x44 && dungeon_room_index==0x54 && submodule_index==0 && subsubmodule_index==0);
       assert(hit_mask==3 && dead_mask==3 && drop_mask==3 && collected_mask==3);
       assert(ScoreGoal()==initial_score+6 && DisplayedScore()==ScoreGoal());
     } else if (contact) {
