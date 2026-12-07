@@ -2,7 +2,7 @@
 import unittest
 from dataclasses import replace
 from pathlib import Path
-from probe_registry import REGISTRY, validate
+from probe_registry import REGISTRY, validate, validate_prefix
 
 class RegistryTests(unittest.TestCase):
     def setUp(self):
@@ -55,6 +55,16 @@ class RegistryTests(unittest.TestCase):
         row=dict.fromkeys(p.fields,'0');row.update(week='1',channel_match='0')
         with self.assertRaisesRegex(AssertionError,'channel_match'):
             validate(p,1,[row])
+
+    def test_prefix_records(self):
+        p=REGISTRY['original_overworld_actor_probe']
+        lines=[f'OW_ACTOR,1,{i},42,2,0,2,0,0,0,0,0012,0034,0056,0000,0000' for i in range(1,8)]
+        self.assertEqual(len(validate_prefix(p,1,'\n'.join(lines))),7)
+        with self.assertRaisesRegex(AssertionError,'prefix identities'):
+            validate_prefix(p,1,'\n'.join(lines[:-1]))
+        lines[0]=lines[0].replace(',42,2,0,2,',',42,2,1,2,')
+        with self.assertRaisesRegex(AssertionError,'prefix divergence'):
+            validate_prefix(p,1,'\n'.join(lines))
 
 if __name__=='__main__':
     unittest.main()

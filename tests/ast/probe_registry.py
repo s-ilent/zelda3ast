@@ -63,6 +63,28 @@ for n in ('frame_prepare','frame_dma','frame_nmi','logical_frame'):
     add(n,'D',FRAME,FULL,'rw',True,('808088',) if n=='logical_frame' else ())
 add('nmi_channel','D',64,'wram_nonstack vram cgram oam',eq=(('channel_match','1'),),timeout=480)
 
+# Earlier independently checked construction boundaries (AST76/82/83).
+add('world_player','A',56,FULL,'rw',True,('82820c','82836d'))
+PREFIX_MARKERS = {
+    'original_room_exit_probe': 'OW_PREFIX',
+    'original_overworld_graphics_probe': 'OW_GFX',
+    'original_overworld_palette_probe': 'OW_PAL',
+    'original_overworld_actor_probe': 'OW_ACTOR',
+}
+for n in ('room_exit','overworld_graphics','overworld_palette','overworld_actor'):
+    add(n,'A',(4683,3920,3605,1515),FULL,'rw',True,('808088',),semantic='room_exit',timeout=480)
+
+PREFIX_KEYS='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
+
+def validate_prefix(p,w,stderr):
+    marker=PREFIX_MARKERS[p.name]
+    rows=[dict(zip(PREFIX_KEYS,line.split(',')[1:],strict=True))
+          for line in stderr.splitlines() if line.startswith(marker+',')]
+    assert [r['identity'] for r in rows]==list(map(str,range(1,8))), (p.name,w,'prefix identities')
+    for r in rows:
+        assert r['week']==str(w) and all(r[k]=='0' for k in FULL.split()), (p.name,w,'prefix divergence',r)
+    return rows
+
 def validate(p,w,rows):
     label=f'{p.name}-w{w}'
     for i,r in enumerate(rows,1):
@@ -70,7 +92,7 @@ def validate(p,w,rows):
         if p.semantic=='player_oam':expected['ref_pc']='8ab9f4' if w<3 else '8ab9f2'
         if p.semantic=='consecutive':expected['submodule']='0' if r['frame']=='18' else '15'
         if p.semantic=='movement' and int(r['frame'])>=18:expected.update(submodule='0',player_state='0')
-        if p.semantic in ('movement','wakeup','coords','dismiss','post'):
+        if p.semantic in ('movement','wakeup','coords','dismiss','post','room_exit'):
             expected.update(native_x=r['reference_x'],native_y=r['reference_y'])
         bad={k:(r.get(k),v) for k,v in expected.items() if r.get(k)!=v}
         if p.pcs and r.get('ref_pc') not in p.pcs:bad['ref_pc']=(r.get('ref_pc'),p.pcs)
@@ -93,3 +115,8 @@ def validate(p,w,rows):
     if p.semantic=='post':
         ends=[r for r in rows if r['free_frames']=='22'];assert len(ends)==(7 if w!=4 else 0),(label,'terminal count')
         assert all(r['module']=='3' and r['player_state']=='0' for r in ends),(label,'terminal state')
+
+    if p.semantic=='room_exit':
+        for identity in range(1,8):
+            group=[r for r in rows if r['identity']==str(identity)]
+            assert group and group[-1]['module']=='4' and group[-1]['submodule']=='0' and sum(r['module']=='11' for r in group)==18, (label,'room exit terminal state',identity)

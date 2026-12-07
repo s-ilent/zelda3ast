@@ -5,7 +5,8 @@ No source ROMs or generated assets are included in this checkpoint.
 import argparse, csv, hashlib, os, shutil, subprocess, sys, tempfile, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from probe_registry import REGISTRY, validate
+from probe_registry import REGISTRY, validate, PREFIX_MARKERS, validate_prefix
+from reference_control import execute as execute_reference
 from pristine_control import export_upstream, install_headless_loader, extract_assets, first_trace_difference
 here=Path(__file__).resolve().parent
 if not __debug__:
@@ -13,7 +14,7 @@ if not __debug__:
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('corpus',type=Path,nargs='?')
 parser.add_argument('results',type=Path,nargs='?')
-parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes'),default='full')
+parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
 parser.add_argument('--list-probes',action='store_true')
@@ -21,11 +22,13 @@ parser.add_argument('--probe',action='append',choices=sorted(REGISTRY))
 args=parser.parse_args()
 if args.list_probes:
     for p in REGISTRY.values():print(p.name,p.track,'US/W1-W4:',p.us,*p.counts,'regions:',','.join(p.fields),'PC:',','.join(p.pcs) or 'see source')
+    print('reference_probe: --suite reference --pristine-upstream <pinned upstream checkout> (US + four restored ROMs)')
     sys.exit(0)
 if args.corpus is None or args.results is None:parser.error('corpus and results required')
 if (args.suite=='probes') != bool(args.probe):parser.error('--probe requires --suite probes and vice versa')
 if args.probe and len(set(args.probe))!=len(args.probe):parser.error('duplicate --probe')
-if args.pristine_upstream and args.suite not in ('full','base'):parser.error('--pristine-upstream requires full or base')
+if args.pristine_upstream and args.suite not in ('full','base','reference'):parser.error('--pristine-upstream requires full, base or reference')
+if args.suite=='reference' and not args.pristine_upstream:parser.error('reference suite requires --pristine-upstream')
 if args.jobs<1:parser.error('--jobs must be positive')
 corpus=args.corpus.resolve(); out=args.results.resolve();out.mkdir(parents=True,exist_ok=True)
 # Selected suites are diagnostic only; full remains the mandatory merge gate.
@@ -109,13 +112,20 @@ with tempfile.TemporaryDirectory() as tmp:
     with zipfile.ZipFile(corpus/'AST-PC-Corpus.zip') as z:
         us=z.read(next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc')))
         assert sha(us)==hashes['us'];report['validated_rom_sha256']['us']=sha(us);(src/'zelda3.sfc').write_bytes(us)
-        for w in (range(1,5) if args.suite!='base' else ()):
+        for w in (range(1,5) if args.suite not in ('base','reference') else ()):
             orig=z.read(next(n for n in z.namelist() if f'Dai-{w}-wa' in n and n.endswith('.bs')))
             supp=z.read(next(n for n in z.namelist() if f'(Week {w})' in n and n.endswith('.sfc')))
             assert sha(orig)==hashes[f'original_w{w}'] and sha(supp)==hashes[f'supplement_w{w}']
             report['validated_rom_sha256'].update({f'original_w{w}':sha(orig),f'supplement_w{w}':sha(supp)})
             (t/f'original{w}.bs').write_bytes(orig);(t/f'supplement{w}.sfc').write_bytes(supp)
     save_report()
+    if args.suite=='reference':
+        checks=execute_reference(src,t,here,corpus,args.pristine_upstream.resolve(),hashes,report,run,capture,save_report)
+        write_rows(out/'reference-summary.csv',checks)
+        report['counts']=dict(reference_comparison_steps=sum(c['steps'] for c in checks),reference_checks=len(checks))
+        report['status']='PASS';save_report()
+        print('reference suite PASS',report['counts'],flush=True)
+        sys.exit(0)
     run([sys.executable,'assets/restool.py','--extract-from-rom'],cwd=src,stdout=subprocess.DEVNULL)
     assets=src/'zelda3_assets.dat'
     common=['cc','-O1','-ffunction-sections','-fdata-sections','-I.','-iquote','src','-I'+str(inc),'-DAST57_SCRATCH_AUDIT']
@@ -150,9 +160,9 @@ with tempfile.TemporaryDirectory() as tmp:
     if registered:
         env=dict(os.environ)
         for key in ('AST_ROOM_START','AST67_TRACE'):env.pop(key,None)
-        failures=[];total=0;passed=0
+        failures=[];total=0;passed=0;prefix_total=0
         for p in registered:
-            all_rows=[]
+            all_rows=[];prefix_rows=[]
             for w,count in enumerate((p.us,*p.counts)):
                 if count<0:continue
                 label=f'{p.name}-w{w}'
@@ -172,16 +182,18 @@ with tempfile.TemporaryDirectory() as tmp:
                     assert reader.fieldnames and 'week' in reader.fieldnames,(label,'missing header')
                     assert all(None not in row and None not in row.values() for row in rows),(label,'malformed row')
                     validate(p,w,rows)
+                    pr=validate_prefix(p,w,r.stderr) if p.name in PREFIX_MARKERS else []
                 except (AssertionError,subprocess.SubprocessError,ValueError,KeyError) as exc:
                     failures.append(dict(test=label,error=str(exc)));report['historical_failures']=failures
                     print('FAIL',label,str(exc)[:240],flush=True)
                 else:
-                    all_rows.extend(rows);total+=len(rows);passed+=1
-                    report['cases'][-1].update(validation='PASS',rows=len(rows),expected_rows=count)
+                    all_rows.extend(rows);prefix_rows.extend(pr);total+=len(rows);passed+=1;prefix_total+=len(pr)
+                    report['cases'][-1].update(validation='PASS',rows=len(rows),expected_rows=count,prefix_rows=len(pr))
                 save_report()
             if all_rows:write_rows(out/(p.name+'.csv'),all_rows)
+            if prefix_rows:write_rows(out/(p.name+'-prefix.csv'),prefix_rows)
             print(p.name,'validated rows',len(all_rows),flush=True)
-        report['counts']=dict(historical_rows=total,historical_cases_passed=passed,historical_cases_failed=len(failures))
+        report['counts']=dict(historical_rows=total,historical_prefix_rows=prefix_total,historical_cases_passed=passed,historical_cases_failed=len(failures))
         report['status']='FAIL' if failures else 'PASS';save_report()
         print('historical suite',report['status'],total,'rows',passed,'cases passed',len(failures),'failed',flush=True)
         sys.exit(1 if failures else 0)

@@ -112,11 +112,11 @@ assertions. A zero-row fixture is executed and must emit no data rows;
 
 | Selection | Probes | Expected comparison rows | Fixture executions |
 | --- | ---: | ---: | ---: |
-| `--suite historical-A` | 22 | 28,704 | 88 |
+| `--suite historical-A` | 27 | 83,820 | 108 |
 | `--suite historical-B` | 25 | 102,407 | 100 |
 | `--suite historical-C` | 2 | 9,472 | 8 |
 | `--suite historical-D` | 10 | 11,288 | 42 |
-| `--suite historical` | 59 | 151,871 | 238 |
+| `--suite historical` | 64 | 206,987 | 258 |
 
 Counts are CSV comparison rows, not necessarily full frames; suites are
 diagnostic, never a replacement for the mandatory full gate. The short
@@ -154,13 +154,59 @@ Neither the HUD nor the dispatch suites verifies SoundLink audio, broadcast
 packet processing or independent reset. These are the historical probe
 contracts as written, not an independent audit of every fixture's setup.
 
-Of the 68 retained C probes, 59 are registered here and three are run by the
-mandatory full gate (`compare_probe`, `original_overworld_exit_probe`,
-`original_overworld_properties_probe`). The six remaining sources
-(`reference_probe`, `original_world_player_probe`, `original_room_exit_probe`,
-`original_overworld_graphics_probe`, `original_overworld_palette_probe`,
-`original_overworld_actor_probe`) are retained but not separately exercised
-by this registry. Earlier chained prefixes overlap the current gate, but
-are not claimed equivalent without separate verification. The old Python
-audit tools and additional restored-stage recipes are likewise not included
-in this historical selection. Keep their original evidence and contracts.
+All 68 retained C probe sources now have executable entry points: 64 through the
+historical registry, three through the mandatory full gate, and one through the
+reference-only suite below. The old Python audits and extra restored-stage
+recipes are not yet integrated. Retain their original evidence and contracts.
+
+## Earlier world construction boundaries
+
+The expanded world suite and named selection include the five remaining
+native probes. These use unchanged original probe sources:
+
+| Probe suffix (original_…_probe) | Reference boundary | CSV rows, all episodes |
+| --- | --- | ---: |
+| world_player | $82:820C / $82:836D | 224 |
+| room_exit | $82:83C3 | 13,723 |
+| overworld_graphics | $82:846A | 13,723 |
+| overworld_palette | $82:848F | 13,723 |
+| overworld_actor | $82:84B2 | 13,723 |
+
+The last four each also emit seven separately validated prefix records per
+episode (112 total across the four probes). The runner checks exact identity
+sequence, episode, and the historical compared memory-region differences;
+it saves these records as separate `*-prefix.csv` files and counts them in
+`historical_prefix_rows`. Frame rows still require matching coordinates,
+PC $80:8088, terminal module 4/submodule 0, and 18 module-11 rows per identity.
+These repeated frame paths reach different intermediate routine boundaries:
+the counts are comparison rows, not unique gameplay frames.
+
+## Reference-only emulator regression (AST52 contract)
+
+```sh
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/results --suite reference --pristine-upstream /path/to/upstream/zelda3
+```
+
+Requires the pinned upstream Git object and validated US/restored ROMs only;
+no asset extraction, native game execution, or original-ROM supplemental
+inputs are used. Both executables compile the same retained
+`reference_probe.c` against their own emulator and CPU infrastructure.
+A test-only visibility wrapper (the original AST52 wrapper) is appended
+to the temporary upstream CPU infrastructure translation unit to invoke its
+existing static frame function. No gameplay or emulator algorithm changes.
+
+The US 600-step trace must match pristine upstream exactly. Each restored
+episode executes 600 steps twice in separate processes and must reproduce
+its trace exactly, with 144 returns to $80:8088 and final PC $80:8088.
+Other PCs are reported as other boundaries, not assumed to be physical
+frames or polling boundaries. The historical probe's ROM integrity,
+initialization/callback, SRAM alias and reset assertions remain active.
+CSV schema and consecutive step indices are also checked. The report
+retains both raw traces and the first differing line on failure; the
+summary records the compared hashes, counts and final CPU/module state.
+
+The restored comparison demonstrates determinism, not original SoundLink
+behavior or native equivalence. Trace fields include CPU registers, memory
+digests, PPU state and APU cycle count, not full byte-level memory/audio/pixel
+equivalence. This diagnostic suite does not substitute for the mandatory
+full gate or the independent native ALTTP comparison.
