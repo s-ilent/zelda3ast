@@ -269,6 +269,37 @@ int main(int argc, char **argv) {
 #ifdef AST90_IRIS
 #ifdef AST91_WALKOUT
     assert(ZeldaGetMainModule()==9 && submodule_index==0 && !ow_countdown_transition);
+#ifdef AST94_TRANSITION
+    // Explicit new fixture at the north boundary of the independently
+    // reached ordinary map. Not a naturally controller-reached edge.
+    assert(week==1 && overworld_screen_index==0x1e);
+    link_y_coord=WORD(ref_ram[0x20])=0x602;
+    link_x_coord=WORD(ref_ram[0x22])=0xcf0;
+    BG2VOFS_copy2=BG1VOFS_copy2=WORD(ref_ram[0xe8])=WORD(ref_ram[0xe6])=0x600;
+    link_y_vel=ref_ram[0x30]=0xff;link_x_vel=ref_ram[0x31]=0;
+    link_direction=ref_ram[0x67]=8;
+    current_area_of_player=WORD(ref_ram[0x700])=0x3c;
+    WORD(overworld_screen_trans_dir_bits2)=WORD(ref_ram[0x416])=0;
+    c->k=c->db=0x82;c->pc=0xa7f2;c->sp=0x1fd;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+    WORD(ref_ram[0x1fe])=0x7fff;
+    unsigned ss=0;
+    while(c->pc!=0x8000||c->k!=0x82||c->sp!=0x1ff){assert(++ss<2000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+    OverworldHandleTransitions();
+    if(!CheckOpening(sn,minsp,week,id,"edge",ss))return 1;
+    assert(submodule_index==1&&overworld_screen_index==0x16);
+    for(unsigned n=0;n<18;n++){
+      c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      sn->portAutoRead[0]=0;unsigned fs=0;
+      while(!(c->k==0x80&&c->pc==0x8088&&c->sp==0x1ff)){assert(++fs<5000000);cpu_runOpcode(c);for(unsigned k=0;k<3;k++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+      ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
+      while(!(c->k==0x80&&c->pc==0x8088&&c->sp==0x1ff)){assert(++fs<5000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      ZeldaRunFrameInternal(0,1);
+      char stage[16];snprintf(stage,sizeof(stage),"trans%u",n);
+      if(!CheckOpening(sn,minsp,week,id,stage,fs))return 1;
+      assert(ZeldaGetMainModule()==9 && submodule_index==(n<5?n+2:6));
+    }
+#endif
 #else
     assert(ZeldaGetMainModule()==9 && submodule_index==10 && spotlight_var1==126);
 #endif

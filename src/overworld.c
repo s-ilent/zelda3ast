@@ -251,6 +251,9 @@ static uint16 ast_ow_switch_mask[4], ast_ow_switch_off[256];
 static int16 ast_ow_switch_delta[4];
 static uint8 ast_ow_area_head[64];
 static uint16 ast_ow_y[64], ast_ow_x[64];
+static int16 ast_ow_scroll_delta[4], ast_ow_scroll_camera_delta[4], ast_ow_scroll_area_delta[4];
+static uint16 ast_ow_scroll_player_start[4];
+static bool Overworld_IsSmallForStripe(void);
 static void AstOwLoadTransitionPalettes(unsigned sc);
 
 const uint8 *GetMap8toTileAttr() {
@@ -756,7 +759,7 @@ void ResetAncillaAndCutscene() {  // 829e6e
 }
 
 void Module09_Overworld() {  // 82a475
-  if (ZeldaAstOriginalCampaign() && submodule_index != 0 && submodule_index != 10)
+  if (ZeldaAstOriginalCampaign() && submodule_index > 8 && submodule_index != 10)
     Die("AST overworld submodule not ported");
   kOverworldSubmodules[submodule_index]();
 
@@ -1093,7 +1096,8 @@ static bool AstOwConfigureMaps(const uint8 *rom) {
       *AstOwPtr(rom, 0x82e377) != 0xa9) return false;
   ast_ow_blank = AstOwWord(rom, 0x82e32e);
   ast_ow_special33 = AstOwWord(rom, 0x82e38a);
-  if (ast_ow_blank >= 4096 || ast_ow_special33 >= 4096) return false;
+  if (ast_ow_blank >= 4096 || ast_ow_special33 >= 4096 ||
+      *AstOwPtr(rom,0x82e447)!=0xa9 || AstOwWord(rom,0x82e448)!=ast_ow_blank) return false;
   const unsigned door_operands[] = {0x82e358, 0x82e363, 0x82e36d, 0x82e378};
   for (unsigned j = 0; j < 4; j++) {
     ast_ow_door[j] = AstOwWord(rom, door_operands[j]);
@@ -1134,6 +1138,15 @@ bool ZeldaConfigureAstOverworldExits(const uint8 *rom, size_t size) {
     ast_ow_special_dir[i]=AstOwWord(rom,special-16+2*i);
     ast_ow_special_exit[i]=AstOwWord(rom,special-8+2*i);
     if (ast_ow_special_tile[i]>=512 || (ast_ow_special_dir[i]!=1 && ast_ow_special_dir[i]!=2 && ast_ow_special_dir[i]!=4 && ast_ow_special_dir[i]!=8)) return false;
+  }
+  // Original transition camera routine $82:BE8A reads these word tables.
+  for (unsigned i=0;i<4;i++) {
+    ast_ow_scroll_delta[i]=AstOwWord(rom,0x82bd3b+i*2);
+    ast_ow_scroll_camera_delta[i]=AstOwWord(rom,0x82bd4b+i*2);
+    ast_ow_scroll_player_start[i]=AstOwWord(rom,0x82be7b+i*2);
+    int16 delta=AstOwWord(rom,0x82a66a+i*2);
+    if ((delta & 1) || !ast_ow_scroll_delta[i] || !ast_ow_scroll_player_start[i]) return false;
+    ast_ow_scroll_area_delta[i]=delta/2;
   }
   for (unsigned i=0;i<256;i++) ast_ow_switch_off[i]=AstOwWord(rom,0x82a462+2*i);
   for (unsigned i=0;i<64;i++) {
@@ -1313,7 +1326,7 @@ void Module09_LoadNewSprites() {  // 82abed
   }
   Sprite_OverworldReloadAll_justLoad();
   num_memorized_tiles = 0;
-  if (sram_progress_indicator >= 2 && submodule_index != 18)
+  if ((ZeldaAstOriginalCampaign() ? !g_ram[0x4db] : sram_progress_indicator >= 2) && submodule_index != 18)
     Overworld_SetFixedColAndScroll();
   Overworld_StartScrollTransition();
 }
@@ -1328,7 +1341,7 @@ void Overworld_StartScrollTransition() {  // 82ac27
 }
 
 void Overworld_EaseOffScrollTransition() {  // 82ac3a
-  if (kOverworldMapIsSmall[BYTE(overworld_screen_index)]) {
+  if (ZeldaAstOriginalCampaign() ? Overworld_IsSmallForStripe() : kOverworldMapIsSmall[BYTE(overworld_screen_index)]) {
     BYTE(overworld_screen_trans_dir_bits2) = BYTE(overworld_screen_trans_dir_bits);
     OverworldTransitionScrollAndLoadMap();
     BYTE(overworld_screen_trans_dir_bits2) = 0;
@@ -1341,13 +1354,20 @@ void Overworld_EaseOffScrollTransition() {  // 82ac3a
   subsubmodule_index = 0;
   BYTE(overworld_screen_trans_dir_bits) = 0;
 
-  if (kOverworldMapIsSmall[BYTE(overworld_screen_index)]) {
+  if (ZeldaAstOriginalCampaign() ? Overworld_IsSmallForStripe() : kOverworldMapIsSmall[BYTE(overworld_screen_index)]) {
     map16_load_src_off = orange_blue_barrier_state;
     map16_load_dst_off = word_7EC174;
     map16_load_var2 = word_7EC176;
   }
   submodule_index++;
-  Follower_Disable();
+  if (ZeldaAstOriginalCampaign()) {
+    // Original $82:AACA / $89:AF19 clears the transition flag and
+    // removes follower type 10 at its original WRAM identity.
+    g_ram[0x1e8a] = 0;
+    if (g_ram[0xf3ce] == 10) g_ram[0xf3ce] = 0;
+  } else {
+    Follower_Disable();
+  }
 }
 
 void Module09_0A_WalkFromExiting_FacingDown() {  // 82ac8f
@@ -2079,37 +2099,52 @@ int OverworldCameraBoundaryCheck(int xa, int ya, int vd, int r8) {  // 82bd62
 int OverworldScrollTransition() {  // 82c001
   transition_counter++;
   int y = overworld_screen_transition;
-  int d = kOverworld_Func6B_Tab1[y], rv;
+  bool original = ZeldaAstOriginalCampaign();
+  if (original && (unsigned)y >= 4) Die("AST invalid scroll direction");
+  int d = original ? ast_ow_scroll_delta[y] : kOverworld_Func6B_Tab1[y], rv;
+  int player_start = original ? ast_ow_scroll_player_start[y] : kOverworld_Func6B_Tab2[y];
+  int camera_delta = original ? ast_ow_scroll_camera_delta[y] : kOverworld_Func6B_Tab3[y];
   if (y < 2) {
     byte_7E069E[0] = d;
     rv = (BG2VOFS_copy2 += d);
-    if (BYTE(overworld_screen_index) != 0x1b && BYTE(overworld_screen_index) != 0x5b)
+    if (original) {
+      if (BYTE(overworld_screen_index) != 0x5b) BG1VOFS_copy2 += d;
+    } else if (BYTE(overworld_screen_index) != 0x1b && BYTE(overworld_screen_index) != 0x5b) {
       BG1VOFS_copy2 = BG2VOFS_copy2;
-    if (transition_counter >= kOverworld_Func6B_Tab2[y])
+    }
+    if (transition_counter >= player_start)
       link_y_coord += d;
+    if (original) WORD(g_ram[0]) = rv;
     if (rv != (&up_down_scroll_target)[y])
       return rv;
     if (y == 0)
       BG2VOFS_copy2 -= 2;
     link_y_coord &= ~7;
-    camera_y_coord_scroll_hi = link_y_coord + kOverworld_Func6B_Tab3[y] + 11;
+    camera_y_coord_scroll_hi = link_y_coord + camera_delta + 11;
     camera_y_coord_scroll_low = camera_y_coord_scroll_hi + 2;
     overworld_unk1 = overworld_unk1_neg = 0;
   } else {
     byte_7E069E[1] = d;
     rv = (BG2HOFS_copy2 += d);
-    if (BYTE(overworld_screen_index) != 0x1b && BYTE(overworld_screen_index) != 0x5b)
+    if (original) {
+      if (BYTE(overworld_screen_index) != 0x5b) BG1HOFS_copy2 += d;
+    } else if (BYTE(overworld_screen_index) != 0x1b && BYTE(overworld_screen_index) != 0x5b) {
       BG1HOFS_copy2 = BG2HOFS_copy2;
-    if (transition_counter >= kOverworld_Func6B_Tab2[y])
+    }
+    if (transition_counter >= player_start)
       link_x_coord += d;
+    if (original) WORD(g_ram[0]) = rv;
     if (rv != (&up_down_scroll_target)[y])
       return rv;
     link_x_coord &= ~7;
-    camera_x_coord_scroll_hi = link_x_coord + kOverworld_Func6B_Tab3[y] + 11;
+    camera_x_coord_scroll_hi = link_x_coord + camera_delta + 11;
     camera_x_coord_scroll_low = camera_x_coord_scroll_hi + 2;
     overworld_unk3 = overworld_unk3_neg = 0;
   }
-  Overworld_SetCameraBoundaries(overworld_area_is_big != 0, (current_area_of_player >> 1) + kOverworld_Func6B_AreaDelta[y]);
+  int area = (current_area_of_player >> 1) + (original ? ast_ow_scroll_area_delta[y] : kOverworld_Func6B_AreaDelta[y]);
+  if (original && ((unsigned)area >= 64 || (overworld_area_is_big != 0 && overworld_area_is_big != 0x20 && overworld_area_is_big != 0x40)))
+    Die("AST invalid scroll completion area/size");
+  Overworld_SetCameraBoundaries(original ? overworld_area_is_big >> 5 : overworld_area_is_big != 0, area);
 
   flag_overworld_area_did_change = 1;
   submodule_index += 1;
@@ -2152,10 +2187,14 @@ void Overworld_FinalizeEntryOntoScreen() {  // 82c242
   if ((d & 0xfe) == kOverworld_Func8_tab[byte_7E069C]) {
     submodule_index = 0;
     subsubmodule_index = 0;
-    uint8 m = overworld_music[BYTE(overworld_screen_index)];
-    sound_effect_ambient = m >> 4;
-    if (music_unk1 == 0xf1)
-      music_control = m & 0xf;
+    // The original $82:C0D7 path checks $0130 but does not store a song
+    // or ambient selection here. Broadcast music rules are separate.
+    if (!ZeldaAstOriginalCampaign()) {
+      uint8 m = overworld_music[BYTE(overworld_screen_index)];
+      sound_effect_ambient = m >> 4;
+      if (music_unk1 == 0xf1)
+        music_control = m & 0xf;
+    }
   }
   Overworld_OperateCameraScroll();
   if (BYTE(overworld_screen_trans_dir_bits2))
@@ -2535,12 +2574,7 @@ void Overworld_DrawQuadrantsAndOverlays() {  // 82eec5
       }
       ow_entrance_value = 0;
     }
-    if (sc == 0x33) dung_bg2[340] = ast_ow_special33;
-    if (save_ow_event_info[sc] & 0x20) Overworld_LoadEventOverlay();
-    if (save_ow_event_info[sc] & 2) {
-      unsigned p = ast_ow_bomb_pos[sc] >> 1;
-      dung_bg2[p] = ast_ow_door[2]; dung_bg2[p+1] = ast_ow_door[3];
-    }
+    Overworld_HandleOverlaysAndBombDoors();
     return;
   }
   Overworld_DecompressAndDrawAllQuadrants();
@@ -2566,6 +2600,17 @@ void Overworld_DrawQuadrantsAndOverlays() {  // 82eec5
 }
 
 void Overworld_HandleOverlaysAndBombDoors() {  // 82ef29
+  if (ZeldaAstOriginalCampaign()) {
+    unsigned sc = overworld_screen_index;
+    if (!ast_ow_ready || sc >= 64) Die("AST special screen overlay not ported");
+    if (sc == 0x33) dung_bg2[340] = ast_ow_special33;
+    if (save_ow_event_info[sc] & 0x20) Overworld_LoadEventOverlay();
+    if (save_ow_event_info[sc] & 2) {
+      unsigned p = ast_ow_bomb_pos[sc] >> 1;
+      dung_bg2[p] = ast_ow_door[2]; dung_bg2[p+1] = ast_ow_door[3];
+    }
+    return;
+  }
   if (overworld_screen_index == 0x33)
     dung_bg2[340] = 0x20f;
   else if (overworld_screen_index == 0x2f)
@@ -2608,13 +2653,13 @@ void TriggerAndFinishMapLoadStripe_X(int n) {  // 82efb3
 void SomeTileMapChange() {  // 82efe8
   Overworld_DecompressAndDrawAllQuadrants();
   for (int i = 0; i < 64; i++)
-    dung_bg1[i] = 0xdc4;
+    dung_bg1[i] = ZeldaAstOriginalCampaign() ? ast_ow_blank : 0xdc4;
   Overworld_HandleOverlaysAndBombDoors();
   submodule_index++;
 }
 
 void CreateInitialNewScreenMapToScroll() {  // 82f031
-  if (!kOverworldMapIsSmall[BYTE(overworld_screen_index)]) {
+  if (!(ZeldaAstOriginalCampaign() ? Overworld_IsSmallForStripe() : kOverworldMapIsSmall[BYTE(overworld_screen_index)])) {
     switch (BYTE(overworld_screen_trans_dir_bits2)) {
     case 1: CreateInitialOWScreenView_Big_East(); break;
     case 2: CreateInitialOWScreenView_Big_West(); break;
@@ -3195,8 +3240,12 @@ void Overworld_SetFixedColAndScroll() {  // 8bfe70
     }
   } else if (si != 0x81) {
     p = 0;
-    if (si != 0x5b && (si & 0xbf) != 3 && (si & 0xbf) != 5 && (si & 0xbf) != 7)
+    if (ZeldaAstOriginalCampaign()) {
+      if (si != 0x5b && (si & 0xbf) != 3 && (si & 0xbf) != 5)
+        p = si == 7 ? 0x2a32 : 0x2669;
+    } else if (si != 0x5b && (si & 0xbf) != 3 && (si & 0xbf) != 5 && (si & 0xbf) != 7) {
       p = si & 0x40 ? 0x2A32 : 0x2669;
+    }
   }
   main_palette_buffer[0] = p;
   aux_palette_buffer[0] = p;
@@ -3241,6 +3290,7 @@ void Overworld_SetFixedColAndScroll() {  // 8bfe70
     }
   } else {
     if ((si & 0x3f) == 0x1b) {
+      if (ZeldaAstOriginalCampaign()) BG1HOFS_copy2 = BG2HOFS_copy2;
       BG1HOFS_copy2 = (BYTE(overworld_screen_trans_dir_bits) != 8) ? 0x838 : BG2HOFS_copy2;
       BG1VOFS_copy2 = 0x6c0;
     }

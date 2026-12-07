@@ -700,27 +700,32 @@ void Expand3To4High(uint8 *dst, const uint8 *src, const uint8 *base, int num) { 
 void LoadTransAuxGFX() {  // 80d66e
   uint8 *dst = &g_ram[0x6000];
   const uint8 *p = kAuxTilesets[aux_tile_theme_index];
+  bool original = ZeldaAstOriginalCampaign();
+  if (original) {
+    if (!ast_tilesets.ready || aux_tile_theme_index >= countof(ast_tilesets.aux)) Die("Invalid AST transition auxiliary theme");
+    p = ast_tilesets.aux[aux_tile_theme_index];
+  }
   int len;
 
   if (p[0]) {
     aux_bg_subset_0 = p[0];
-    len = Decomp_bg(dst, aux_bg_subset_0);
-    assert(len == 0x600);
+    if (original) AstDecompressTileset(dst, false, aux_bg_subset_0);
+    else { len = Decomp_bg(dst, aux_bg_subset_0); assert(len == 0x600); }
   }
   if (p[1]) {
     aux_bg_subset_1 = p[1];
-    len = Decomp_bg(dst + 0x600, aux_bg_subset_1);
-    assert(len == 0x600);
+    if (original) AstDecompressTileset(dst + 0x600, false, aux_bg_subset_1);
+    else { len = Decomp_bg(dst + 0x600, aux_bg_subset_1); assert(len == 0x600); }
   }
   if (p[2]) {
     aux_bg_subset_2 = p[2];
-    len = Decomp_bg(dst + 0x600*2, aux_bg_subset_2);
-    assert(len == 0x600);
+    if (original) AstDecompressTileset(dst + 0x600*2, false, aux_bg_subset_2);
+    else { len = Decomp_bg(dst + 0x600*2, aux_bg_subset_2); assert(len == 0x600); }
   }
   if (p[3]) {
     aux_bg_subset_3 = p[3];
-    len = Decomp_bg(dst + 0x600*3, aux_bg_subset_3);
-    assert(len == 0x600);
+    if (original) AstDecompressTileset(dst + 0x600*3, false, aux_bg_subset_3);
+    else { len = Decomp_bg(dst + 0x600*3, aux_bg_subset_3); assert(len == 0x600); }
   }
   Gfx_LoadSpritesInner(dst + 0x600 * 4 );
 }
@@ -731,24 +736,29 @@ void LoadTransAuxGFX_sprite() {  // 80d6f9
 
 void Gfx_LoadSpritesInner(uint8 *dst) {  // 80d706
   const uint8 *p = kSpriteTilesets[sprite_graphics_index];
+  bool original = ZeldaAstOriginalCampaign();
+  if (original) {
+    if (!ast_tilesets.ready || sprite_graphics_index >= countof(ast_tilesets.sprite)) Die("Invalid AST transition sprite theme");
+    p = ast_tilesets.sprite[sprite_graphics_index];
+  }
   int len;
 
   if (p[0])
     sprite_gfx_subset_0 = p[0];
-  len = Decomp_spr(dst, sprite_gfx_subset_0);
-  assert(len == 0x600);
+  if (original) AstDecompressTileset(dst, true, sprite_gfx_subset_0);
+  else { len = Decomp_spr(dst, sprite_gfx_subset_0); assert(len == 0x600); }
   if (p[1])
     sprite_gfx_subset_1 = p[1];
-  len = Decomp_spr(dst + 0x600, sprite_gfx_subset_1);
-  assert(len == 0x600);
+  if (original) AstDecompressTileset(dst + 0x600, true, sprite_gfx_subset_1);
+  else { len = Decomp_spr(dst + 0x600, sprite_gfx_subset_1); assert(len == 0x600); }
   if (p[2])
     sprite_gfx_subset_2 = p[2];
-  len = Decomp_spr(dst + 0x600*2, sprite_gfx_subset_2);
-  assert(len == 0x600);
+  if (original) AstDecompressTileset(dst + 0x600*2, true, sprite_gfx_subset_2);
+  else { len = Decomp_spr(dst + 0x600*2, sprite_gfx_subset_2); assert(len == 0x600); }
   if (p[3])
     sprite_gfx_subset_3 = p[3];
-  len = Decomp_spr(dst + 0x600*3, sprite_gfx_subset_3);
-  assert(len == 0x600);
+  if (original) AstDecompressTileset(dst + 0x600*3, true, sprite_gfx_subset_3);
+  else { len = Decomp_spr(dst + 0x600*3, sprite_gfx_subset_3); assert(len == 0x600); }
   incremental_counter_for_vram = 0;
 }
 
@@ -889,6 +899,11 @@ void PrepTransAuxGfx() {  // 80df1a
   } else {
     Do3To4Low16Bit(&g_ram[0x10800], &g_ram[0x6600], 0xC0);
   }
+  if (ZeldaAstOriginalCampaign()) {
+    // Original $8E:8F9A leaves the conversion source pointer at $7E:7800.
+    WORD(g_ram[3]) = 0x7800;
+    g_ram[5] = 0x7e;
+  }
 }
 
 void Do3To4High16Bit(uint8 *dst, const uint8 *src, int num) {  // 80df4f
@@ -926,6 +941,11 @@ void LoadNewSpriteGFXSet() {  // 80e031
     Do3To4High16Bit(&g_ram[0x11800], &g_ram[0x8a00], 0x40);
   else
     Do3To4Low16Bit(&g_ram[0x11800], &g_ram[0x8a00], 0x40);
+  if (ZeldaAstOriginalCampaign()) {
+    // Original $8E:90B1 leaves the conversion source pointer at $7E:9000.
+    WORD(g_ram[3]) = 0x9000;
+    g_ram[5] = 0x7e;
+  }
 }
 
 void InitializeTilesets() {  // 80e19b
