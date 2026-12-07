@@ -209,7 +209,14 @@ static void WriteVolumeToDsp(SpcPlayer *p, Channel *c, uint16 volume) {
   for (int i = 0; i < 2; i++) {
     int j = volume >> 8;
     uint8 t;
-    if (j >= 21) {
+    if (p->original_ast) {
+      // Original $0F9E-$0FAF reads the relocated pan table directly.
+      // Index and delta are bytes, including when a fade wraps outside
+      // the nominal pan range. Do not clamp or read the ALTTP table.
+      uint8 a = p->ram[0x117b + j];
+      uint8 delta = p->ram[0x117c + j] - a;
+      t = a + (delta * (uint8)volume >> 8);
+    } else if (j >= 21) {
       t = p->ram[j + 0x1178] + ((p->ram[j + 0x1179] - p->ram[j + 0x1178]) * (uint8)volume >> 8);
     } else {
       t = kVolumeTable[j] + ((kVolumeTable[j + 1] - kVolumeTable[j]) * (uint8)volume >> 8);
