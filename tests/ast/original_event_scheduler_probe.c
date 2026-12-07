@@ -7,6 +7,7 @@
 static uint8_t ram[0x20000], native_ram[0x20000], rom[0x100000];
 static unsigned stubpc, pc, minsp;
 static bool supported[4][2][16];
+static AstEventTables tables;
 static unsigned act_root, update_root, handlers[4][2][16], masks[4][60], delays[4][60], jumps[4];
 typedef struct Trace { unsigned bit, mask, delay, count; } Trace;
 static Trace rt[16], nt[16];
@@ -54,13 +55,16 @@ static unsigned Run(unsigned entry, unsigned x, bool local, int activation, unsi
 static bool TestHandler(uint8_t *p, unsigned bit, bool activation, void *context) {
   unsigned ep = Get(p, 0x2b2) / 2; (void)context;
   assert(nn < 16); nt[nn++] = Record(p, bit);
-  bool ok = AstBroadcast_NativeEvent(p, bit, activation, NULL);
+  bool ok = AstBroadcast_NativeEvent(p, bit, activation, &tables);
   assert(ok == supported[ep][activation][bit]);
   return true; // reference also stubs unsupported bodies, test traversal ONLY
 }
 static void Compare(bool full) {
   assert(rn == nn && !memcmp(rt, nt, rn * sizeof(Trace)));
-  assert(!memcmp(ram + 0x4d7, native_ram + 0x4d7, 4));
+  assert(!memcmp(ram + 0x4d7, native_ram + 0x4d7, 10));
+  assert(!memcmp(ram, native_ram, 2));
+  assert(!memcmp(ram + 0x10, native_ram + 0x10, 3));
+  assert(ram[0x12d] == native_ram[0x12d]);
   assert(!memcmp(ram + 0x1e00, native_ram + 0x1e00, 0x60));
   assert(!memcmp(ram + 0xf36e, native_ram + 0xf36e, 7));
   assert(!memcmp(ram + 0xf420, native_ram + 0xf420, 2));
@@ -87,6 +91,7 @@ static void Init(unsigned ep, unsigned minute, unsigned pattern) {
 int main(int argc, char **argv) {
   assert(argc == 3); FILE *f = fopen(argv[1], "rb");
   assert(f && fread(rom, 1, sizeof(rom), f) == sizeof(rom) && fgetc(f) == EOF); fclose(f);
+  assert(AstBroadcast_ExtractEventTables(rom, sizeof(rom), &tables));
   unsigned actual = atoi(argv[2]) - 1; assert(actual < 4);
   act_root = Word(0x808aad); update_root = Word(0x808aba);
   unsigned ht = BankWord(act_root + 0x4d), mt = BankWord(act_root + 7), dt = BankWord(act_root + 12), ut = BankWord(update_root + 7);
@@ -101,7 +106,7 @@ int main(int argc, char **argv) {
         Init(e, m, pattern); Put(ram, 0x4d9, pattern == 7 ? 65535 : pattern);
         if (pattern & 4) { ram[0xf420] = 1; ram[0xf421] = 32; ram[0xf36e] = 160; ram[0xf36f] = 120; }
         memcpy(native_ram, ram, sizeof(ram));
-        bool ok = AstBroadcast_NativeEvent(native_ram, b, a, NULL);
+        bool ok = AstBroadcast_NativeEvent(native_ram, b, a, &tables);
         if (!m && !pattern) supported[e][a][b] = ok;
         assert(ok == supported[e][a][b]);
         if (!ok) { assert(!memcmp(ram, native_ram, sizeof(ram))); rejected++; continue; }
@@ -110,6 +115,42 @@ int main(int argc, char **argv) {
     }
   }
   printf("direct,%u,%llu,rejected=%u\n", cases, steps, rejected);
+  // Target the actual weather state machine rather than only the default
+  // zero-module fixtures in the original traversal matrix.
+  static const unsigned modes[][4] = {
+    {0,0,0,0}, {4,0,0,0}, {12,0,0,0}, {5,0,0,0}, {5,1,0,0},
+    {7,0,0,0}, {7,1,0,0}, {10,7,0,0}, {10,10,0,7}, {10,10,0,8},
+    {10,10,0,9}, {10,10,0,0}, {10,10,0,0x107}, {10,0,5,0},
+    {10,2,7,0}, {10,0,3,0}, {3,0,0,0}, {22,1,0,0},
+  };
+  static const unsigned weather_values[] = {0,1,2,3,0x7fff,0x8000,0xffff};
+  cases = 0; steps = 0;
+  for (unsigned e = 0; e < 2; e++) for (unsigned m = 0; m < 60; m++)
+    for (unsigned mode = 0; mode < sizeof(modes)/sizeof(*modes); mode++)
+      for (unsigned w = 0; w < sizeof(weather_values)/sizeof(*weather_values); w++) {
+        Init(e, m, w); ram[0x10] = modes[mode][0]; ram[0x11] = modes[mode][1];
+        ram[0x12] = 0x5a; ram[0x10c] = modes[mode][2];
+        Put(ram, 0x200, modes[mode][3]); Put(ram, 0x4db, weather_values[w]);
+        Put(ram, 0, 0x1234); Put(ram, 0x4dd, 0x1234); Put(ram, 0x4df, 0x5678);
+        ram[0x12d] = 0x77; ram[0x12e] = 0x88;
+        memcpy(native_ram, ram, sizeof(ram));
+        assert(AstBroadcast_NativeEvent(native_ram, 2, false, &tables));
+        steps += Run(handlers[e][0][2], 26, true, 0, e); nn = 0; Compare(true); cases++;
+      }
+  printf("weather_branches,%u,%llu\n", cases, steps);
+  // Exercise the full cross-bank word read, including high WRAM mirror byte.
+  static const unsigned stage_counts[] = {0,1,2,0x100,0xffff};
+  cases = 0; steps = 0;
+  for (unsigned e = 0; e < 4; e++) for (unsigned m = 0; m < 60; m++)
+    for (unsigned high = 0; high < 3; high++)
+      for (unsigned c = 0; c < sizeof(stage_counts)/sizeof(*stage_counts); c++) {
+        Init(e, m, c); ram[0] = high == 2 ? 255 : high;
+        Put(ram, 0x1e30, stage_counts[c]); Put(ram, 0x1e10, 0xbeef);
+        memcpy(native_ram, ram, sizeof(ram));
+        assert(AstBroadcast_NativeEvent(native_ram, 7, false, &tables));
+        steps += Run(handlers[e][0][7], 16, true, 0, e); nn = 0; Compare(true); cases++;
+      }
+  printf("stage_boundaries,%u,%llu\n", cases, steps);
   cases = 0; steps = 0;
   for (unsigned e = 0; e < 4; e++) for (unsigned m = 0; m < 60; m++) for (unsigned p = 0; p < 8; p++) {
     Init(e, m, p); steps += Run(act_root, 0, false, 1, e); nn = 0;
