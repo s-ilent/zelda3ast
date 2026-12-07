@@ -29,11 +29,12 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 // read by the native callback. The fixture is not physical PPU timing.
 static uint8 samples[2];
 static unsigned native_samples, reference_samples;
-static bool patrol, moving_attack;
+static bool patrol, moving_attack, progression;
 static unsigned patrol_seed;
 static uint8 PatrolSample(unsigned index) { return (uint8)(index * 73 + patrol_seed); }
 static uint8 SampleCounter(void *unused) {
   if (patrol) return PatrolSample(native_samples++);
+  if (progression && native_samples >= 2) return (uint8)(native_samples++ * 73 + 29);
   assert(native_samples < 2);
   return samples[native_samples++];
 }
@@ -42,6 +43,7 @@ uint8_t __wrap_ppu_read(Ppu *p, uint8_t adr) {
   if (adr == 0x3c && patrol) return PatrolSample(reference_samples++);
   if (adr == 0x3c && reference_samples < 2)
     return samples[reference_samples++];
+  if (adr == 0x3c && progression) return (uint8)(reference_samples++ * 73 + 29);
   return __real_ppu_read(p, adr);
 }
 static unsigned ScoreGoal(void) {
@@ -52,6 +54,7 @@ static unsigned DisplayedScore(void) {
 }
 int main(int argc, char **argv) {
   assert(argc==6 || argc==7);
+  progression = !strcmp(argv[5], "progression");
   moving_attack = !strcmp(argv[5], "moving-attack");
   patrol = moving_attack || !strncmp(argv[5], "patrol-", 7);
   if (patrol) {
@@ -61,7 +64,7 @@ int main(int argc, char **argv) {
   bool contact = patrol || !strcmp(argv[5], "contact");
   bool no_source = !strcmp(argv[5], "no-source");
   unsigned expected_drop_mask = 0, expected_score = 0;
-  if (!strcmp(argv[5], "sword")) {
+  if (progression || !strcmp(argv[5], "sword")) {
     samples[0] = samples[1] = 255; expected_drop_mask = 3; expected_score = 6;
   } else if (!strcmp(argv[5], "right-only")) {
     samples[0] = 0; samples[1] = 1; expected_drop_mask = 2; expected_score = 5;
@@ -174,7 +177,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
+    unsigned last_frame=progression ? 2408 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -182,6 +185,9 @@ int main(int argc, char **argv) {
     unsigned hit_mask=0, dead_mask=0;
     unsigned patrol_starts[2]={0}, patrol_ends[2]={0}, patrol_moved[2]={0};
     unsigned moving_hit_mask=0;
+    unsigned switch_frame=0, shutter_open_frame=0, return_frame=0, east_frame=0, key_frame=0, unlock_frame=0;
+    unsigned active_east_mask=0, east_moved_mask=0;
+    uint8 initial_keys=g_ram[0xf371];
     uint8 initial_health=g_ram[0xf36f];
     uint16 initial_damage=WORD(g_ram[0xf3ed]);
     for(unsigned frame=1;frame<=last_frame+boundary_test;frame++) {
@@ -194,6 +200,18 @@ int main(int argc, char **argv) {
         frame<473 ? 1 : frame<560 ? 0 : frame<578 ? 0x10 :
         frame<586 ? 0x40 : frame<606 ? 0x80 : frame<620 ? 0x10 :
         frame<644 ? 0x40 : 0;
+    if (progression && frame > 655) {
+      // Walk to the hidden switch, lift its pot, throw it, then step on the switch.
+      // Return through the south corridor, cross the hall and approach the
+      // eastern chamber. Lift the blocking pot, then approach the north key door.
+      input=frame<711 ? 0x20 : frame<771 ? 0x80 : frame<801 ? 0x20 :
+        frame==801 || frame==837 ? 0x100 : frame<867 ? 0 : frame<901 ? 0x20 :
+        frame<949 ? 0x40 : frame<1101 ? 0x20 : frame<1111 ? 0x40 : frame<1160 ? 0x20 :
+        frame<1320 ? 0x80 : frame<1451 ? 0x10 : frame<1473 ? 0x20 : frame<1489 ? 0x80 :
+        frame<1651 ? 0x10 : frame==1651 || frame==1686 ? 0x100 : frame<1720 ? 0 :
+        frame<1737 ? 0x80 : frame<1951 ? 0x10 : frame==1951 || frame==1986 ? 0x100 :
+        frame<2020 ? 0 : frame<2038 ? 0x10 : frame<2049 ? 0x40 : 0x10;
+    }
     uint16 reversed=0,bits=input;
     for(unsigned i=0;i<16;i++,bits>>=1)reversed=(reversed<<1)|(bits&1);
     sn->portAutoRead[0]=reversed;
@@ -226,6 +244,19 @@ int main(int argc, char **argv) {
     }
     ZeldaRunFrameInternal(input,1);
     if (boundary_test && frame==last_frame+1) return 2;
+    if (progression && frame > 655) {
+      // Original pot at tilemap byte offset $0C30 conceals a toggle plate.
+      if (!switch_frame && dung_bg2_attr_table[0x0c30 / 2] == 0x23) switch_frame=frame;
+      if (switch_frame && !shutter_open_frame && !dung_flag_trapdoors_down && (dung_door_opened_incl_adjacent & 0x40)) shutter_open_frame=frame;
+      if (shutter_open_frame && !return_frame && submodule_index==1 && link_direction_facing==2) return_frame=frame;
+      if (return_frame && !east_frame && submodule_index==1 && link_direction_facing==0 && link_x_coord>=0x900) east_frame=frame;
+      for (int k=2;k<6;k++) if (sprite_type[k]==0x4f && sprite_state[k]==9) {
+        if (sprite_ai_state[k]) active_east_mask |= 1u<<k;
+        if (sprite_ai_state[k]==2) east_moved_mask |= 1u<<k;
+      }
+      if (!key_frame && g_ram[0xf371] < initial_keys) key_frame=frame;
+      if (key_frame && !unlock_frame && (dung_door_opened & 0x8000) && submodule_index==0) unlock_frame=frame;
+    }
     if (contact && frame>=499 && link_player_handler_state==kPlayerState_Ground) {
       if (landed && (link_x_coord!=prev_x || link_y_coord!=prev_y)) walked_after_landing=true;
       landed=true;
@@ -266,7 +297,16 @@ int main(int argc, char **argv) {
     printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam) return 1;
     }
     assert(lifted && thrown && broken && scroll && shutter);
-    if (contact) {
+    if (progression) {
+      fprintf(stderr,"PROGRESSION_FINAL,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%04x,%04x,%u,%u\n",
+        switch_frame,shutter_open_frame,return_frame,east_frame,key_frame,unlock_frame,active_east_mask,east_moved_mask,
+        initial_keys,g_ram[0xf371],initial_health-g_ram[0xf36f],dungeon_room_index_prev,dungeon_room_index,submodule_index,native_samples);
+      assert(switch_frame && shutter_open_frame && return_frame && east_frame && key_frame && unlock_frame);
+      assert(active_east_mask==0x3c && g_ram[0xf371]==initial_keys-1);
+      assert(dungeon_room_index_prev==0x54 && dungeon_room_index==0x44 && submodule_index==2);
+      assert(hit_mask==3 && dead_mask==3 && drop_mask==3 && collected_mask==3);
+      assert(ScoreGoal()==initial_score+6 && DisplayedScore()==ScoreGoal());
+    } else if (contact) {
       assert(g_ram[0xf36f]==initial_health-4 && WORD(g_ram[0xf3ed])==initial_damage);
       assert(landed && walked_after_landing && link_player_handler_state==kPlayerState_Ground && !link_incapacitated_timer);
       if (!moving_attack) assert(!hit_mask && !dead_mask);

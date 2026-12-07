@@ -389,9 +389,15 @@ static bool AstCanRunRoom54Gameplay(void) {
     if (subsubmodule_index) return false;
     // Only the verified pot-facing lift and subsequent throw are admitted.
     if (joypad1L_last && !(link_state_bits & 0x80) &&
-        (link_x_coord != 0x878 || link_y_coord != 0xb68 || link_direction_facing != 0)) return false;
+        (link_x_coord != 0x878 || link_y_coord != 0xb68 || link_direction_facing != 0) &&
+        (link_x_coord != 0x8c0 || link_y_coord != 0xaa8 || link_direction_facing != 2) &&
+        ((link_x_coord != 0x968 && link_x_coord != 0x988) || link_y_coord != 0xb68 || link_direction_facing != 0)) return false;
   } else if (submodule_index == 1) {
-    if (subsubmodule_index > 7 || link_direction_facing != 0 || joypad1L_last || button_b_frames) return false;
+    if (subsubmodule_index > 7 || (link_direction_facing != 0 &&
+        (link_direction_facing != 2 || link_x_coord != 0x878)) || joypad1L_last || button_b_frames) return false;
+  } else if (submodule_index == 4) {
+    if (subsubmodule_index || joypad1L_last || button_b_frames || dung_which_key_x2 ||
+        door_animation_step_indicator >= 16 || (door_type_and_slot[0] & 0xfe) != kDoorType_SmallKeyDoor) return false;
   } else if (submodule_index == 5) {
     if (subsubmodule_index || joypad1L_last || button_b_frames) return false;
   } else return false;
