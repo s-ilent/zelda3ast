@@ -360,53 +360,24 @@ void Module_MainRouting() {  // 8080b5
     Module07_Dungeon();
     return;
   }
-  // Original first exit, bounded to the original starting rooms.
-  if (ZeldaAstOriginalCampaign() && module == 15 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60 || dungeon_room_index == 0x0e) &&
-      submodule_index <= 1 && !subsubmodule_index && !g_ram[0xf3ce]) {
+  // Dispatch by supported original mechanic, never by fixture identity.
+  if (ZeldaAstOriginalCampaign() && module == 15 && player_is_indoors && submodule_index <= 1) {
     Module0F_SpotlightClose();
     return;
   }
-  // Original ordinary starting-room overworld load. No other world-load
-  // or spotlight/overworld gameplay dispatch is enabled by this guard.
-  if (ZeldaAstOriginalCampaign() && module == 8 && submodule_index <= 2 && !subsubmodule_index &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60 || dungeon_room_index == 0x0e) &&
-      !g_ram[0xf3ce] && (submodule_index == 0 ? player_is_indoors :
-          !player_is_indoors && overworld_screen_index < 64 &&
-          overworld_screen_index < 56 && (overworld_screen_index & 7) != 7 && WORD(g_ram[0x4db]) <= 2)) {
+  if (ZeldaAstOriginalCampaign() && module == 8) {
     Module08_OverworldLoad();
     return;
   }
-  // Original ordinary opening iris for Weeks 1/2. Weeks 3/4 have other
-  // unverified active/initializing actors, and ordinary gameplay is separate.
-  if (ZeldaAstOriginalCampaign() && module == 16 && !player_is_indoors &&
-      submodule_index <= 1 && !subsubmodule_index && !g_ram[0xf3ce] &&
-      ((dungeon_room_index == 0x61 && overworld_screen_index == 0x1e) ||
-       (dungeon_room_index == 0x4e && overworld_screen_index == 0x18)) &&
-      sprite_state[15] == 9 && sprite_type[15] == 0x6c &&
-      Sprite_GetX(15) == 0 && Sprite_GetY(15) == 8) {
-    // Original $80:8139 dispatch loads $82:9B1A into $03-05. The
-    // original off-screen portal draw consumes the upper word at $04.
+  if (ZeldaAstOriginalCampaign() && module == 16 && !player_is_indoors && submodule_index <= 1) {
+    // Original dispatcher $80:8139 loads $82:9B1A at $03-05.
     g_ram[3] = 0x1a;
     WORD(g_ram[4]) = 0x829b;
     Module10_SpotlightOpen();
     return;
   }
-  // Original scripted doorway walk-out, bounded to the verified Week 1/2 exits.
-  // Permit the verified ordinary D-pad-only ground path after the walk-out.
-  // Other states, actions, actors and new screens retain their guards.
-  if (ZeldaAstOriginalCampaign() && module == 9 && (submodule_index == 10 || submodule_index == 0) && !subsubmodule_index &&
-      !player_is_indoors && !g_ram[0xf3ce] &&
-      (submodule_index == 10 ? ow_countdown_transition && ow_countdown_transition <= 16 :
-        !ow_countdown_transition && link_player_handler_state == kPlayerState_Ground && !link_auxiliary_state &&
-        !link_give_damage && !link_cape_mode && !link_is_running && !link_item_in_hand &&
-        !link_state_bits && !link_position_mode && !flag_custom_spell_anim_active &&
-        !flag_is_link_immobilized && !trigger_special_entrance && !(joypad1H_last & 0xf0) && !joypad1L_last) &&
-      ((dungeon_room_index == 0x61 && overworld_screen_index == 0x1e) ||
-       (dungeon_room_index == 0x4e && overworld_screen_index == 0x18)) &&
-      sprite_state[15] == 9 && sprite_type[15] == 0x6c &&
-      Sprite_GetX(15) == 0 && Sprite_GetY(15) == 8) {
-    // Original module 9 wrapper at $82:A2AA, consumed by off-screen OAM prep.
+  if (ZeldaAstOriginalCampaign() && module == 9 && !player_is_indoors) {
+    // Original module 9 wrapper at $82:A2AA.
     g_ram[3] = 0xaa;
     WORD(g_ram[4]) = 0x82a2;
     Module09_Overworld();

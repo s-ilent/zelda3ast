@@ -1530,6 +1530,10 @@ void SpriteDraw_SingleLarge(int k) {  // 86dc10
   PrepOamCoordsRet info;
   if (Sprite_PrepOamCoordOrDoubleRet(k, &info))
     return;
+  // Fail at the actual visible draw, not at a slot or position allowlist.
+  // Original on-screen portal tile/OAM data has not yet been audited.
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c)
+    Die("AST visible mirror portal draw not ported");
   Sprite_PrepAndDrawSingleLargeNoPrep(k, &info);
 }
 
@@ -1869,8 +1873,8 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   R2 = y - sprite_z[k];
   // Original $86:D560 branches on X before loading Z into $04. Its
   // off-screen path uses the existing dispatcher scratch word instead.
-  // Limit this adaptation to the verified original opening portal.
-  if (ZeldaAstOriginalCampaign() && (ZeldaGetMainModule() == 16 || ZeldaGetMainModule() == 9) && sprite_type[k] == 0x6c &&
+  // Preserve the original off-screen portal draw in any slot.
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c &&
       (uint16)(x + 0x40) >= 0x170)
     R2 = y - WORD(g_ram[4]);
   ret->flags = sprite_oam_flags[k] ^ sprite_obj_prio[k];

@@ -3844,6 +3844,7 @@ void Sprite_6C_MirrorPortal(int k) {  // 85af75
       return;
     if (Sprite_CheckDamageToLink_same_layer(k)) {
       if (sprite_A[k] && (link_disable_sprite_damage | countdown_for_blink) == 0 && !flag_is_link_immobilized) {
+        if (ZeldaAstOriginalCampaign()) Die("AST mirror portal warp not ported");
         submodule_index = 0x23;
         link_triggered_by_whirlpool_sprite = 1;
         subsubmodule_index = 0;
@@ -8510,14 +8511,7 @@ static bool AstRunOpeningActor73(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
-  // Original $85:AD37: the ordinary opening iris and doorway walk-out have
-  // a single off-screen portal at (0,8). Portal interaction is not enabled.
-  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c && k == 15 &&
-      !player_is_indoors &&
-      ((ZeldaGetMainModule() == 16 && submodule_index <= 1) ||
-       (ZeldaGetMainModule() == 9 && (submodule_index == 10 || submodule_index == 0))) &&
-      Sprite_GetX(k) == 0 && Sprite_GetY(k) == 8 && !g_ram[0xf3cc] &&
-      (uint16)(cur_sprite_x - BG2HOFS_copy2 + 0x40) >= 0x170) {
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c) {
     Sprite_6C_MirrorPortal(k);
     return;
   }
