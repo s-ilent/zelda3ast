@@ -9,7 +9,10 @@
 
 static unsigned boot_week;
 static unsigned graphics_step;
-static bool graphics_needs_nmi, save_needs_main, persistent_input_ready;
+// The original caller retains this entrance until the SPC call returns.
+static uint8 world_previous_entrance;
+static bool world_temporary_entrance;
+static bool graphics_needs_nmi, save_needs_main, persistent_input_ready, world_needs_nmi, world_needs_main;
 static bool needs_detection, needs_first_nmi, needs_first_main, needs_second_nmi, needs_second_main, needs_third_nmi, needs_third_main;
 
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
@@ -206,5 +209,27 @@ AstBootResult ZeldaAstBootSaveMain(void) {
     return kAstBootInvalidPhase;
   save_needs_main = false;
   ZeldaAstBootRunSaveMain();
+  world_needs_nmi = true;
   return kAstBootNeedsWorldNmi;
+}
+
+AstBootResult ZeldaAstBootWorldNmi(uint16 input) {
+  if (!world_needs_nmi || !ZeldaAstOriginalCampaign())
+    return kAstBootInvalidPhase;
+  if (nmi_boolean || nmi_disable_core_updates || main_module_index != 1 || submodule_index || subsubmodule_index != 6)
+    abort();
+  world_needs_nmi = false;
+  Interrupt_NMI(input);
+  g_ram[0] = joypad1L_last;
+  g_ram[1] = joypad1H_last;
+  world_needs_main = true;
+  return kAstBootNeedsWorldMain;
+}
+
+AstBootResult ZeldaAstBootWorldMainPrefix(void) {
+  if (!world_needs_main || !ZeldaAstOriginalCampaign())
+    return kAstBootInvalidPhase;
+  world_needs_main = false;
+  ZeldaAstBootRunWorldMainPrefix(&world_previous_entrance, &world_temporary_entrance);
+  return kAstBootNeedsWorldAudio;
 }

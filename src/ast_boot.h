@@ -24,6 +24,8 @@ typedef enum AstBootResult {
   kAstBootNeedsSaveNmi,
   kAstBootNeedsSaveMain,
   kAstBootNeedsWorldNmi,
+  kAstBootNeedsWorldMain,
+  kAstBootNeedsWorldAudio,
 } AstBootResult;
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -54,4 +56,7 @@ AstBootResult ZeldaAstBootSetPersistentInput(const uint8 *sram, size_t size,
                                              unsigned identity, unsigned avatar);
 AstBootResult ZeldaAstBootSaveNmi(uint16 input);
 AstBootResult ZeldaAstBootSaveMain(void);
+// Stops inside the first world main iteration, before SPC selection.
+AstBootResult ZeldaAstBootWorldNmi(uint16 input);
+AstBootResult ZeldaAstBootWorldMainPrefix(void);
 #endif

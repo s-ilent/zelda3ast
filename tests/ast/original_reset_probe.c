@@ -10,6 +10,7 @@
 // No BIOS or packet payload is supplied. Model an unavailable modem by
 // returning zero for test-register reads. Do not use the open bus as evidence.
 static bool modem_available, watch_scratch;
+static const uint8 *world_supplement;
 static unsigned scratch_written, scratch_read_early;
 static unsigned ScratchBit(uint32_t adr) {
   unsigned off = adr & 0xffff;
@@ -74,6 +75,7 @@ void __wrap_snes_cpuWrite(Snes *sn, uint32_t adr, uint8_t value) {
 uint8_t __real_cart_read(Cart *, uint8_t, uint16_t);
 void __real_cart_write(Cart *, uint8_t, uint16_t, uint8_t);
 uint8_t __wrap_cart_read(Cart *c, uint8_t bank, uint16_t addr) {
+  if (world_supplement && bank >= 0x4a && bank <= 0x4f && addr >= 0x8000) return world_supplement[(bank - 0x20)*0x8000u + (addr & 0x7fff)];
   if (bank >= 0x10 && bank <= 0x12 && addr >= 0x5000 && addr < 0x6000)
     return c->ram[(bank - 0x10) * 0x1000 + addr - 0x5000];
   return __real_cart_read(c, bank, addr);
@@ -89,8 +91,12 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 // Cold reset only. Optional raw persistent SRAM; no WRAM fixture or PC assignment.
 // The optional continuation uses the explicitly modeled modem above.
 int main(int argc, char **argv) {
-  assert((argc >= 5 && argc <= 8) || argc == 12);
-  bool save = argc == 12;
+  assert((argc >= 5 && argc <= 8) || argc == 12 || argc == 13);
+  bool save = argc >= 12;
+  bool world = argc == 13;
+  assert(!world || !strcmp(argv[12], "world"));
+  assert(ZeldaAstBootWorldNmi(0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootWorldMainPrefix() == kAstBootInvalidPhase);
   unsigned identity = save ? atoi(argv[8]) : 0, avatar = save ? atoi(argv[9]) : 0;
   uint8 initial_sram[0x4000] = {0};
   if (save && strcmp(argv[10], "fresh")) {
@@ -515,6 +521,107 @@ int main(int argc, char **argv) {
           }
           FILE *f = fopen(argv[11], "wb"); assert(f);
           assert(fwrite(g_zenv.sram,1,0x4000,f)==0x4000); assert(!fclose(f));
+          if (world) {
+            // Finalization re-enables core graphics DMA before the animated
+            // and two item source addresses are initialized. Observe the
+            // actual three low-WRAM transfers, not merely an address mask.
+            assert(!animated_tile_data_src && !animated_tile_vram_addr &&
+                   !dma_source_addr_9 && !dma_source_addr_14);
+            uint8 native_dma[0x400], reference_dma[3][0x400];
+            memcpy(native_dma, g_ram, sizeof(native_dma));
+            unsigned captured = 0;
+            assert(ZeldaAstBootWorldMainPrefix() == kAstBootInvalidPhase);
+            assert(ZeldaAstBootWorldNmi(input) == kAstBootNeedsWorldMain);
+            assert(ZeldaAstBootWorldNmi(input) == kAstBootInvalidPhase);
+            sn->portAutoRead[0] = reversed;
+            c->nmiWanted = true;
+            for (unsigned phase = 0; phase < 2; phase++) {
+              scratch_written = scratch_read_early = 0;
+              if (phase) {
+                // Existing bounded PSRAM supplement mapping, not executable
+                // substitution. This is the same floor-data source as AST83.
+                world_supplement = supplement;
+                assert(ZeldaAstBootWorldMainPrefix() == kAstBootNeedsWorldAudio);
+                assert(ZeldaAstBootWorldMainPrefix() == kAstBootInvalidPhase);
+              }
+              n = 0; minsp = c->sp;
+              do {
+                assert(++n < 3000000);
+                cpu_runOpcode(c);
+                while (sn->dma->dmaBusy) {
+                  if (!phase) for (unsigned ch = 0; ch < 8; ch++) {
+                    DmaChannel *d = &sn->dma->channel[ch];
+                    if (!d->dmaActive) continue;
+                    if (d->aBank == 0x7e && !d->aAdr && d->bAdr == 0x18 && d->mode == 1 && !d->fromB) {
+                      unsigned dst = sn->ppu->vramPointer;
+                      int slot = dst == 0 ? 0 : dst == 0x40b0 ? 1 : dst == 0x41b0 ? 2 : -1;
+                      if (slot >= 0) {
+                        assert(d->size == (slot ? 0x20 : 0x400) && !(captured & (1u << slot)));
+                        memcpy(reference_dma[slot], ref_ram, d->size);
+                        captured |= 1u << slot;
+                      }
+                    }
+                    break; // only the first active channel transfers a byte
+                  }
+                  dma_doDma(sn->dma);
+                }
+                if (c->sp < minsp) minsp = c->sp;
+              } while (phase ? !(c->k == 0x82 && c->pc == 0x8392) : !(c->k == 0x80 && c->pc == 0x8088 && c->sp == 0x1ff));
+              static const unsigned main_steps[] = {891431,890958,896428,899685};
+              static const unsigned rooms[] = {0x61,0x4e,0x60,0x0e};
+              assert(n == (phase ? main_steps[week - 1] + (modem_available ? 0 : 320) : 307));
+              assert(c->sp == (phase ? 0x1f8 : 0x1ff));
+              assert(minsp == (phase ? (week == 1 ? 0x1e6 : 0x1e8) : 0x1ee));
+              assert(main_module_index == (phase ? 3 : 1) && submodule_index == (phase ? 15 : 0));
+              assert(subsubmodule_index == (phase ? 0 : 6) && nmi_boolean && ref_ram[0x12]);
+              assert(!g_zenv.ast_reference_seeded && !g_zenv.ast_intro_presentation_pending && !g_zenv.ast_intro_save_pending);
+              // This boundary is BEFORE JSR $82:9BFC. Do not mark the
+              // dungeon bank loaded or complete the main-loop epilogue.
+              assert(!queued_music_control && !flag_which_music_type);
+              if (phase) assert(dungeon_room_index == rooms[week - 1] && player_is_indoors && link_player_handler_state == 0x16);
+              unsigned dp = 0, decomp = 0, raw = 0, stack = 0, room_scratch = 0, outside = 0;
+              for (unsigned j = 0; j < 0x20000; j++) if (ref_ram[j] != g_ram[j]) {
+                raw++;
+                if (j < 16) dp |= 1u << j;
+                else if (j >= 0xc8 && j <= 0xcd) decomp |= 1u << (j - 0xc8);
+                // $7D/7E are room object data pointer bytes, $BD is the
+                // sprite/graphics conversion temporary. Exact offsets only.
+                else if (j == 0x7d) room_scratch |= 1;
+                else if (j == 0x7e) room_scratch |= 2;
+                else if (j == 0xbd) room_scratch |= 4;
+                else if (j > minsp && j <= 0x1ff) stack++;
+                else { outside++; fprintf(stderr,"WRAM %05x %02x %02x\n",j,g_ram[j],ref_ram[j]); }
+              }
+              assert(!outside && dp == (phase ? 0x5f7f : 0xf5fc));
+              assert(decomp == (phase ? 0x2f : week == 1 ? 0x2c : 0x2d));
+              assert(room_scratch == (phase ? 7 : 0));
+              assert(raw == (phase ? (week == 1 ? 42 : 40) : (week == 1 ? 26 : 27)));
+              assert(stack == (phase ? (week == 1 ? 21 : 19) : 11));
+              assert(!(scratch_read_early & previous_scratch));
+              assert((scratch_written & previous_scratch) == (phase ? previous_scratch : 0));
+              unsigned vr = 0;
+              for (unsigned j = 0; j < 0x8000; j++) if (g_zenv.vram[j] != sn->ppu->vram[j]) {
+                vr++;
+                assert(!phase && captured == 7);
+                int slot = j < 0x200 ? 0 : j >= 0x40b0 && j < 0x40c0 ? 1 : j >= 0x41b0 && j < 0x41c0 ? 2 : -1;
+                assert(slot >= 0);
+                unsigned off = (j - (slot == 1 ? 0x40b0 : slot == 2 ? 0x41b0 : 0)) * 2;
+                // Only DP/decompressor bytes and the observed live stack
+                // may differ. Verify the actual data on EACH side.
+                assert((off >= 2 && off <= 14) || (!slot && ((off >= 0xc8 && off <= 0xcc) || (off >= 0x1ee && off <= 0x1fe))));
+                assert(g_zenv.vram[j] == WORD(native_dma[off]));
+                assert(sn->ppu->vram[j] == WORD(reference_dma[slot][off]));
+              }
+              assert(captured == 7 && vr == (phase ? 0 : week == 1 ? 29 : 30));
+              assert(!memcmp(sn->cart->ram, g_zenv.sram, 0x4000));
+              assert(!memcmp(sn->ppu->cgram, g_zenv.ppu->cgram, sizeof(sn->ppu->cgram)));
+              assert(!memcmp(sn->ppu->oam, g_zenv.ppu->oam, sizeof(sn->ppu->oam)));
+              assert(sn->ppu->forcedBlank && g_zenv.ppu->forcedBlank && sn->ppu->brightness == g_zenv.ppu->brightness);
+              printf("%u,%s,%04x,%u,%u,%u,%u,%02x%04x,%04x,%u,%04x,%02x,%02x,%u,0,%u,0,0,0,%04x,%06x,000000\n",
+                     week,argv[5],input,identity,avatar,phase,n,c->k,c->pc,minsp,raw,dp,decomp,room_scratch,stack,vr,dungeon_room_index,scratch_written & previous_scratch);
+              previous_scratch = dp | (decomp << 16);
+            }
+          }
         }
       }
     }

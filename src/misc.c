@@ -604,8 +604,7 @@ static uint8 ast_load_entrance_override;
 static AstBedInfo ast_beds[4];
 const AstBedInfo *ZeldaAstGetBedInfo() {
   unsigned episode = WORD(g_ram[0x2b2]) >> 1;
-  // The fourth episode has a player-start record but no blanket record.
-  if (episode >= 3) Die("Original AST has no verified Week 4 bed/blanket entry");
+  if (episode >= 4) Die("Invalid original AST bed episode");
   return &ast_beds[episode];
 }
 
@@ -628,10 +627,11 @@ bool ZeldaConfigureAstWorldLoad(const uint8 *rom, size_t size) {
     b->x = bed[2*i] | bed[2*i+1]<<8;
     b->y = bed[8+2*i] | bed[9+2*i]<<8;
     b->timer = bed[16+i]; b->direction = bed[20+i]; b->pose = bed[24+i];
-    if (i < 3) {
-      b->blanket_x = blanket[2*i] | blanket[2*i+1]<<8;
-      b->blanket_y = blanket[6+2*i] | blanket[7+2*i]<<8;
-    }
+    // The original Week 4 cold path also calls $89:809D with X=6.
+    // Its three-entry tables overlap the following bytes for this index;
+    // preserve the actual bounded ROM reads, not a fabricated blanket entry.
+    b->blanket_x = blanket[2*i] | blanket[2*i+1]<<8;
+    b->blanket_y = blanket[6+2*i] | blanket[7+2*i]<<8;
   }
   return ZeldaConfigureAstDungeonEntrance(rom, size);
 }
@@ -725,19 +725,26 @@ void ZeldaAstWorldLoadDungeonEntrance() {
   dung_num_lit_torches = hdr_dungeon_dark_with_lantern = 0;
 }
 
-// Original module 01, including restoration of a temporary entrance.
-// The audio control path can complete only when no new SPC bank is needed.
-void ZeldaAstWorldLoadModule() {
+// Shared original module 01 prefix. Caller retains the temporary entrance
+// until the audio selection returns.
+AstWorldLoadRoute ZeldaAstWorldLoadBeforeAudio(uint8 *previous) {
   ZeldaAstWorldLoadPrefix();
-  uint8 previous = 0;
-  AstWorldLoadRoute route = ZeldaAstWorldLoadPrepareRoute(&previous);
+  AstWorldLoadRoute route = ZeldaAstWorldLoadPrepareRoute(previous);
   ZeldaAstWorldLoadHudAndRoute(route);
-  if (route == kAstWorldLoad_Overworld) return;
+  if (route == kAstWorldLoad_Overworld) return route;
   ZeldaAstWorldLoadDungeonEntrance();
   ZeldaAstDungeonLoadRoomGraphics();
   ZeldaAstDungeonLoadTilesetsAndLighting();
   ZeldaAstDungeonPreparePlayerAndFollower();
   ZeldaAstDungeonFinalizeActors();
+  return route;
+}
+
+// The complete module can return only when no new SPC bank is needed.
+void ZeldaAstWorldLoadModule() {
+  uint8 previous = 0;
+  AstWorldLoadRoute route = ZeldaAstWorldLoadBeforeAudio(&previous);
+  if (route == kAstWorldLoad_Overworld) return;
   // Original $82:9BFC. Do not silently load the ALTTP SPC bank or skip a
   // transfer required by the original episode. Port that path separately.
   uint8 q = queued_music_control;

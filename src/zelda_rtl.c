@@ -774,10 +774,14 @@ void ZeldaAstClockTick(void) {
     abort(); // restoration timed overlay hook, not yet implemented
 }
 
-static void ZeldaRunGameLoop() {
+static void ZeldaPrepareGameLoop() {
   if (g_zenv.ast_mode) AstCampaignPreFrame();
   frame_counter++;
   ClearOamBuffer();
+}
+
+static void ZeldaRunGameLoop() {
+  ZeldaPrepareGameLoop();
   Module_MainRouting();
   if (g_zenv.ast_intro_presentation_pending || g_zenv.ast_intro_save_pending) return;
   NMI_PrepareSprites();
@@ -807,6 +811,16 @@ void ZeldaAstBootRunGraphicsMain(unsigned step) {
 void ZeldaAstBootRunSaveMain(void) {
   if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index || submodule_index != 2 || subsubmodule_index != 6) abort();
   ZeldaRunGameLoop();
+}
+
+void ZeldaAstBootRunWorldMainPrefix(uint8 *previous, bool *temporary) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index != 1 || submodule_index || subsubmodule_index != 6) abort();
+  ZeldaPrepareGameLoop();
+  AstWorldLoadRoute route = ZeldaAstWorldLoadBeforeAudio(previous);
+  // Only the dungeon start path is supported here; the pending temporary
+  // entrance restore belongs to the not-yet-ported continuation.
+  if (route == kAstWorldLoad_Overworld) abort();
+  *temporary = route == kAstWorldLoad_DungeonTemporaryEntrance;
 }
 
 static void ZeldaInitializeForGame(bool ast) {
