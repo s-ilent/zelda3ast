@@ -140,6 +140,15 @@ typedef struct SpcPlayer {
 SpcPlayer *SpcPlayer_Create();
 void SpcPlayer_GenerateSamples(SpcPlayer *p);
 void SpcPlayer_Initialize(SpcPlayer *p);
+// Exact, structurally checked original AST upload stream (4 + 45 + 4).
+// Caller must authenticate the original ROM revision separately.
+typedef struct AstOverworldSpcBank {
+  uint8 stream[53];
+} AstOverworldSpcBank;
+bool SpcPlayer_ExtractAstOverworldBank(const uint8 *rom, size_t size,
+                                       AstOverworldSpcBank *bank);
 void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data);
+// Complete the original outdoor upload command through the subsequent port-0 read.
+void SpcPlayer_UploadAstOverworldBank(SpcPlayer *p, const AstOverworldSpcBank *bank);
 void SpcPlayer_CopyVariablesFromRam(SpcPlayer *p);
 void SpcPlayer_CopyVariablesToRam(SpcPlayer *p);
