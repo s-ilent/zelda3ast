@@ -57,7 +57,7 @@ def main():
         subprocess.run(['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.',
                         '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT',
                         str(here / 'original_reset_probe.c'), *units,
-                        '-Wl,--gc-sections,--wrap=snes_cpuRead,--wrap=snes_cpuWrite', '-lm', '-o', str(exe)], cwd=src, check=True)
+                        '-Wl,--gc-sections,--wrap=snes_cpuRead,--wrap=snes_cpuWrite,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(exe)], cwd=src, check=True)
         rows = []
         nmi_rows = []
         first_main_rows = []
@@ -114,6 +114,51 @@ def main():
                     main_nmi_rows.extend([main, second_nmi])
                     intro_rows.extend(intro)
                     graphics_rows.extend(gfx)
+        # Reopen actual 16 KiB output from an earlier independently verified
+        # process. Never synthesize a later WRAM state. Each modem/identity
+        # chain carries its own save through all four episodes.
+        save_rows = []
+        for modem in ('idle', 'unavailable'):
+            for identity, avatar, input_hex in ((1, 0, '0000'), (7, 1, '0102')):
+                prior = None
+                for w in range(1, 5):
+                    args = [str(exe), str(t / f'original{w}.rom'), str(t / f'supplement{w}.rom'),
+                            str(src / 'zelda3_assets.dat'), str(w), modem, input_hex, 'main', str(identity), str(avatar)]
+                    fresh = t / 'fresh.sram'
+                    carry = t / f'carry-{w}.sram'
+                    scenarios = [('fresh', 'fresh', fresh), ('reload', fresh, t / 'reload.sram')]
+                    if prior is not None:
+                        scenarios.append(('carry', prior, carry))
+                    for mode, inp, dst in scenarios:
+                        actual = subprocess.check_output(args + [str(inp), str(dst)], text=True, timeout=30).splitlines()
+                        # Earlier checkpoints are asserted inside the same probe;
+                        # the baseline suite above also fixes their exact rows.
+                        steps = {
+                            'fresh': ([208315,208336,208332,208332] if modem == 'idle' else [209757,209778,209774,209774]),
+                            'reload': ([203942,203963,203959,203959] if modem == 'idle' else [203949,203970,203966,203966]),
+                            'carry': ([0,206919,206915,206915] if modem == 'idle' else [0,208363,208357,208357]),
+                        }[mode][w-1]
+                        raw = 28 if w == 1 else 30 if w >= 3 and mode == 'reload' or w == 4 and mode == 'carry' else 29
+                        prefix = f'{w},{modem},{input_hex},{identity},{avatar}'
+                        written = '000001' if identity == 1 else '000003'
+                        expected_save = [f'{prefix},0,185,808088,01ee,19,14f4,20,0,0,0,0,0,{written},000000',
+                                         f'{prefix},1,{steps},808088,01f0,{raw},f5fc,{"2c" if w==1 else "2d"},0,0,0,0,0,2010f4,000000']
+                        if len(actual) != 16 or actual[-2:] != expected_save:
+                            raise RuntimeError(f'week {w}/{modem}/{identity}/{mode}: unexpected save result: {actual[-2:]}')
+                        b = dst.read_bytes()
+                        assert len(b) == 0x4000
+                        mask = 4 if identity == 1 else 0x40
+                        for k in range(4):
+                            expected_bit = mask if k == w-1 or mode == 'carry' and modem == 'idle' and k < w-1 else 0
+                            assert int.from_bytes(b[0x2e18+2*k:0x2e1a+2*k], 'little') == expected_bit
+                        save_rows.extend(f'{mode},{row}' for row in expected_save)
+                    if w == 1:
+                        shutil.copyfile(fresh, carry)
+                    prior = carry
+        (out / 'original-save-boot.csv').write_text(
+            'scenario,week,modem,input_hex,identity,avatar,phase,steps,reference_pc,min_sp,wram_raw,dp_diff_mask_hex,'
+            'decomp_diff_mask_hex,wram_outside_scratch_stack,sram,vram,cgram,oam,prior_scratch_written_hex,prior_scratch_read_early_hex\n'
+            + '\n'.join(save_rows) + '\n')
         (out / 'original-reset-prefix.csv').write_text(
             'week,steps,reference_pc,sp,wram_raw,wram_outside_stack,sram,vram,cgram,oam,status\n'
             + '\n'.join(rows) + '\n')
@@ -139,7 +184,7 @@ def main():
             'decomp_diff_mask_hex,wram_outside_scratch_stack,vram_raw_words,vram_outside_prior_stack_dma,'
             'sram,cgram,oam,prior_scratch_written_hex,prior_scratch_read_early_hex\n'
             + '\n'.join(graphics_rows) + '\n')
-        print('204 cold-start checkpoints passed (96 new graphics/tilemap checkpoints); not boot-to-gameplay')
+        print('204 prior cold-start checkpoints and 88 save checkpoints passed; 44 additional continuous boot scenarios; not boot-to-gameplay')
 
 
 if __name__ == '__main__':

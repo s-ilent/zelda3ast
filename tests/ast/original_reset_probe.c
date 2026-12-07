@@ -70,14 +70,40 @@ void __wrap_snes_cpuWrite(Snes *sn, uint32_t adr, uint8_t value) {
   __real_snes_cpuWrite(sn, adr, value);
 }
 
-// Cold reset only. No WRAM/SRAM fixture, reference copy or PC assignment.
+// Reference cartridge save window, as audited by original_world_prefix_probe.
+uint8_t __real_cart_read(Cart *, uint8_t, uint16_t);
+void __real_cart_write(Cart *, uint8_t, uint16_t, uint8_t);
+uint8_t __wrap_cart_read(Cart *c, uint8_t bank, uint16_t addr) {
+  if (bank >= 0x10 && bank <= 0x12 && addr >= 0x5000 && addr < 0x6000)
+    return c->ram[(bank - 0x10) * 0x1000 + addr - 0x5000];
+  return __real_cart_read(c, bank, addr);
+}
+void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
+  if (bank >= 0x10 && bank <= 0x12 && addr >= 0x5000 && addr < 0x6000) {
+    c->ram[(bank - 0x10) * 0x1000 + addr - 0x5000] = v;
+    return;
+  }
+  __real_cart_write(c, bank, addr, v);
+}
+
+// Cold reset only. Optional raw persistent SRAM; no WRAM fixture or PC assignment.
 // The optional continuation uses the explicitly modeled modem above.
 int main(int argc, char **argv) {
-  assert(argc >= 5 && argc <= 8);
+  assert((argc >= 5 && argc <= 8) || argc == 12);
+  bool save = argc == 12;
+  unsigned identity = save ? atoi(argv[8]) : 0, avatar = save ? atoi(argv[9]) : 0;
+  uint8 initial_sram[0x4000] = {0};
+  if (save && strcmp(argv[10], "fresh")) {
+    size_t len; uint8 *b = ReadWholeFile(argv[10], &len);
+    assert(b && len == sizeof(initial_sram));
+    memcpy(initial_sram, b, len); free(b);
+  }
   bool extend = argc >= 6;
   bool first_nmi = argc >= 7;
-  bool first_main = argc == 8;
+  bool first_main = argc >= 8;
   assert(!first_main || !strcmp(argv[7], "main"));
+  assert(ZeldaAstBootSaveNmi(0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootSaveMain() == kAstBootInvalidPhase);
   assert(ZeldaAstBootGraphicsNmi(0) == kAstBootInvalidPhase);
   assert(ZeldaAstBootGraphicsMain() == kAstBootInvalidPhase);
   assert(ZeldaAstBootSecondMain() == kAstBootInvalidPhase);
@@ -108,10 +134,20 @@ int main(int argc, char **argv) {
   assert(ZeldaAstOriginalCampaign() && !g_zenv.ast_reference_seeded);
   assert(ZeldaAstBeginOriginalBoot(original, os, supplement, ss, week) == kAstBootAlreadyInitialized);
 
+  if (save) {
+    assert(ZeldaAstBootSetPersistentInput(initial_sram, sizeof(initial_sram)-1, identity, avatar) == kAstBootInvalidInput);
+    assert(ZeldaAstBootSetPersistentInput(initial_sram, sizeof(initial_sram), 0, avatar) == kAstBootInvalidInput);
+    assert(ZeldaAstBootSetPersistentInput(initial_sram, sizeof(initial_sram), identity, 2) == kAstBootInvalidInput);
+    bool fresh = !strcmp(argv[10], "fresh");
+    assert(ZeldaAstBootSetPersistentInput(fresh ? NULL : initial_sram, fresh ? 0 : sizeof(initial_sram), identity, avatar) == kAstBootNeedsBsxDetection);
+    assert(ZeldaAstBootSetPersistentInput(NULL, 0, identity, avatar) == kAstBootInvalidPhase);
+    initial_sram[0x2416] = identity; initial_sram[0x2417] = 0; initial_sram[0x1c] = avatar;
+  }
   uint8 ref_ram[0x20000];
   Snes *sn = snes_init(ref_ram);
   cart_load(sn->cart, 1, original, os, 0x4000);
   snes_reset(sn, true);
+  if (save) memcpy(sn->cart->ram, initial_sram, sizeof(initial_sram));
   Cpu *c = sn->cpu;
   assert(c->k == 0 && c->pc == 0xffa5);
   unsigned steps = 0;
@@ -420,6 +456,65 @@ int main(int argc, char **argv) {
                  week,argv[5],input,stage,n,c->k,c->pc,minsp,raw,dp,decomp,stage == 5 ? 0 : initial_vraw,
                  scratch_written & previous_scratch);
           previous_scratch = dp | (decomp << 16);
+        }
+        if (save) {
+          for (unsigned phase = 0; phase < 2; phase++) {
+            scratch_written = scratch_read_early = 0;
+            if (!phase) {
+              assert(ZeldaAstBootSaveMain() == kAstBootInvalidPhase);
+              assert(ZeldaAstBootSaveNmi(input) == kAstBootNeedsSaveMain);
+              assert(ZeldaAstBootSaveNmi(input) == kAstBootInvalidPhase);
+              sn->portAutoRead[0] = reversed;
+              c->nmiWanted = true;
+            } else {
+              assert(ZeldaAstBootSaveMain() == kAstBootNeedsWorldNmi);
+              assert(ZeldaAstBootSaveMain() == kAstBootInvalidPhase);
+            }
+            n = 0; minsp = c->sp;
+            do {
+              assert(++n < 2000000);
+              cpu_runOpcode(c);
+              while (sn->dma->dmaBusy) dma_doDma(sn->dma);
+              if (c->sp < minsp) minsp = c->sp;
+            } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
+            unsigned dp = 0, decomp = 0, outside = 0;
+            raw = 0;
+            for (unsigned j = 0; j < 0x20000; j++) if (ref_ram[j] != g_ram[j]) {
+              raw++;
+              if (j < 16) dp |= 1u << j;
+              else if (j >= 0xc8 && j <= 0xcd) decomp |= 1u << (j - 0xc8);
+              else if (j <= 0x1ee || j > 0x1ff) { outside++; fprintf(stderr,"WRAM %05x %02x %02x\n",j,g_ram[j],ref_ram[j]); }
+            }
+            unsigned sr = 0;
+            for(unsigned j=0;j<0x4000;j++) if(g_zenv.sram[j]!=sn->cart->ram[j]) { if(sr<40)fprintf(stderr,"SRAM %04x %02x %02x\n",j,g_zenv.sram[j],sn->cart->ram[j]); sr++; }
+            assert(minsp == (phase ? 0x1f0 : 0x1ee));
+            assert(dp == (phase ? 0xf5fc : 0x14f4));
+            assert(decomp == (phase ? (week == 1 ? 0x2c : 0x2d) : 0x20));
+            assert(!outside && !sr && !(scratch_read_early & previous_scratch));
+            assert((scratch_written & previous_scratch) == (phase ? 0x2010f4 : input ? 3 : 1));
+            assert(ref_ram[0x10] == phase && ref_ram[0x11] == (phase ? 0 : 2) && ref_ram[0xb0] == 6);
+            assert(nmi_boolean == !phase && ref_ram[0x12] == !phase);
+            assert(!g_zenv.ast_reference_seeded && !g_zenv.ast_intro_presentation_pending && !g_zenv.ast_intro_save_pending);
+            if (phase) {
+              uint8 *s = g_zenv.sram;
+              unsigned checksum = 0;
+              for (unsigned j = 0; j < 0x3000; j++) checksum += s[j];
+              assert((uint16)checksum == (s[4] | s[5] << 8));
+              assert((uint16)(checksum ^ 0xffff) == (s[2] | s[3] << 8));
+              assert(s[0x240e] == (week - 1) * 2 && !s[0x240f]);
+              assert(s[0x2416] == identity && !s[0x2417] && s[0x1c] == avatar);
+              assert(s[0x23e3] == 0xaa && s[0x23e4] == 0x55);
+              assert(!memcmp(g_ram + 0xf000, s + 0x2000, 0x500));
+            }
+            printf("%u,%s,%04x,%u,%u,%u,%u,%02x%04x,%04x,%u,%04x,%02x,0,0,0,0,0,%06x,000000\n",
+                   week,argv[5],input,identity,avatar,phase,n,c->k,c->pc,minsp,raw,dp,decomp,scratch_written & previous_scratch);
+            assert(!memcmp(sn->ppu->vram, g_zenv.vram, sizeof(sn->ppu->vram)));
+            assert(!memcmp(sn->ppu->cgram, g_zenv.ppu->cgram, sizeof(sn->ppu->cgram)));
+            assert(!memcmp(sn->ppu->oam, g_zenv.ppu->oam, sizeof(sn->ppu->oam)));
+            previous_scratch = dp | (decomp << 16);
+          }
+          FILE *f = fopen(argv[11], "wb"); assert(f);
+          assert(fwrite(g_zenv.sram,1,0x4000,f)==0x4000); assert(!fclose(f));
         }
       }
     }

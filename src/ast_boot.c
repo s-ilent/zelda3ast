@@ -9,7 +9,7 @@
 
 static unsigned boot_week;
 static unsigned graphics_step;
-static bool graphics_needs_nmi;
+static bool graphics_needs_nmi, save_needs_main, persistent_input_ready;
 static bool needs_detection, needs_first_nmi, needs_first_main, needs_second_nmi, needs_second_main, needs_third_nmi, needs_third_main;
 
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
@@ -169,4 +169,42 @@ AstBootResult ZeldaAstBootGraphicsMain(void) {
   ZeldaAstBootRunGraphicsMain(graphics_step++);
   graphics_needs_nmi = true;
   return graphics_step == 6 ? kAstBootNeedsSaveNmi : kAstBootNeedsGraphicsNmi;
+}
+
+// Persistent cartridge inputs are supplied before any startup frame. Do not
+// write the working WRAM save or fabricate broadcast identity/time bytes.
+AstBootResult ZeldaAstBootSetPersistentInput(const uint8 *sram, size_t size,
+                                             unsigned identity, unsigned avatar) {
+  if (!needs_detection || persistent_input_ready || !ZeldaAstOriginalCampaign())
+    return kAstBootInvalidPhase;
+  if (identity < 1 || identity > 7 || avatar > 1 ||
+      (sram ? size != 0x4000 : size != 0))
+    return kAstBootInvalidInput;
+  if (sram) memcpy(g_zenv.sram, sram, size);
+  g_zenv.sram[0x2416] = identity;
+  g_zenv.sram[0x2417] = 0;
+  g_zenv.sram[0x1c] = avatar;
+  persistent_input_ready = true;
+  return kAstBootNeedsBsxDetection;
+}
+
+AstBootResult ZeldaAstBootSaveNmi(uint16 input) {
+  if (!persistent_input_ready || graphics_step != 6 || !graphics_needs_nmi || !ZeldaAstOriginalCampaign())
+    return kAstBootInvalidPhase;
+  if (nmi_boolean || !nmi_disable_core_updates || main_module_index || submodule_index != 2 || subsubmodule_index != 6)
+    abort();
+  graphics_needs_nmi = false;
+  Interrupt_NMI(input);
+  g_ram[0] = joypad1L_last;
+  g_ram[1] = joypad1H_last;
+  save_needs_main = true;
+  return kAstBootNeedsSaveMain;
+}
+
+AstBootResult ZeldaAstBootSaveMain(void) {
+  if (!save_needs_main || !ZeldaAstOriginalCampaign())
+    return kAstBootInvalidPhase;
+  save_needs_main = false;
+  ZeldaAstBootRunSaveMain();
+  return kAstBootNeedsWorldNmi;
 }

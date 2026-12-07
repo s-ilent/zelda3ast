@@ -80,6 +80,7 @@ void ZeldaAstBootRunFirstMain(void);
 void ZeldaAstBootRunSecondMain(void);
 void ZeldaAstBootRunThirdMain(void);
 void ZeldaAstBootRunGraphicsMain(unsigned step);
+void ZeldaAstBootRunSaveMain(void);
 bool ZeldaRunFrame(int input_state);
 void LoadSongBank(const uint8 *p);
 void ZeldaApuLock();

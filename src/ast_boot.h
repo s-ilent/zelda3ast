@@ -22,6 +22,8 @@ typedef enum AstBootResult {
   kAstBootNeedsGraphicsMain,
   kAstBootNeedsGraphicsNmi,
   kAstBootNeedsSaveNmi,
+  kAstBootNeedsSaveMain,
+  kAstBootNeedsWorldNmi,
 } AstBootResult;
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -46,4 +48,10 @@ AstBootResult ZeldaAstBootThirdMain(void);
 // Repeat NMI/main for the three remaining graphics initialization stages.
 AstBootResult ZeldaAstBootGraphicsNmi(uint16 input);
 AstBootResult ZeldaAstBootGraphicsMain(void);
+// Optional raw 16 KiB cartridge SRAM, plus explicit original platform inputs.
+// NULL/0 selects fresh SRAM. Call once before Continue; no WRAM seed.
+AstBootResult ZeldaAstBootSetPersistentInput(const uint8 *sram, size_t size,
+                                             unsigned identity, unsigned avatar);
+AstBootResult ZeldaAstBootSaveNmi(uint16 input);
+AstBootResult ZeldaAstBootSaveMain(void);
 #endif
