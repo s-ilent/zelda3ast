@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as tmp:
     objs=[]
     for i,unit in enumerate(units):
         obj=t/f'unit{i}.o';run(common+['-c',unit,'-o',str(obj)],cwd=src);objs.append(str(obj))
-    for name in ('original_overworld_properties_probe','original_overworld_exit_probe','compare_probe'):
-        run(common+[str(here/(name+'.c'))]+objs+['-Wl,--gc-sections','-lm']+(['-Wl,--wrap=cart_read,--wrap=cart_write'] if name!='compare_probe' else [])+['-o',str(t/name)],cwd=src)
-    print('compiled three focused probes',flush=True)
-    rooms=[];routine=[];prefix=[]
+    for name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','compare_probe'):
+        run(common+[str(here/(name+'.c'))]+objs+['-Wl,--gc-sections','-lm']+(['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
+    print('compiled four focused probes',flush=True)
+    rooms=[];routine=[];prefix=[];maps=[]
     prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
     for w in range(5):
         orig=t/f'original{w}.bs' if w else src/'zelda3.sfc'
@@ -53,6 +53,12 @@ with tempfile.TemporaryDirectory() as tmp:
         rows=list(csv.DictReader(r.stdout.splitlines()));assert len(rows)==(248 if w else 304)
         assert all(all(x[k]=='0' for k in ('wram_outside_stack','vram','cgram','oam')) for x in rows);routine.extend(rows)
         if not w:continue
+        r=run([str(t/'original_overworld_map_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=120)
+        mr=list(csv.DictReader(r.stdout.splitlines()))
+        assert len(mr)==422
+        assert {stage:sum(x['stage']==stage for x in mr) for stage in ('one','four','tilemap','upload')}=={'one':128,'four':98,'tilemap':98,'upload':98}
+        assert all(all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in mr)
+        maps.extend(mr)
         r=run([str(t/'original_overworld_properties_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
         rows=list(csv.DictReader(r.stdout.splitlines()));assert len(rows)=={1:4683,2:3920,3:3605,4:1515}[w]
         assert all(all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) and x['native_x']==x['reference_x'] and x['native_y']==x['reference_y'] and x['ref_pc']=='808088' for x in rows)
@@ -63,6 +69,7 @@ with tempfile.TemporaryDirectory() as tmp:
         pr=[dict(zip(prefix_keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_FINAL,')];assert len(pr)==7 and all(all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in pr);prefix.extend(pr)
         print('week',w,'frames',len(rows),'outdoor-property cases',len(pr),flush=True)
     write_rows(out/'original-room-exit-comparison.csv',rooms);write_rows(out/'original-overworld-exit-comparison.csv',routine);write_rows(out/'original-overworld-properties-comparison.csv',prefix)
+    write_rows(out/'original-overworld-map-comparison.csv',maps)
     control={r['test']:r['control_sha256'] for r in csv.DictReader((here/'ast81-regression.csv').open())}
     reg=[];env=dict(os.environ);env.pop('AST53_US_COMPARE',None);env.pop('AST61_FIXTURE',None);env.pop('AST53_DETAIL',None)
     def check(name,data):
@@ -82,4 +89,4 @@ with tempfile.TemporaryDirectory() as tmp:
             data=run([str(t/'compare_probe'),str(p),str(assets),'post-logo'],capture_output=True,env=e,timeout=90).stdout
             check(f'smoke-{w}-{f}.csv',data)
     write_rows(out/'ast83-regression.csv',reg)
-    print('all focused tests passed',len(rooms),len(routine),len(prefix),len(reg),flush=True)
+    print('all focused tests passed',len(rooms),len(routine),len(prefix),len(reg),len(maps),flush=True)
