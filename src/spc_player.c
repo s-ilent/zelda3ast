@@ -1149,7 +1149,9 @@ static void Spc_Loop_Part1(SpcPlayer *p) {
   p->key_OFF = p->key_ON = 0;
 }
 
-static void Spc_Loop_Part2(SpcPlayer *p, uint8 ticks) {
+// Advance the SFX and music accumulators. Keep the music command boundary
+// separate so a synchronous bank transfer can be verified there.
+static bool Spc_Loop_AdvanceTimers(SpcPlayer *p, uint8 ticks) {
   int t = p->sfx_timer_accum + (uint8)(ticks * 0x38);
   p->sfx_timer_accum = t;
   if (t >= 256) {
@@ -1172,7 +1174,11 @@ static void Spc_Loop_Part2(SpcPlayer *p, uint8 ticks) {
 
   t = p->main_tempo_accum + (uint8)(ticks * HIBYTE(p->tempo));
   p->main_tempo_accum = t;
-  if (t >= 256) {
+  return t >= 256;
+}
+
+static void Spc_Loop_Part2(SpcPlayer *p, uint8 ticks) {
+  if (Spc_Loop_AdvanceTimers(p, ticks)) {
     Port0_HandleMusic(p);
     ReadPortFromSnes(p, 0);
   } else if (p->port_to_snes[0]) {

@@ -11,6 +11,7 @@ static SpcPlayer *native;
 static DspRegWriteHistory hist;
 static unsigned instructions, compares, dsp_writes, volume_writes;
 static unsigned song, tick, bank_kind, variant;
+static bool batched;
 static AstDungeonSpcBank dungeon;
 
 static void Init(void) {
@@ -53,12 +54,13 @@ static void CheckByte(unsigned a) {
 
 static void Step(void) {
   apu->hist.count = hist.count = 0;
-  apu->timer[0].counter = 1;
+  unsigned ticks = batched ? 1 + (tick*7 + song*3 + variant) % 15 : 1;
+  apu->timer[0].counter = ticks;
   unsigned n = 0;
   do { spc_runOpcode(apu->spc); n++; } while (apu->spc->pc != 0x0873 && n < 100000);
   assert(n < 100000);
   instructions += n;
-  Spc_Loop_Part2(native, 1);
+  Spc_Loop_Part2(native, ticks);
   Spc_Loop_Part1(native);
   SpcPlayer_CopyVariablesToRam(native);
   assert(apu->hist.count < 256 && hist.count < 256);
@@ -96,7 +98,8 @@ static void Step(void) {
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 2);
+  assert(argc == 2 || (argc == 3 && !strcmp(argv[2], "batched")));
+  batched = argc == 3;
   FILE *f = fopen(argv[1], "rb");
   assert(f && fread(rom, 1, sizeof(rom), f) == sizeof(rom) && fgetc(f) == EOF);
   fclose(f);
@@ -113,7 +116,7 @@ int main(int argc, char **argv) {
     Init();
     assert(WORD(apu->ram[0xd000 + 2*(song-1)]) != 0);
     apu->inPorts[0]=native->input_ports[0]=song;
-    for(tick=0;tick<4096;tick++) {
+    for(tick=0;tick<(batched ? 1024 : 4096);tick++) {
       if (variant) {
         if (tick%97==31) apu->inPorts[2]=native->input_ports[2]=1+((tick+song)%63)|((tick/97)%4<<6);
         if (tick%151==71) apu->inPorts[3]=native->input_ports[3]=1+((tick+song*3)%63)|((tick/151)%4<<6);
@@ -128,7 +131,7 @@ int main(int argc, char **argv) {
       Step();
     }
   }
-  assert(compares == 344064);
+  assert(compares == (batched ? 86016 : 344064));
   SpcPlayer_CopyVariablesFromRam(native);
   assert(native->original_ast); // same-instance snapshot restore retains mode
   SpcPlayer_Initialize(native);
@@ -136,5 +139,5 @@ int main(int argc, char **argv) {
   apu_free(apu);
   dsp_free(native->dsp);
   free(native);
-  printf("comparisons=%u instructions=%u dsp_writes=%u volume_writes=%u\n", compares, instructions, dsp_writes, volume_writes);
+  printf("%s comparisons=%u instructions=%u dsp_writes=%u volume_writes=%u\n", batched ? "batched" : "single", compares, instructions, dsp_writes, volume_writes);
 }

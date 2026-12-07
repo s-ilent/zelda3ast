@@ -25,5 +25,6 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus / 'AST-PC-Corp
         assert hashlib.sha256(rom).hexdigest() == hashes[f'original_w{w}']
         p = t / 'original.bs'
         p.write_bytes(rom)
-        r = subprocess.run([str(exe), str(p)], check=True, capture_output=True, text=True, timeout=120)
-        print('week', w, r.stdout, end='', flush=True)
+        for mode in ([], ['batched']):
+            r = subprocess.run([str(exe), str(p), *mode], check=True, capture_output=True, text=True, timeout=120)
+            print('week', w, r.stdout, end='', flush=True)
