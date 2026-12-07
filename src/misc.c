@@ -393,10 +393,15 @@ void Module_MainRouting() {  // 8080b5
     return;
   }
   // Original scripted doorway walk-out, bounded to the verified Week 1/2 exits.
-  // The final step changes submodule to 0 within this call; ordinary control
-  // is still guarded on the next frame.
-  if (ZeldaAstOriginalCampaign() && module == 9 && submodule_index == 10 && !subsubmodule_index &&
-      !player_is_indoors && ow_countdown_transition && ow_countdown_transition <= 16 && !g_ram[0xf3ce] &&
+  // Permit the verified ordinary D-pad-only ground path after the walk-out.
+  // Other states, actions, actors and new screens retain their guards.
+  if (ZeldaAstOriginalCampaign() && module == 9 && (submodule_index == 10 || submodule_index == 0) && !subsubmodule_index &&
+      !player_is_indoors && !g_ram[0xf3ce] &&
+      (submodule_index == 10 ? ow_countdown_transition && ow_countdown_transition <= 16 :
+        !ow_countdown_transition && link_player_handler_state == kPlayerState_Ground && !link_auxiliary_state &&
+        !link_give_damage && !link_cape_mode && !link_is_running && !link_item_in_hand &&
+        !link_state_bits && !link_position_mode && !flag_custom_spell_anim_active &&
+        !flag_is_link_immobilized && !trigger_special_entrance && !(joypad1H_last & 0xf0) && !joypad1L_last) &&
       ((dungeon_room_index == 0x61 && overworld_screen_index == 0x1e) ||
        (dungeon_room_index == 0x4e && overworld_screen_index == 0x18)) &&
       sprite_state[15] == 9 && sprite_type[15] == 0x6c &&

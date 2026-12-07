@@ -213,7 +213,11 @@ int main(int argc, char **argv) {
 #ifdef AST90_IRIS
     assert(week <= 2);
 #ifdef AST91_WALKOUT
+#ifdef AST92_MOVEMENT
+    const unsigned load_frames = week == 1 ? 199 : 161;
+#else
     const unsigned load_frames = 37;
+#endif
 #else
     const unsigned load_frames = 21;
 #endif
@@ -223,23 +227,43 @@ int main(int argc, char **argv) {
     for(unsigned lf=0;lf<load_frames;lf++) {
       assert(lf < 3 ? ZeldaGetMainModule()==8 && submodule_index==lf :
                       lf < 21 ? ZeldaGetMainModule()==16 && submodule_index==(lf==3?0:1) :
-                      ZeldaGetMainModule()==9 && submodule_index==10);
+                      ZeldaGetMainModule()==9 && submodule_index==(lf<37?10:0));
       c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
-      sn->portAutoRead[0]=0; unsigned fs=0;
+      uint16 input=0;
+#ifdef AST92_MOVEMENT
+      // One idle frame, 20 each down/right/up/left, then diagonal legs.
+      // Week 2 stops after the original $1D actor is loaded, before active AI.
+      input=lf<38?0:lf<58?0x0020:lf<78?0x0080:lf<98?0x0010:lf<118?0x0040:
+            lf<138?0x0090:lf<158?0x00a0:lf<178?0x0060:lf<198?0x0050:0;
+      uint16 prevx=link_x_coord, prevy=link_y_coord;
+      uint16 prevsx=BG2HOFS_copy2, prevsy=BG2VOFS_copy2;
+      uint8 applied=joypad1H_last & 15;
+#endif
+      uint16 reversed=0; for(int b=0;b<12;b++) if(input&(1<<b)) reversed|=1<<(15-b);
+      sn->portAutoRead[0]=reversed; unsigned fs=0;
       while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
         assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
       }
+#ifdef AST92_MOVEMENT
+      uint8 stripe=ref_ram[0x17]==3;
+#endif
       c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
       ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
       while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
         assert(++fs<5000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
       }
-      ZeldaRunFrameInternal(0,1);
+      ZeldaRunFrameInternal(input,1);
       char stage[16];
       if(lf<3) snprintf(stage,sizeof(stage),"frame%u",lf);
       else if(lf<21) snprintf(stage,sizeof(stage),"iris%u",lf-3);
-      else snprintf(stage,sizeof(stage),"walk%u",lf-21);
+      else if(lf<37) snprintf(stage,sizeof(stage),"walk%u",lf-21);
+      else snprintf(stage,sizeof(stage),"free%u",lf-37);
       if(!CheckOpening(sn,minsp,week,id,stage,fs))return 1;
+#ifdef AST92_MOVEMENT
+      if(lf>=37) fprintf(stderr,"OW_MOVE,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+          week,id,lf-37,input,applied,prevx,prevy,link_x_coord,link_y_coord,
+          prevsx,prevsy,BG2HOFS_copy2,BG2VOFS_copy2,stripe);
+#endif
       if(!lf)assert(!flag_which_music_type && !ref_ram[0x136] && !memcmp(g_zenv.player->ram+0x36d0,sn->apu->ram+0x36d0,45) && !memcmp(sn->apu->ram+0x36d0,orig+0xd1efd+4,45));
     }
 #ifdef AST90_IRIS

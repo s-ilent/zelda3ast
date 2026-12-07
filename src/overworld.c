@@ -2786,6 +2786,9 @@ uint16 *CheckForNewlyLoadedMapAreas_East(uint16 *dst) {  // 82f37f
 }
 
 uint16 *BufferAndBuildMap16Stripes_X(uint16 *dst) {  // 82f3b9
+  // Original $82:E830 / E8FA initializes its word counter at $03,
+  // clearing $04; the preceding long pointer store clears $05.
+  if (ZeldaAstOriginalCampaign()) WORD(g_ram[4]) = 0;
   uint16 pos = map16_load_src_off - kOverworld_DrawStrip_Tab[overworld_screen_trans_dir_bits2 >> 1 & 1];
   int d = map16_load_var2;
   uint16 *tmp = dung_replacement_tile_state;
@@ -2822,6 +2825,9 @@ uint16 *BufferAndBuildMap16Stripes_X(uint16 *dst) {  // 82f3b9
 }
 
 uint16 *BufferAndBuildMap16Stripes_Y(uint16 *dst) {  // 82f482
+  // Original $82:E830 / E8FA initializes its word counter at $03,
+  // clearing $04; the preceding long pointer store clears $05.
+  if (ZeldaAstOriginalCampaign()) WORD(g_ram[4]) = 0;
   uint16 pos = map16_load_src_off - kOverworld_DrawStrip_Tab[1 + (overworld_screen_trans_dir_bits2 >> 2 & 1)];
   int d = map16_load_dst_off;
   uint16 *tmp = dung_replacement_tile_state;
