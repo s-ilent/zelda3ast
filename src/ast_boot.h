@@ -11,8 +11,19 @@ typedef enum AstBootResult {
   kAstBootAlreadyInitialized,
   kAstBootConfigurationFailed,
   kAstBootNeedsBsxDetection,
+  kAstBootInvalidPhase,
+  kAstBootNeedsFirstNmi,
 } AstBootResult;
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
                                        unsigned week);
+// A bounded boot input, not a broadcast event provider. The idle profile has
+// working BS-X test/channel registers but no available clock packet. The
+// unavailable profile takes the original hardware-detection failure branch.
+typedef enum AstBootModem {
+  kAstBootModemIdle,
+  kAstBootModemUnavailable,
+} AstBootModem;
+// Continue exactly once after a successful Begin; do not dispatch frames yet.
+AstBootResult ZeldaAstContinueOriginalBoot(AstBootModem modem);
 #endif

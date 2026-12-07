@@ -57,21 +57,33 @@ def main():
         subprocess.run(['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.',
                         '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT',
                         str(here / 'original_reset_probe.c'), *units,
-                        '-Wl,--gc-sections', '-lm', '-o', str(exe)], cwd=src, check=True)
+                        '-Wl,--gc-sections,--wrap=snes_cpuRead,--wrap=snes_cpuWrite', '-lm', '-o', str(exe)], cwd=src, check=True)
         rows = []
+        nmi_rows = []
         for w in range(1, 5):
-            row = subprocess.check_output([str(exe), str(t / f'original{w}.rom'),
-                                           str(t / f'supplement{w}.rom'),
-                                           str(src / 'zelda3_assets.dat'), str(w)],
-                                          text=True, timeout=30).strip()
+            args = [str(exe), str(t / f'original{w}.rom'),
+                    str(t / f'supplement{w}.rom'), str(src / 'zelda3_assets.dat'), str(w)]
             expected = f'{w},29,808b6f,01f8,7,0,0,0,0,0,needs-bsx-detection'
+            row = subprocess.check_output(args, text=True, timeout=30).strip()
             if row != expected:
                 raise RuntimeError(f'week {w}: unexpected reset result: {row}')
             rows.append(row)
+            for modem, steps, state in [('idle', 5744, '0,0e19,00,00'),
+                                         ('unavailable', 5716, '1,ffff,12,05')]:
+                actual = subprocess.check_output(args + [modem], text=True, timeout=30).splitlines()
+                nmi = (f'{w},{steps},808088,01ff,2,0,0,0,0,0,{modem},{state},'
+                       f'{(w - 1) * 2},needs-first-nmi')
+                if actual != [expected, nmi]:
+                    raise RuntimeError(f'week {w}/{modem}: unexpected startup result: {actual}')
+                nmi_rows.append(nmi)
         (out / 'original-reset-prefix.csv').write_text(
             'week,steps,reference_pc,sp,wram_raw,wram_outside_stack,sram,vram,cgram,oam,status\n'
             + '\n'.join(rows) + '\n')
-        print('4 original cold reset prefixes passed; not boot-to-gameplay')
+        (out / 'original-first-nmi-wait.csv').write_text(
+            'week,steps,reference_pc,sp,wram_raw,wram_outside_stack,sram,vram,cgram,oam,'
+            'modem,unavailable,timeout_hex,hour_hex,minute_hex,episode_index,status\n'
+            + '\n'.join(nmi_rows) + '\n')
+        print('4 original cold reset prefixes and 8 first-NMI wait cases passed; not boot-to-gameplay')
 
 
 if __name__ == '__main__':
