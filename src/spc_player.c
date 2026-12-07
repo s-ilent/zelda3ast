@@ -1274,11 +1274,40 @@ bool SpcPlayer_ExtractAstOverworldBank(const uint8 *rom, size_t size,
   return true;
 }
 
-void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data) {
-  Dsp_Write(p, EVOLL, 0);
-  Dsp_Write(p, EVOLR, 0);
-  Dsp_Write(p, KOF, 0xff);
+// The original cold-start upload at $80:894D installs nine blocks and
+// starts the driver at $0800. Read the actual ROM, including the modified
+// sound-effect data, rather than substitute the US ALTTP generated bank.
+bool SpcPlayer_ExtractAstStartupBank(const uint8 *rom, size_t size, AstStartupSpcBank *bank) {
+  if (!rom || !bank || size != 0x100000) return false;
+  const uint8 *routine = rom + 0x094d;
+  if (routine[0] != 0xa9 || routine[2] != 0x85 || routine[3] != 0 ||
+      routine[4] != 0xa9 || routine[6] != 0x85 || routine[7] != 1 ||
+      routine[8] != 0xa9 || routine[10] != 0x85 || routine[11] != 2 ||
+      routine[12] != 0x78 || routine[13] != 0x20 ||
+      routine[14] != 0xd4 || routine[15] != 0x88 ||
+      routine[16] != 0x58 || routine[17] != 0x60) return false;
+  unsigned address = routine[1] | routine[5] << 8 | routine[9] << 16;
+  if (address != 0x998000) return false;
+  size_t offset = ((address >> 16) & 127) * 32768u + (address & 32767);
+  if (offset + sizeof(bank->stream) > size) return false;
+  const uint8 *data = rom + offset, *p = data;
+  static const uint16 shape[][2] = {
+    {0x70,0x3c00}, {0x7aa0,0x4000}, {0xae,0x3d00}, {0xfa5,0x0800},
+    {0x1090,0x17c0}, {0xe1,0x3e00}, {0x20c,0x2880}, {0x2dae,0xd000},
+    {0x688,0x2b00}, {0,0x0800},
+  };
+  for (unsigned i = 0; i < countof(shape); i++) {
+    if ((size_t)(p - data) + 4 + shape[i][0] > sizeof(bank->stream) ||
+        (p[0] | p[1] << 8) != shape[i][0] || (p[2] | p[3] << 8) != shape[i][1])
+      return false;
+    p += 4 + shape[i][0];
+  }
+  if ((size_t)(p - data) != sizeof(bank->stream)) return false;
+  memcpy(bank->stream, data, sizeof(bank->stream));
+  return true;
+}
 
+static void CopyUploadBlocks(SpcPlayer *p, const uint8_t *data) {
   for (;;) {
     int numbytes = data[0] | data[1] << 8;
     if (numbytes == 0)
@@ -1289,6 +1318,24 @@ void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data) {
       p->ram[target++ & 0xffff] = *data++;
     } while (--numbytes);
   }
+}
+
+void SpcPlayer_InitializeAst(SpcPlayer *p, const AstStartupSpcBank *bank) {
+  // The IPL transfer happens before original driver reset. Native reset
+  // zeroes all RAM; install the verified nonoverlapping data blocks after
+  // reset without the runtime upload's extra DSP writes or state clearing.
+  SpcPlayer_Initialize(p);
+  CopyUploadBlocks(p, bank->stream);
+  // The original reset advances its initially zero LFSR once at $0868.
+  p->lfsr_value = 0x0080;
+}
+
+void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data) {
+  Dsp_Write(p, EVOLL, 0);
+  Dsp_Write(p, EVOLR, 0);
+  Dsp_Write(p, KOF, 0xff);
+
+  CopyUploadBlocks(p, data);
   p->pause_music_ctr = 0;
   p->port_to_snes[0] = 0;
   p->port1_active = 0;

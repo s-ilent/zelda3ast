@@ -536,11 +536,24 @@ void ZeldaEnableMsu(uint8 enable) {
 }
 
 static AstOverworldSpcBank ast_overworld_spc_bank;
+static AstStartupSpcBank ast_startup_spc_bank;
 static bool ast_overworld_spc_ready;
 
 bool ZeldaConfigureAstOverworldSpc(const uint8 *rom, size_t size) {
-  ast_overworld_spc_ready = SpcPlayer_ExtractAstOverworldBank(rom, size, &ast_overworld_spc_bank);
+  ast_overworld_spc_ready = SpcPlayer_ExtractAstOverworldBank(rom, size, &ast_overworld_spc_bank) &&
+                           SpcPlayer_ExtractAstStartupBank(rom, size, &ast_startup_spc_bank);
   return ast_overworld_spc_ready;
+}
+
+// Independent boot owner calls this exactly at the original startup upload.
+// Never implicitly reset audio while configuring or loading a saved state.
+void ZeldaAstInitializeSpc(void) {
+  if (!ZeldaAstOriginalCampaign() || !ast_overworld_spc_ready || !g_zenv.player) abort();
+  ZeldaApuLock();
+  SpcPlayer_InitializeAst(g_zenv.player, &ast_startup_spc_bank);
+  memset(&g_apu_write, 0, sizeof(g_apu_write));
+  ZeldaResetApuQueue();
+  ZeldaApuUnlock();
 }
 
 void ZeldaAstFinishOverworldSpc(void) {

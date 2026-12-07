@@ -140,6 +140,13 @@ typedef struct SpcPlayer {
 SpcPlayer *SpcPlayer_Create();
 void SpcPlayer_GenerateSamples(SpcPlayer *p);
 void SpcPlayer_Initialize(SpcPlayer *p);
+// Original cold boot upload (nine blocks plus entry word). Extract from an
+// authenticated original ROM; do not use an ALTTP/restoration substitute.
+typedef struct AstStartupSpcBank {
+  uint8 stream[54078];
+} AstStartupSpcBank;
+bool SpcPlayer_ExtractAstStartupBank(const uint8 *rom, size_t size, AstStartupSpcBank *bank);
+void SpcPlayer_InitializeAst(SpcPlayer *p, const AstStartupSpcBank *bank);
 // Exact, structurally checked original AST upload stream (4 + 45 + 4).
 // Caller must authenticate the original ROM revision separately.
 typedef struct AstOverworldSpcBank {
