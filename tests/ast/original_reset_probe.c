@@ -150,11 +150,50 @@ static void PreparePlatformSpc(Snes *target, uint8 *original, size_t size) {
   snes_free(platform);
 }
 
+// Isolated operation-selection test. Run the actual $89:A215 hook until
+// it either returns or calls the unported spawn routine. No spawn/RNG stub.
+static int CheckInventoryBeePredicate(const char *path, unsigned week) {
+  size_t size; uint8 *rom = ReadWholeFile(path, &size);
+  assert(rom && size == 0x100000 && week >= 1 && week <= 4);
+  uint8 ref[0x20000]; Snes *sn = snes_init(ref);
+  cart_load(sn->cart, 1, rom, size, 0x4000);
+  unsigned cases = 0, required = 0;
+  for (unsigned module = 0; module < 2; module++)
+  for (unsigned sword = 0; sword < 2; sword++)
+  for (unsigned event = 0; event < 2; event++)
+  for (unsigned bottles = 0; bottles < 16; bottles++)
+  for (unsigned actor = 0; actor < 5; actor++)
+  for (unsigned slot = 0; slot < 16; slot += 15) {
+    snes_reset(sn, true); memset(g_ram, 0, 0x20000);
+    g_ram[0x10] = ref[0x10] = module ? 0x17 : 3;
+    g_ram[0x2b2] = ref[0x2b2] = (week-1)*2;
+    g_ram[0xf359] = ref[0xf359] = sword;
+    g_ram[0x1e0a] = ref[0x1e0a] = event;
+    for(unsigned j=0;j<4;j++)g_ram[0xf35c+j]=ref[0xf35c+j]=(bottles&(1u<<j))?8:0;
+    sprite_state[slot] = ref[0xdd0+slot] = actor >= 2 ? 9 : 0;
+    sprite_type[slot] = ref[0xe20+slot] = actor == 2 ? 0x79 : 0xb2;
+    sprite_head_dir[slot] = ref[0xeb0+slot] = actor == 1 || actor == 2 || actor == 4;
+    Cpu *c=sn->cpu; c->k=0x89; c->pc=0xa215; c->db=0x86; c->e=false;
+    c->mf=c->xf=c->i=true; c->sp=0x1ff;
+    unsigned steps=0;
+    while(c->pc!=0xa25c && c->pc!=0xa267) {assert(++steps<1000 && c->k==0x89); cpu_runOpcode(c);}
+    bool spawn = c->pc==0xa25c;
+    assert(spawn==Sprite_AstNeedsInventoryBee());
+    assert(!memcmp(ref,g_ram,0x20000));
+    required+=spawn; cases++;
+  }
+  printf("bee-predicate,%u,%u,%u\n",week,cases,required);
+  snes_free(sn);free(rom);return 0;
+}
+
 // Cold reset only. Optional raw persistent SRAM; no WRAM fixture or PC assignment.
 // The optional continuation uses the explicitly modeled modem above.
 int main(int argc, char **argv) {
-  assert((argc >= 5 && argc <= 8) || argc == 12 || argc == 13 || argc == 14);
-  bool audio = argc == 14;
+  if (argc == 4 && !strcmp(argv[3], "bee-predicate")) return CheckInventoryBeePredicate(argv[1], atoi(argv[2]));
+  assert((argc >= 5 && argc <= 8) || argc == 12 || argc == 13 || argc == 14 || argc == 15);
+  bool opening = argc == 15;
+  assert(!opening || !strcmp(argv[14], "opening"));
+  bool audio = argc >= 14;
   assert(!audio || !strcmp(argv[13], "platform-spc"));
   assert(ZeldaAstBootInitializePlatformSpc() == kAstBootInvalidPhase);
   bool save = argc >= 12;
@@ -771,10 +810,113 @@ int main(int argc, char **argv) {
               assert(!memcmp(sn->ppu->oam, g_zenv.ppu->oam, sizeof(sn->ppu->oam)));
               assert(sn->ppu->forcedBlank && g_zenv.ppu->forcedBlank && sn->ppu->brightness == g_zenv.ppu->brightness);
               assert(ZeldaAstBootGetPhase() == kAstBootNeedsLandingNmi);
-              assert(ZeldaAstBootAdvance(kAstBootNeedsLandingNmi, 0) == kAstBootInvalidPhase);
-              assert(ZeldaAstBootGetPhase() == kAstBootNeedsLandingNmi);
+              assert(ZeldaAstBootAdvance(kAstBootNeedsOpeningMain, 0) == kAstBootInvalidPhase);
               g_zenv.player->reg_write_history = NULL;
               printf("audio,%u,%u,%04x,%u,%04x,%02x,%02x,%u,%u\n",week,n,minsp,raw,dp,decomp,room,stack,audio_writes);
+              if (opening) {
+                // Continue with neutral controller input. No fixture change to
+                // animation timers, clock, player, inventory, actors or CPU PC.
+                // These limits select test coverage, not runtime eligibility.
+                unsigned frames = week == 4 ? 18 : 500;
+                bool bee_boundary = false;
+                uint8 native_low[0x400], reference_low[3][0x400];
+                uint16 native_dma_words[3][0x200], reference_dma_words[3][0x200];
+                unsigned retained = 0, total_steps = 0, total_nmi = 0, total_main = 0;
+                unsigned max_vram = 0, last_vram = 0, scratch_seen[0x100] = {0};
+                unsigned max_raw = 0;
+                static const unsigned lengths[] = {0x400,0x20,0x20};
+                for (unsigned f = 0; f < frames; f++) {
+                  unsigned targets[] = {animated_tile_vram_addr, 0x40b0, 0x41b0};
+                  unsigned sources[] = {animated_tile_data_src,dma_source_addr_9,dma_source_addr_14};
+                  memcpy(native_low,g_ram,sizeof(native_low));
+                  sn->portAutoRead[0] = 0; c->nmiWanted = true;
+                  assert(ZeldaAstBootAdvance(kAstBootNeedsOpeningMain, 0) == kAstBootInvalidPhase);
+                  assert(ZeldaAstBootAdvance(kAstBootNeedsLandingNmi,0)==kAstBootNeedsOpeningMain);
+                  assert(ZeldaAstBootAdvance(kAstBootNeedsLandingNmi,0)==kAstBootInvalidPhase);
+                  for(unsigned phase=0;phase<2;phase++) {
+                    if(phase) {
+                      if (Sprite_AstNeedsInventoryBee()) {
+                        // The original needs an unported inventory bee here.
+                        // Observe the actual operation boundary, not a full
+                        // native frame comparison or fake actor initialization.
+                        n=0;
+                        while(c->k!=0x89 || c->pc!=0xa25c) {
+                          assert(++n<2000000); cpu_runOpcode(c);
+                          while(sn->dma->dmaBusy)dma_doDma(sn->dma);
+                        }
+                        printf("bee-boundary,%u,%u,%02x%04x\n",week,n,c->k,c->pc);
+                        bee_boundary = true;
+                        break;
+                      }
+                      assert(!Sprite_AstNeedsInventoryBee());
+                      assert(ZeldaAstBootAdvance(kAstBootNeedsOpeningMain,0)==kAstBootNeedsLandingNmi);
+                    }
+                    n=0;
+                    unsigned captured=0;
+                    do {
+                      assert(++n<2000000); cpu_runOpcode(c);
+                      while(sn->dma->dmaBusy) {
+                        if (!phase) for(unsigned ch=0;ch<8;ch++) {
+                          DmaChannel *d=&sn->dma->channel[ch];
+                          if(!d->dmaActive)continue;
+                          if(d->aBank==0x7e && !d->aAdr && d->bAdr==0x18 && d->mode==1 && !d->fromB) {
+                            for(unsigned slot=0;slot<3;slot++) if(sn->ppu->vramPointer==targets[slot] && d->size==lengths[slot]) {
+                              assert(!sources[slot] && !(captured&(1u<<slot)));
+                              memcpy(reference_low[slot],ref_ram,lengths[slot]); captured|=1u<<slot;
+                            }
+                          }
+                          break;
+                        }
+                        dma_doDma(sn->dma);
+                      }
+                      if(c->sp<world_minsp)world_minsp=c->sp;
+                    } while(c->k!=0x80||c->pc!=0x8088||c->sp!=0x1ff);
+                    total_steps+=n;
+                    if(phase)total_main++;else total_nmi++;
+                    if(!phase) {
+                      retained=0;
+                      for(unsigned slot=0;slot<3;slot++) if(!sources[slot]) {
+                        assert(captured&(1u<<slot));
+                        retained|=1u<<slot;
+                        memcpy(native_dma_words[slot],native_low,lengths[slot]);
+                        memcpy(reference_dma_words[slot],reference_low[slot],lengths[slot]);
+                      }
+                    }
+                    unsigned raw=0,v=0;
+                    for(unsigned j=0;j<0x20000;j++) if(g_ram[j]!=ref_ram[j]) {
+                      raw++;
+                      if(j<16 || j==0x74 || j==0x75 || j==0x7d || j==0x7e || j==0xbd || (j>=0xc8 && j<=0xcd))scratch_seen[j]++;
+                      else if(!(j>world_minsp&&j<=0x1ff)) {fprintf(stderr,"OPEN WRAM %u/%u %05x %02x %02x\n",f,phase,j,g_ram[j],ref_ram[j]);abort();}
+                    }
+                    for(unsigned j=0;j<0x8000;j++) if(g_zenv.vram[j]!=sn->ppu->vram[j]) {
+                      v++;
+                      int slot=-1;
+                      for(unsigned k=0;k<3;k++) if((retained&(1u<<k)) && j>=targets[k] && j<targets[k]+lengths[k]/2)slot=k;
+                      assert(slot>=0);
+                      unsigned off=j-targets[slot];
+                      assert(g_zenv.vram[j]==native_dma_words[slot][off]);
+                      assert(sn->ppu->vram[j]==reference_dma_words[slot][off]);
+                      unsigned xor_word = native_dma_words[slot][off] ^ reference_dma_words[slot][off];
+                      for(unsigned byte=0;byte<2;byte++) if(xor_word & (0xffu<<(8*byte))) {
+                        unsigned addr=2*off+byte;
+                        assert(addr<16 || addr==0x74 || addr==0x75 || addr==0x7d || addr==0x7e || addr==0xbd ||
+                               (addr>=0xc8 && addr<=0xcd) || (addr>world_minsp && addr<=0x1ff));
+                      }
+                    }
+                    assert(!memcmp(sn->cart->ram,g_zenv.sram,0x4000)&&!memcmp(sn->ppu->cgram,g_zenv.ppu->cgram,sizeof(sn->ppu->cgram))&&!memcmp(sn->ppu->oam,g_zenv.ppu->oam,sizeof(sn->ppu->oam)));
+                    assert(sn->ppu->forcedBlank==g_zenv.ppu->forcedBlank && sn->ppu->brightness==g_zenv.ppu->brightness);
+                    assert(!g_zenv.ast_reference_seeded && nmi_boolean==!phase && ref_ram[0x12]==!phase);
+                    if(v>max_vram)max_vram=v;if(raw>max_raw)max_raw=raw;last_vram=v;
+                  }
+                  if (bee_boundary) break;
+                }
+                if(!bee_boundary)assert(!submodule_index && !subsubmodule_index && main_module_index==3);
+                if(!bee_boundary && week!=4)assert(player_sleep_in_bed_state==4 && link_player_handler_state==0x16);
+                if(!bee_boundary && week==4)assert(player_sleep_in_bed_state==0 && link_player_handler_state==0x16);
+                printf("opening,%u,%u,%u,%u,%04x,%u,%u,%u,%02x,%02x,%02x,%02x,%u,%04x,%04x,%02x\n",week,total_nmi,total_main,total_steps,world_minsp,max_raw,max_vram,last_vram,main_module_index,submodule_index,subsubmodule_index,link_player_handler_state,player_sleep_in_bed_state,link_x_coord,link_y_coord,g_ram[0x1ffff]);
+                fprintf(stderr,"OPEN scratch union:");for(unsigned j=0;j<0x100;j++)if(scratch_seen[j])fprintf(stderr," %02x",j);fputc('\n',stderr);
+              }
+
             }
           }
         }

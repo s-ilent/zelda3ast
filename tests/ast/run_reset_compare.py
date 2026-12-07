@@ -155,6 +155,13 @@ def main():
         bad_assets.write_bytes(b[:-1])
         host_check(replace_arg(base, '--assets', bad_assets) + ['--fresh'], 1, 'base asset pack unreadable')
         host_count = 0
+        # Actual original operation selection; stop before any unported bee spawn.
+        bee_rows = []
+        for w in range(1, 5):
+            result = subprocess.check_output([str(exe), str(t / f'original{w}.rom'), str(w), 'bee-predicate'], text=True, timeout=30).strip()
+            expected_bee = f'bee-predicate,{w},1280,{[128,0,16,0][w-1]}'
+            assert result == expected_bee
+            bee_rows.append(result.split(',', 1)[1])
         rows = []
         nmi_rows = []
         first_main_rows = []
@@ -217,6 +224,7 @@ def main():
         save_rows = []
         world_rows = []
         platform_rows = []
+        opening_rows = []
         for modem in ('idle', 'unavailable'):
             for identity, avatar, input_hex in ((1, 0, '0000'), (7, 1, '0102')):
                 prior = None
@@ -268,7 +276,7 @@ def main():
                         # previous comparison, accounting only for the original
                         # APU acknowledgement branch (four fewer NMI opcodes).
                         platform_dst = t / 'platform.sram'
-                        platform = subprocess.check_output(args + [str(inp), str(platform_dst), 'world', 'platform-spc'],
+                        platform = subprocess.check_output(args + [str(inp), str(platform_dst), 'world', 'platform-spc', 'opening'],
                                                            text=True, timeout=30).splitlines()
                         prior_rows = [row.split(',') for row in actual]
                         for row_index, step_column in [(2,3),(4,4),(6,4),(8,4),(10,4),(12,4),(14,6),(16,6)]:
@@ -276,10 +284,22 @@ def main():
                             row[step_column] = str(int(row[step_column]) - 4)
                         expected_platform = [','.join(row) for row in prior_rows]
                         final = f'audio,{w},197875,01ef,{39 if w==1 else 37},5f78,2f,07,{21 if w==1 else 19},25511'
-                        if platform != [*expected_platform, final]:
+                        blocked = w == 1 and modem == 'idle'
+                        if blocked:
+                            opening = f'opening,{w},1,0,326,01e6,34,37,37,03,0f,00,16,0,0238,0d70,00'
+                            tail = [f'bee-boundary,{w},5240,89a25c', opening]
+                        else:
+                            steps_open = ([0,2065111,1996244,238943] if modem == 'idle' else [2130795,2131055,2062188,241349])[w-1]
+                            count = 18 if w == 4 else 500
+                            pos = ['0280,0d75','1d88,0980','0178,0d70','1d08,00e8'][w-1]
+                            minute = '00' if modem == 'idle' else '05'
+                            opening = f'opening,{w},{count},{count},{steps_open},01d1,{67 if w==4 else 66},{45 if w==4 else 44},0,03,00,00,16,{0 if w==4 else 4},{pos},{minute}'
+                            tail = [opening]
+                        if platform != [*expected_platform, final, *tail]:
                             raise RuntimeError(f'week {w}/{modem}/{identity}/{mode}: unexpected platform SPC result: {platform}')
                         assert platform_dst.read_bytes() == dst.read_bytes()
                         platform_rows.append(f'{mode},{prefix},' + ','.join(final.split(',')[2:]))
+                        opening_rows.append(f'{mode},{prefix},' + ','.join(opening.split(',')[2:]) + (',bee-spawn' if blocked else ',landing-complete' if w == 4 else ',wait-for-broadcast'))
                         if modem == 'idle' and identity == 1 and w == 1 and mode == 'fresh':
                             shutil.copyfile(dst, t / 'io-control.sram')
                         b = dst.read_bytes()
@@ -303,6 +323,13 @@ def main():
         fault_dir = t / 'save-io-faults'
         fault_dir.mkdir()
         subprocess.run([str(save_test), str(t / 'io-control.sram'), str(carry), str(fault_dir)], check=True)
+        (out / 'original-inventory-bee-predicate.csv').write_text(
+            'week,cases,spawn_required\n' + '\n'.join(bee_rows) + '\n')
+        (out / 'original-opening-boot.csv').write_text(
+            'scenario,week,modem,input_hex,identity,avatar,nmis,mains,steps,min_sp,max_wram_raw,max_vram_raw,last_vram_raw,'
+            'module,submodule,subsubmodule,player_state,sleep_state,x_hex,y_hex,minute_hex,boundary\n'
+            + '\n'.join(opening_rows) + '\n')
+        print('5120 original inventory bee operation-selection comparisons; 14220 NMI and 14216 main checkpoints passed', flush=True)
         (out / 'original-world-audio-boot.csv').write_text(
             'scenario,week,modem,input_hex,identity,avatar,steps,min_sp,wram_raw,dp_diff_mask_hex,'
             'decomp_diff_mask_hex,room_scratch_mask_hex,stack_diff_bytes,apu_port_writes\n'

@@ -30,6 +30,7 @@ typedef enum AstBootResult {
   kAstBootOriginalMismatch,
   kAstBootSupplementMismatch,
   kAstBootNeedsLandingNmi,
+  kAstBootNeedsOpeningMain,
 } AstBootResult;
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -54,7 +55,8 @@ AstBootResult ZeldaAstBootInitializePlatformSpc(void);
 // Inspect the pending startup operation. Advance exactly one main/NMI
 // operation; input is consumed only by NMI. Wrong expected phases and the
 // pending world audio boundary (without explicit platform SPC) reject. Never dispatch
-// production gameplay through this interface.
+// production gameplay through this interface. After modeled platform audio,
+// continue through the shared original dispatcher with its mechanic guards.
 AstBootResult ZeldaAstBootGetPhase(void);
 AstBootResult ZeldaAstBootAdvance(AstBootResult expected, uint16 input);
 #endif

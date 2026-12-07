@@ -835,6 +835,11 @@ void ZeldaAstBootFinishWorldMain(uint8 previous, bool temporary) {
   ZeldaFinishGameLoop();
 }
 
+void ZeldaAstBootRunOpeningMain(void) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || g_zenv.ast_reference_seeded) abort();
+  ZeldaRunGameLoop();
+}
+
 static void ZeldaInitializeForGame(bool ast) {
   size_t sram_size = ast ? 0x4000 : 0x2000;
   ast_campaign.configured = false;

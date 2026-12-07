@@ -177,8 +177,17 @@ AstBootResult ZeldaAstBootAdvance(AstBootResult expected, uint16 input) {
     if (!platform_spc_ready) return kAstBootInvalidPhase;
     ZeldaAstBootFinishWorldMain(world_previous_entrance, world_temporary_entrance);
     return boot_phase = kAstBootNeedsLandingNmi;
+  case kAstBootNeedsLandingNmi:
+    if (nmi_boolean) abort();
+    Interrupt_NMI(input);
+    g_ram[0] = joypad1L_last;
+    g_ram[1] = joypad1H_last;
+    return boot_phase = kAstBootNeedsOpeningMain;
+  case kAstBootNeedsOpeningMain:
+    ZeldaAstBootRunOpeningMain();
+    return boot_phase = kAstBootNeedsLandingNmi;
   default:
-    // Detection, errors and the unverified landing sequence are not frames.
+    // Detection and errors are not frames.
     return kAstBootInvalidPhase;
   }
 }
