@@ -11,8 +11,12 @@
 // returning zero for test-register reads. Do not use the open bus as evidence.
 static bool modem_available, watch_scratch;
 static unsigned scratch_written, scratch_read_early;
-static bool IsScratch(uint32_t adr) {
-  return (adr & 0xffff) <= 15 && ((adr >> 16) == 0x7e || ((adr >> 16) & 0x7f) < 0x40);
+static unsigned ScratchBit(uint32_t adr) {
+  unsigned off = adr & 0xffff;
+  if ((adr >> 16) != 0x7e && ((adr >> 16) & 0x7f) >= 0x40) return 0;
+  if (off < 16) return 1u << off;
+  if (off >= 0xc8 && off <= 0xcd) return 1u << (16 + off - 0xc8);
+  return 0;
 }
 static uint8_t modem_registers[8];
 static unsigned clock_requests, status_reads, mmc_writes;
@@ -22,8 +26,8 @@ static bool IsModemRegister(uint32_t adr) {
   return ((adr >> 16) & 0x7f) < 0x40 && (adr & 0xffff) >= 0x2188 && (adr & 0xffff) <= 0x219f;
 }
 uint8_t __wrap_snes_cpuRead(Snes *sn, uint32_t adr) {
-  if (watch_scratch && IsScratch(adr)) {
-    unsigned bit = 1u << (adr & 0xffff);
+  if (watch_scratch) {
+    unsigned bit = ScratchBit(adr);
     if (!(scratch_written & bit)) scratch_read_early |= bit;
   }
   uint8_t value = __real_snes_cpuRead(sn, adr);
@@ -62,7 +66,7 @@ void __wrap_snes_cpuWrite(Snes *sn, uint32_t adr, uint8_t value) {
     assert(value == (mmc_writes < 3 ? 0 : 0x80));
     mmc_writes++;
   }
-  if (watch_scratch && IsScratch(adr)) scratch_written |= 1u << (adr & 0xffff);
+  if (watch_scratch) scratch_written |= ScratchBit(adr);
   __real_snes_cpuWrite(sn, adr, value);
 }
 
@@ -74,6 +78,8 @@ int main(int argc, char **argv) {
   bool first_nmi = argc >= 7;
   bool first_main = argc == 8;
   assert(!first_main || !strcmp(argv[7], "main"));
+  assert(ZeldaAstBootGraphicsNmi(0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootGraphicsMain() == kAstBootInvalidPhase);
   assert(ZeldaAstBootSecondMain() == kAstBootInvalidPhase);
   assert(ZeldaAstBootThirdNmi(0) == kAstBootInvalidPhase);
   assert(ZeldaAstBootThirdMain() == kAstBootInvalidPhase);
@@ -336,6 +342,84 @@ int main(int argc, char **argv) {
                  week,argv[5],input,stage,n,c->k,c->pc,minsp,raw,dp,initial_vraw,
                  stage == 2 ? scratch_written & 0xc70f : 0,
                  stage == 2 ? scratch_read_early & 0xc70f : 0);
+        }
+        unsigned previous_scratch = input ? 0x412f : 0x412c;
+        for (unsigned stage = 0; stage < 6; stage++) {
+          scratch_written = scratch_read_early = 0;
+          bool irq = !(stage & 1);
+          unsigned step = 3 + stage / 2;
+          if (irq) {
+            assert(ZeldaAstBootGraphicsMain() == kAstBootInvalidPhase);
+            assert(ZeldaAstBootGraphicsNmi(input) == kAstBootNeedsGraphicsMain);
+            assert(ZeldaAstBootGraphicsNmi(input) == kAstBootInvalidPhase);
+            sn->portAutoRead[0] = reversed;
+            c->nmiWanted = true;
+          } else {
+            assert(ZeldaAstBootGraphicsMain() == (step == 5 ? kAstBootNeedsSaveNmi : kAstBootNeedsGraphicsNmi));
+            assert(ZeldaAstBootGraphicsMain() == kAstBootInvalidPhase);
+          }
+          n = 0; minsp = c->sp;
+          do {
+            assert(++n < 2000000);
+            cpu_runOpcode(c);
+            while (sn->dma->dmaBusy) dma_doDma(sn->dma);
+            if (c->sp < minsp) minsp = c->sp;
+          } while (c->k != 0x80 || c->pc != 0x8088 || c->sp != 0x1ff);
+          raw = outside_stack = 0;
+          // Exact residue masks, not blanket exclusions: assembly uses the
+          // direct page and $C8..CD for decompression pointers/counters.
+          unsigned dp = 0, decomp = 0;
+          for (unsigned j = 0; j < 0x20000; j++) if (ref_ram[j] != g_ram[j]) {
+            raw++;
+            if (j < 16) dp |= 1u << j;
+            else if (j >= 0xc8 && j <= 0xcd) decomp |= 1u << (j - 0xc8);
+            else if (j <= 0x1ee || j > 0x1ff) outside_stack++;
+          }
+          unsigned extra = !modem_available ? 7 : 0;
+          unsigned counts[] = {185, (week == 1 ? 169469 : 180347) + extra, 185, 40038 + extra, 185, 931 + extra};
+          unsigned sp[] = {0x1ee,0x1f3,0x1ee,0x1f5,0x1ee,0x1f5};
+          unsigned raw_counts[] = {16,week == 1 ? 32 : 33,week == 1 ? 24 : 25,28,23,input ? 23 : 22};
+          unsigned dp_masks[] = {0x412c,0x14ff,0x14fc,0x14f7,0x14f4,input ? 0x14f7 : 0x14f5};
+          unsigned item_mask = week == 1 ? 0x37 : 0x3f;
+          unsigned decomp_masks[] = {0,item_mask,item_mask,0x2f,0x2f,0x20};
+          unsigned written_masks[] = {input ? 3 : 0,0x412c,3,(item_mask << 16) | 0x3c,3,0xf0034};
+          assert(n == counts[stage] && minsp == sp[stage]);
+          assert(raw == raw_counts[stage] && dp == dp_masks[stage] && decomp == decomp_masks[stage] && !outside_stack);
+          assert(!(scratch_read_early & previous_scratch));
+          assert((scratch_written & previous_scratch) == written_masks[stage]);
+          assert(ref_ram[0x10] == 0 && ref_ram[0x11] == (stage == 5 ? 2 : 1));
+          assert(ref_ram[0xb0] == step + !irq && ref_ram[0x12] == irq && nmi_boolean == irq);
+          assert(!g_zenv.ast_reference_seeded && !g_zenv.ast_intro_presentation_pending && !g_zenv.ast_intro_save_pending);
+          if (stage < 5) {
+            assert(!memcmp(native_stack_dma, g_zenv.vram + 0xf8, sizeof(native_stack_dma)));
+            assert(!memcmp(reference_stack_dma, sn->ppu->vram + 0xf8, sizeof(reference_stack_dma)));
+            assert(!memcmp(sn->ppu->vram, g_zenv.vram, 0xf8 * 2));
+            assert(!memcmp(sn->ppu->vram + 0x100, g_zenv.vram + 0x100, (0x8000 - 0x100) * 2));
+          } else {
+            // Tilemap initialization naturally overwrites the old stack DMA.
+            assert(!memcmp(sn->ppu->vram, g_zenv.vram, sizeof(sn->ppu->vram)));
+            for (unsigned j = 0; j < 0x2000; j++) assert(g_zenv.vram[j] == 0x1ec);
+            for (unsigned j = 0x6000; j < 0x6800; j++) assert(g_zenv.vram[j] == 0x7f);
+            assert(g_zenv.ppu->objTileAdr1 == sn->ppu->objTileAdr1 && g_zenv.ppu->objTileAdr2 == sn->ppu->objTileAdr2 && g_zenv.ppu->objSize == sn->ppu->objSize);
+            assert(ZeldaAstBootGraphicsNmi(input) == kAstBootInvalidPhase);
+          }
+          assert(!memcmp(sn->cart->ram, g_zenv.sram, 0x4000));
+          assert(!memcmp(sn->ppu->cgram, g_zenv.ppu->cgram, sizeof(sn->ppu->cgram)));
+          assert(!memcmp(sn->ppu->oam, g_zenv.ppu->oam, sizeof(sn->ppu->oam)));
+          assert(sn->ppu->forcedBlank && g_zenv.ppu->forcedBlank);
+          assert(sn->ppu->brightness == g_zenv.ppu->brightness);
+          if (stage == 1) {
+            assert(!memcmp(g_ram + 0x9480, ref_ram + 0x9480, 0x2960));
+            assert(!memcmp(g_ram + 0x14000, ref_ram + 0x14000, 0x600));
+          }
+          if (stage == 3) {
+            assert(!memcmp(g_ram + 0xb940, ref_ram + 0xb940, 0x400));
+            assert(!memcmp(g_ram + 0x14000, ref_ram + 0x14000, 0xc00));
+          }
+          printf("%u,%s,%04x,%u,%u,%02x%04x,%04x,%u,%04x,%02x,0,%u,0,0,0,0,%06x,000000\n",
+                 week,argv[5],input,stage,n,c->k,c->pc,minsp,raw,dp,decomp,stage == 5 ? 0 : initial_vraw,
+                 scratch_written & previous_scratch);
+          previous_scratch = dp | (decomp << 16);
         }
       }
     }

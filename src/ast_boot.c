@@ -8,6 +8,8 @@
 #include "nmi.h"
 
 static unsigned boot_week;
+static unsigned graphics_step;
+static bool graphics_needs_nmi;
 static bool needs_detection, needs_first_nmi, needs_first_main, needs_second_nmi, needs_second_main, needs_third_nmi, needs_third_main;
 
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
@@ -143,5 +145,28 @@ AstBootResult ZeldaAstBootThirdMain(void) {
     return kAstBootInvalidPhase;
   needs_third_main = false;
   ZeldaAstBootRunThirdMain();
+  graphics_step = 3;
+  graphics_needs_nmi = true;
   return kAstBootNeedsFourthNmi;
+}
+
+// The item, follower and tilemap stages all share the same main/NMI loop.
+AstBootResult ZeldaAstBootGraphicsNmi(uint16 input) {
+  if (!ZeldaAstOriginalCampaign() || graphics_step < 3 || graphics_step > 5 || !graphics_needs_nmi)
+    return kAstBootInvalidPhase;
+  if (nmi_boolean || !nmi_disable_core_updates || main_module_index || submodule_index != 1 || subsubmodule_index != graphics_step)
+    abort();
+  Interrupt_NMI(input);
+  g_ram[0] = joypad1L_last;
+  g_ram[1] = joypad1H_last;
+  graphics_needs_nmi = false;
+  return kAstBootNeedsGraphicsMain;
+}
+
+AstBootResult ZeldaAstBootGraphicsMain(void) {
+  if (!ZeldaAstOriginalCampaign() || graphics_step < 3 || graphics_step > 5 || graphics_needs_nmi)
+    return kAstBootInvalidPhase;
+  ZeldaAstBootRunGraphicsMain(graphics_step++);
+  graphics_needs_nmi = true;
+  return graphics_step == 6 ? kAstBootNeedsSaveNmi : kAstBootNeedsGraphicsNmi;
 }

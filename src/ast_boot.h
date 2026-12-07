@@ -19,6 +19,9 @@ typedef enum AstBootResult {
   kAstBootNeedsThirdNmi,
   kAstBootNeedsThirdMain,
   kAstBootNeedsFourthNmi,
+  kAstBootNeedsGraphicsMain,
+  kAstBootNeedsGraphicsNmi,
+  kAstBootNeedsSaveNmi,
 } AstBootResult;
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -40,4 +43,7 @@ AstBootResult ZeldaAstBootSecondNmi(uint16 input);
 AstBootResult ZeldaAstBootSecondMain(void);
 AstBootResult ZeldaAstBootThirdNmi(uint16 input);
 AstBootResult ZeldaAstBootThirdMain(void);
+// Repeat NMI/main for the three remaining graphics initialization stages.
+AstBootResult ZeldaAstBootGraphicsNmi(uint16 input);
+AstBootResult ZeldaAstBootGraphicsMain(void);
 #endif

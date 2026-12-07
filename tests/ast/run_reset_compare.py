@@ -63,6 +63,7 @@ def main():
         first_main_rows = []
         main_nmi_rows = []
         intro_rows = []
+        graphics_rows = []
         for w in range(1, 5):
             args = [str(exe), str(t / f'original{w}.rom'),
                     str(t / f'supplement{w}.rom'), str(src / 'zelda3_assets.dat'), str(w)]
@@ -97,10 +98,22 @@ def main():
                     intro = [f'{w},{modem},{input_hex},0,{step2},808088,01f5,22,c70f,0,{vraw},0,0,0,0,0000,0000',
                              f'{w},{modem},{input_hex},1,185,808088,01ee,18,c70c,0,{vraw},0,0,0,0,0000,0000',
                              f'{w},{modem},{input_hex},2,{step3},808088,01f3,{raw3},{dp3},0,{vraw},0,0,0,0,c60f,0000']
-                    if actual != [expected, nmi, first_main, main, second_nmi, *intro]:
+                    extra = 7 if modem == 'unavailable' else 0
+                    item_mask = '37' if w == 1 else '3f'
+                    raw_item = 32 if w == 1 else 33
+                    raw_tile, dp_tile = (22, '14f5') if input_hex == '0000' else (23, '14f7')
+                    written0 = '000000' if input_hex == '0000' else '000003'
+                    gfx = [f'{w},{modem},{input_hex},0,185,808088,01ee,16,412c,00,0,{vraw},0,0,0,0,{written0},000000',
+                           f'{w},{modem},{input_hex},1,{(169469 if w == 1 else 180347) + extra},808088,01f3,{raw_item},14ff,{item_mask},0,{vraw},0,0,0,0,00412c,000000',
+                           f'{w},{modem},{input_hex},2,185,808088,01ee,{raw_item-8},14fc,{item_mask},0,{vraw},0,0,0,0,000003,000000',
+                           f'{w},{modem},{input_hex},3,{40038+extra},808088,01f5,28,14f7,2f,0,{vraw},0,0,0,0,{item_mask}003c,000000',
+                           f'{w},{modem},{input_hex},4,185,808088,01ee,23,14f4,2f,0,{vraw},0,0,0,0,000003,000000',
+                           f'{w},{modem},{input_hex},5,{931+extra},808088,01f5,{raw_tile},{dp_tile},20,0,0,0,0,0,0,0f0034,000000']
+                    if actual != [expected, nmi, first_main, main, second_nmi, *intro, *gfx]:
                         raise RuntimeError(f'week {w}/{modem}/{input_hex}: unexpected main/NMI result: {actual}')
                     main_nmi_rows.extend([main, second_nmi])
                     intro_rows.extend(intro)
+                    graphics_rows.extend(gfx)
         (out / 'original-reset-prefix.csv').write_text(
             'week,steps,reference_pc,sp,wram_raw,wram_outside_stack,sram,vram,cgram,oam,status\n'
             + '\n'.join(rows) + '\n')
@@ -121,7 +134,12 @@ def main():
             'wram_outside_dp_stack,vram_raw_words,vram_outside_prior_stack_dma,sram,cgram,oam,'
             'second_main_dp_written_hex,second_main_dp_read_early_hex\n'
             + '\n'.join(intro_rows) + '\n')
-        print('108 cold-start checkpoints passed (48 new dialogue/glyph checkpoints); not boot-to-gameplay')
+        (out / 'original-graphics-tilemap-boot.csv').write_text(
+            'week,modem,first_input_hex,stage,steps,reference_pc,min_sp,wram_raw,dp_diff_mask_hex,'
+            'decomp_diff_mask_hex,wram_outside_scratch_stack,vram_raw_words,vram_outside_prior_stack_dma,'
+            'sram,cgram,oam,prior_scratch_written_hex,prior_scratch_read_early_hex\n'
+            + '\n'.join(graphics_rows) + '\n')
+        print('204 cold-start checkpoints passed (96 new graphics/tilemap checkpoints); not boot-to-gameplay')
 
 
 if __name__ == '__main__':
