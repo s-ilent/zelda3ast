@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Original Week 1 room $54: combat, counter-dependent drops, collection and recoil."""
+"""Original Week 1 room $54: combat, counter-dependent drops, recoil and active enemy patrol."""
 import csv, hashlib, json, resource, shutil, signal, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
@@ -61,6 +61,11 @@ with tempfile.TemporaryDirectory() as tmp:
         ('no-drop', 655, '0,0,0,2,0,0'),
         ('no-source', 519, '0,0,0,0,0,0'),
         ('contact', 533, '0,0,0,0,1,1'),
+        ('patrol-0', 1200, '0,0,0,8,1,1'),
+        ('patrol-29', 1200, '0,0,0,8,1,1'),
+        ('patrol-117', 1200, '0,0,0,10,1,1'),
+        ('patrol-255', 1200, '0,0,0,8,1,1'),
+        ('moving-attack', 800, '2,2,5,6,1,1'),
     ]
     for mode, count, reward in cases:
         args = [str(exe), str(roms[1]), str(src / 'zelda3_assets.dat'), '1', str(supplements[0]), mode]
@@ -71,7 +76,18 @@ with tempfile.TemporaryDirectory() as tmp:
         frames = list(csv.DictReader(result.stdout.splitlines()))
         assert len(frames) == count
         assert all(all(r[k] == '0' for k in ('wram_outside_scratch', 'sram', 'vram', 'cgram', 'oam')) and r['native_x'] == r['reference_x'] and r['native_y'] == r['reference_y'] and r['ref_pc'] == '808088' for r in frames)
-        summary = '6,1,1,1,1,1,0,0,4,0' if mode == 'contact' else '6,1,1,1,1,1,3,3,0,0'
+        summary = ('6,1,1,1,1,1,0,0,4,0' if mode == 'contact' or mode.startswith('patrol-') else
+                   '6,1,1,1,1,1,3,3,4,0' if mode == 'moving-attack' else '6,1,1,1,1,1,3,3,0,0')
+        if mode.startswith('patrol-') or mode == 'moving-attack':
+            patrol = [r for r in result.stderr.splitlines() if r.startswith(f'PATROL_FINAL,{mode},')]
+            assert len(patrol) == 1
+            starts0, starts1, ends0, ends1, moved0, moved1, hits = map(int, patrol[0].split(',')[2:])
+            assert moved0 and moved1
+            if mode == 'moving-attack':
+                assert starts0 == starts1 == 1 and hits == 3
+            else:
+                assert min(starts0, starts1, ends0, ends1) >= 2 and hits == 0
+            print(patrol[0], flush=True)
         assert f'ROOM54_FINAL,{mode},{count},{summary}' in result.stderr.splitlines()
         assert f'REWARD_FINAL,{mode},{reward}' in result.stderr.splitlines()
         if mode in ('no-source', 'contact'):

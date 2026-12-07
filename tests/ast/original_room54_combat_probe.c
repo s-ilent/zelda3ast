@@ -24,17 +24,22 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 #include "src/messaging.h"
 #include "src/overworld.h"
 #include "src/player.h"
-// Supply a pair of external counter samples independently to the original
+// Supply external counter samples independently to the original
 // $213C read and the native AST counter-source API. No reference state is
 // read by the native callback. The fixture is not physical PPU timing.
 static uint8 samples[2];
 static unsigned native_samples, reference_samples;
+static bool patrol, moving_attack;
+static unsigned patrol_seed;
+static uint8 PatrolSample(unsigned index) { return (uint8)(index * 73 + patrol_seed); }
 static uint8 SampleCounter(void *unused) {
+  if (patrol) return PatrolSample(native_samples++);
   assert(native_samples < 2);
   return samples[native_samples++];
 }
 uint8_t __real_ppu_read(Ppu *, uint8_t);
 uint8_t __wrap_ppu_read(Ppu *p, uint8_t adr) {
+  if (adr == 0x3c && patrol) return PatrolSample(reference_samples++);
   if (adr == 0x3c && reference_samples < 2)
     return samples[reference_samples++];
   return __real_ppu_read(p, adr);
@@ -47,7 +52,13 @@ static unsigned DisplayedScore(void) {
 }
 int main(int argc, char **argv) {
   assert(argc==6 || argc==7);
-  bool contact = !strcmp(argv[5], "contact");
+  moving_attack = !strcmp(argv[5], "moving-attack");
+  patrol = moving_attack || !strncmp(argv[5], "patrol-", 7);
+  if (patrol) {
+    patrol_seed = moving_attack ? 29 : atoi(argv[5] + 7);
+    assert(patrol_seed <= 255);
+  }
+  bool contact = patrol || !strcmp(argv[5], "contact");
   bool no_source = !strcmp(argv[5], "no-source");
   unsigned expected_drop_mask = 0, expected_score = 0;
   if (!strcmp(argv[5], "sword")) {
@@ -163,12 +174,14 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=contact ? 533 : no_source ? 519 : 655;
-    if (!contact && !no_source) Sprite_SetAstCounterSource(SampleCounter, NULL);
+    unsigned last_frame=moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
+    if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
     bool lifted=false, thrown=false, broken=false, scroll=false, shutter=false;
     unsigned hit_mask=0, dead_mask=0;
+    unsigned patrol_starts[2]={0}, patrol_ends[2]={0}, patrol_moved[2]={0};
+    unsigned moving_hit_mask=0;
     uint8 initial_health=g_ram[0xf36f];
     uint16 initial_damage=WORD(g_ram[0xf3ed]);
     for(unsigned frame=1;frame<=last_frame+boundary_test;frame++) {
@@ -177,7 +190,7 @@ int main(int argc, char **argv) {
         frame<195 ? 0x10 : frame==195 ? 0x100 : frame<230 ? 0 :
         frame==230 ? 0x100 : frame<260 ? 0 : frame<265 ? 0x40 :
         (contact ? frame<499 : frame<470) ? 0x10 :
-        contact ? (frame>=502 ? 0x20 : 0) :
+        contact ? (frame>=502 && (!patrol || frame<534) ? 0x20 : moving_attack && frame>=541 && frame<581 ? 0x10 : moving_attack && frame>=581 && frame<584 ? 1 : moving_attack && frame>=680 && frame<710 ? 0x10 : moving_attack && frame>=710 && frame<722 ? 0x40 : moving_attack && frame>=740 && frame<755 ? 0x10 : 0) :
         frame<473 ? 1 : frame<560 ? 0 : frame<578 ? 0x10 :
         frame<586 ? 0x40 : frame<606 ? 0x80 : frame<620 ? 0x10 :
         frame<644 ? 0x40 : 0;
@@ -200,6 +213,13 @@ int main(int argc, char **argv) {
     // constructed fixture, not in the production path.
     g_zenv.ast_reference_seeded=true;
     uint16 prev_x=link_x_coord,prev_y=link_y_coord;
+    uint8 prev_ai[2], prev_state[2];
+    uint16 prev_sx[2], prev_sy[2];
+    for (int k=0;k<2;k++) {
+      prev_ai[k]=sprite_ai_state[k]; prev_state[k]=sprite_state[k];
+      prev_sx[k]=sprite_x_lo[k]|sprite_x_hi[k]<<8;
+      prev_sy[k]=sprite_y_lo[k]|sprite_y_hi[k]<<8;
+    }
     if (boundary_test && frame==last_frame+1) {
       fprintf(stderr,"EXPECTED_GUARD,%s,%u\n",argv[5],frame);
       fflush(stderr);
@@ -213,6 +233,14 @@ int main(int argc, char **argv) {
     for (int k=0;k<2;k++) {
       if (sprite_state[k]==9 && sprite_type[k]>=0xd9 && sprite_type[k]<=0xdb) drop_mask |= 1u<<k;
       if ((drop_mask & (1u<<k)) && !sprite_state[k]) collected_mask |= 1u<<k;
+    }
+    if (patrol) for (int k=0;k<2;k++) {
+      if (prev_state[k]==9 && sprite_state[k]==9 && sprite_type[k]==0x4f) {
+        patrol_starts[k] += prev_ai[k]==1 && sprite_ai_state[k]==2;
+        patrol_ends[k] += prev_ai[k]==2 && sprite_ai_state[k]==0;
+        patrol_moved[k] += prev_ai[k]==2 && (prev_sx[k]!=(sprite_x_lo[k]|sprite_x_hi[k]<<8) || prev_sy[k]!=(sprite_y_lo[k]|sprite_y_hi[k]<<8));
+        if (sprite_hit_timer[k] && prev_ai[k]==2) moving_hit_mask |= 1u<<k;
+      }
     }
     assert(native_samples==reference_samples);
     scroll |= submodule_index==1;
@@ -241,7 +269,13 @@ int main(int argc, char **argv) {
     if (contact) {
       assert(g_ram[0xf36f]==initial_health-4 && WORD(g_ram[0xf3ed])==initial_damage);
       assert(landed && walked_after_landing && link_player_handler_state==kPlayerState_Ground && !link_incapacitated_timer);
-      assert(!hit_mask && !dead_mask);
+      if (!moving_attack) assert(!hit_mask && !dead_mask);
+      else {
+        assert(hit_mask==3 && dead_mask==3 && moving_hit_mask==3);
+        assert(!sprite_state[0] && !sprite_state[1]);
+        assert(drop_mask==2 && collected_mask==2 && native_samples==6);
+        assert(ScoreGoal()==initial_score+5 && DisplayedScore()==ScoreGoal());
+      }
     } else {
       assert(hit_mask==3 && dead_mask==3 && g_ram[0xf36f]==initial_health);
       if (no_source) {
@@ -252,6 +286,13 @@ int main(int argc, char **argv) {
         assert(drop_mask==expected_drop_mask && collected_mask==drop_mask);
         assert(ScoreGoal()==initial_score+expected_score && DisplayedScore()==ScoreGoal());
       }
+    }
+    if (patrol) {
+      for (int k=0;k<2;k++) {
+        assert(patrol_starts[k]>=(moving_attack?1:2) && patrol_moved[k]);
+        if (!moving_attack) assert(patrol_ends[k]>=2);
+      }
+      fprintf(stderr,"PATROL_FINAL,%s,%u,%u,%u,%u,%u,%u,%u\n",argv[5],patrol_starts[0],patrol_starts[1],patrol_ends[0],patrol_ends[1],patrol_moved[0],patrol_moved[1],moving_hit_mask);
     }
     fprintf(stderr,"REWARD_FINAL,%s,%u,%u,%u,%u,%u,%u\n",argv[5],drop_mask,collected_mask,ScoreGoal()-initial_score,native_samples,landed,walked_after_landing);
     fprintf(stderr,"ROOM54_FINAL,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",argv[5],last_frame,initial_popos,lifted,thrown,broken,scroll,shutter,hit_mask,dead_mask,initial_health-g_ram[0xf36f],WORD(g_ram[0xf3ed])-initial_damage);

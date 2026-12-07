@@ -8543,7 +8543,7 @@ void SpriteActive_Main(int k) {  // 869271
         (sprite_state[k] == 9 || sprite_state[k] == 6) && button_b_frames < 13 &&
         link_sword_type == 2 && link_direction_facing <= 6 && !(link_direction_facing & 1) &&
         !link_is_running && !link_item_in_hand && !link_position_mode && sprite_A[k] < 4 &&
-        sprite_ai_state[k] <= 1 && (sprite_ai_state[k] != 1 || sprite_delay_main[k])) {
+        sprite_ai_state[k] <= 2 && (sprite_ai_state[k] != 1 || sprite_delay_main[k] || Sprite_AstHasCounterSource())) {
       Sprite_4E_Popo(k);
       return;
     }
