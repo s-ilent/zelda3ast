@@ -42,16 +42,22 @@ with tempfile.TemporaryDirectory() as tmp:
     objs=[]
     for i,unit in enumerate(units):
         obj=t/f'unit{i}.o';run(common+['-c',unit,'-o',str(obj)],cwd=src);objs.append(str(obj))
-    for name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','compare_probe'):
+    for name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','compare_probe'):
         run(common+[str(here/(name+'.c'))]+objs+['-Wl,--gc-sections','-lm']+(['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
-    print('compiled four focused probes',flush=True)
-    rooms=[];routine=[];prefix=[];maps=[]
+    print('compiled five focused probes',flush=True)
+    rooms=[];routine=[];prefix=[];maps=[];collision=[]
     prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
     for w in range(5):
         orig=t/f'original{w}.bs' if w else src/'zelda3.sfc'
         r=run([str(t/'original_overworld_exit_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=90)
         rows=list(csv.DictReader(r.stdout.splitlines()));assert len(rows)==(248 if w else 304)
         assert all(all(x[k]=='0' for k in ('wram_outside_stack','vram','cgram','oam')) for x in rows);routine.extend(rows)
+        r=run([str(t/'original_overworld_collision_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=90)
+        cr=list(csv.DictReader(r.stdout.splitlines()))
+        expected={'fine':16384 if w else 15008,'coarse':4096 if w else 3824}
+        assert len(cr)==4 and {(x['stage'],int(x['layout'])) for x in cr}=={(k,l) for k in expected for l in range(2)}
+        assert all(int(x['week'])==w and int(x['cases'])==expected[x['stage']] and int(x['steps'])>0 for x in cr)
+        collision.extend(cr)
         if not w:continue
         r=run([str(t/'original_overworld_map_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
         mr=list(csv.DictReader(r.stdout.splitlines()))
@@ -70,6 +76,7 @@ with tempfile.TemporaryDirectory() as tmp:
         print('week',w,'frames',len(rows),'outdoor-property cases',len(pr),flush=True)
     write_rows(out/'original-room-exit-comparison.csv',rooms);write_rows(out/'original-overworld-exit-comparison.csv',routine);write_rows(out/'original-overworld-properties-comparison.csv',prefix)
     write_rows(out/'original-overworld-map-comparison.csv',maps)
+    write_rows(out/'original-overworld-collision-comparison.csv',collision)
     control={r['test']:r['control_sha256'] for r in csv.DictReader((here/'ast81-regression.csv').open())}
     reg=[];env=dict(os.environ);env.pop('AST53_US_COMPARE',None);env.pop('AST61_FIXTURE',None);env.pop('AST53_DETAIL',None)
     def check(name,data):
@@ -89,4 +96,4 @@ with tempfile.TemporaryDirectory() as tmp:
             data=run([str(t/'compare_probe'),str(p),str(assets),'post-logo'],capture_output=True,env=e,timeout=90).stdout
             check(f'smoke-{w}-{f}.csv',data)
     write_rows(out/'ast83-regression.csv',reg)
-    print('all focused tests passed',len(rooms),len(routine),len(prefix),len(reg),len(maps),flush=True)
+    print('all focused tests passed',len(rooms),len(routine),len(prefix),len(reg),len(maps),sum(int(x['cases']) for x in collision),flush=True)

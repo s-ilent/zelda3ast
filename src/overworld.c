@@ -243,8 +243,10 @@ static PlayerHandlerFunc *const kModule_PreOverworld[3] = {
   &PreOverworld_LoadOverlays,
   &Module08_02_LoadAndAdvance,
 };
+static uint8 ast_ow_map8_attr[512], ast_ow_map16_attr[4096];
+
 const uint8 *GetMap8toTileAttr() {
-  return kMap8DataToTileAttr;
+  return ZeldaAstOriginalCampaign() ? ast_ow_map8_attr : kMap8DataToTileAttr;
 }
 
 // Original $82:F18E selects bank $8F, with 12-bit Map16 indices.
@@ -1017,6 +1019,15 @@ static bool AstOwConfigureMaps(const uint8 *rom) {
   if (memcmp(AstOwPtr(rom, 0x82f18e), "\x8b\xa9\x8f\x48\xab\xc2\x30", 7)) return false;
   for (unsigned i = 0; i < countof(ast_ow_map16); i++)
     ast_ow_map16[i] = AstOwWord(rom, 0x8f8000 + i * 2);
+  // Original passive collision lookups use relocated tables. The Map16
+  // copy is the 12-bit lookup window, not an assertion about the number of
+  // authored tiles; the original long load does not check the index.
+  if (memcmp(AstOwPtr(rom, 0x8088b0), "\xbf\x00\x80\x8f\x85\x06\x29\xff\x01\xaa\xbf", 11) ||
+      memcmp(AstOwPtr(rom, 0x85df46), "\xbf\x00\x20\x7e\xaa\xbf", 6)) return false;
+  unsigned fine = AstOwLong(rom, 0x8088bb), coarse = AstOwLong(rom, 0x85df4c);
+  if (fine != 0x8eafd7 || coarse != 0x9be926) return false;
+  memcpy(ast_ow_map8_attr, AstOwPtr(rom, fine), sizeof(ast_ow_map8_attr));
+  memcpy(ast_ow_map16_attr, AstOwPtr(rom, coarse), sizeof(ast_ow_map16_attr));
   // $82:E325 screen builder: original tile IDs differ by episode.
   if (memcmp(AstOwPtr(rom, 0x82e325), "\xc2\x30\x20\xa1\xe9\xa2\x1e\x00\xa9", 9) ||
       *AstOwPtr(rom, 0x82e389) != 0xa9 || *AstOwPtr(rom, 0x82e357) != 0xa9 ||
@@ -3035,7 +3046,12 @@ int Decompress_bank02(uint8 *dst, const uint8 *src) {  // 82febb
 uint8 Overworld_ReadTileAttribute(uint16 x, uint16 y) {  // 85faa2
   int t = ((x - overworld_offset_base_x) & overworld_offset_mask_x);
   t |= ((y - overworld_offset_base_y) & overworld_offset_mask_y) << 3;
-  return kSomeTileAttr[dung_bg2[t >> 1]];
+  unsigned tile = dung_bg2[t >> 1];
+  if (ZeldaAstOriginalCampaign()) {
+    if (tile >= countof(ast_ow_map16_attr)) Die("AST Map16 collision index out of range");
+    return ast_ow_map16_attr[tile];
+  }
+  return kSomeTileAttr[tile];
 }
 
 void Overworld_SetFixedColAndScroll() {  // 8bfe70
