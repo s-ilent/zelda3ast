@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""Original AST SPC upload-entry reference audit; no broadcast recordings needed."""
+import hashlib
+import json
+import subprocess
+import sys
+import tempfile
+import zipfile
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+root = here.parents[1]
+corpus = Path(sys.argv[1]).resolve()
+hashes = json.loads((here / 'input-hashes.json').read_text())
+with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus / 'AST-PC-Corpus.zip') as z:
+    t = Path(tmp)
+    exe = t / 'spc_probe'
+    subprocess.run(['cc', '-O2', '-ffunction-sections', '-fdata-sections', '-I' + str(root),
+                    str(here / 'original_spc_boundary_probe.c'), str(root / 'snes/cpu.c'),
+                    '-Wl,--gc-sections', '-o', str(exe)], check=True)
+    for w in range(1, 5):
+        rom = z.read(next(n for n in z.namelist() if f'Dai-{w}-wa' in n and n.endswith('.bs')))
+        assert hashlib.sha256(rom).hexdigest() == hashes[f'original_w{w}']
+        p = t / 'original.bs'
+        p.write_bytes(rom)
+        r = subprocess.run([str(exe), str(p)], check=True, capture_output=True, text=True)
+        print('week', w, '\n' + r.stdout, end='', flush=True)
