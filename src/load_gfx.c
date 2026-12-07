@@ -731,6 +731,17 @@ void LoadTransAuxGFX_sprite() {  // 80d6f9
 
 void Gfx_LoadSpritesInner(uint8 *dst) {  // 80d706
   const uint8 *p = kSpriteTilesets[sprite_graphics_index];
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_tilesets.ready || sprite_graphics_index >= countof(ast_tilesets.sprite)) Die("Invalid AST transition sprite theme");
+    p = ast_tilesets.sprite[sprite_graphics_index];
+    uint8 *subsets[] = {&sprite_gfx_subset_0, &sprite_gfx_subset_1, &sprite_gfx_subset_2, &sprite_gfx_subset_3};
+    for (unsigned i = 0; i < countof(subsets); i++) {
+      if (p[i]) *subsets[i] = p[i];
+      AstDecompressTileset(dst + i * 0x600, true, *subsets[i]);
+    }
+    incremental_counter_for_vram = 0;
+    return;
+  }
   int len;
 
   if (p[0])

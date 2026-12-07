@@ -177,7 +177,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=progression ? 2408 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
+    unsigned last_frame=progression ? 2410 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -298,12 +298,13 @@ int main(int argc, char **argv) {
     }
     assert(lifted && thrown && broken && scroll && shutter);
     if (progression) {
+      fprintf(stderr,"DESTINATION_FINAL,%04x,%u,%u\n",dungeon_room_index2,submodule_index,subsubmodule_index);
       fprintf(stderr,"PROGRESSION_FINAL,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%04x,%04x,%u,%u\n",
         switch_frame,shutter_open_frame,return_frame,east_frame,key_frame,unlock_frame,active_east_mask,east_moved_mask,
         initial_keys,g_ram[0xf371],initial_health-g_ram[0xf36f],dungeon_room_index_prev,dungeon_room_index,submodule_index,native_samples);
       assert(switch_frame && shutter_open_frame && return_frame && east_frame && key_frame && unlock_frame);
       assert(active_east_mask==0x3c && g_ram[0xf371]==initial_keys-1);
-      assert(dungeon_room_index_prev==0x54 && dungeon_room_index==0x44 && submodule_index==2);
+      assert(dungeon_room_index_prev==0x54 && dungeon_room_index==0x44 && submodule_index==2 && subsubmodule_index==2);
       assert(hit_mask==3 && dead_mask==3 && drop_mask==3 && collected_mask==3);
       assert(ScoreGoal()==initial_score+6 && DisplayedScore()==ScoreGoal());
     } else if (contact) {

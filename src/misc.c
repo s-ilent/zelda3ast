@@ -331,6 +331,8 @@ static bool AstDungeonOperationSupported(void) {
     return true;
   case 1: // quadrant transition
     return subsubmodule_index < 8;
+  case 2: // inter-room reset, destination load, initial palette filter
+    return subsubmodule_index <= 2;
   case 15: // landing wipe
     return subsubmodule_index < 2;
   default:
