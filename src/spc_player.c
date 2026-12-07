@@ -754,7 +754,8 @@ static void Sfx_TurnOffChannel(SpcPlayer *p, Channel *c) {
   if (p->echo_channels & p->current_bit && !(p->reg_EON & p->current_bit)) {
     p->reg_EON |= p->current_bit;
     Dsp_Write(p, EON, p->reg_EON);
-    p->sfx_channels_echo_mask2 &= ~p->current_bit;
+    if (p->original_ast) p->sfx_channels_echo_mask2 -= p->current_bit;
+    else p->sfx_channels_echo_mask2 &= ~p->current_bit;
   }
 }
 
@@ -853,7 +854,8 @@ static void Sfx_ChannelTick(SpcPlayer *p, Channel *c, bool is_continue) {
         } else {
           c->final_volume = cmd * 2;
           c->pan_flag_with_phase_invert = 10;
-          WriteVolumeToDsp(p, c, (p->sfx_start_arg_pan & 0x80 ? 16 : p->sfx_start_arg_pan & 0x40 ? 4 : 10) << 8);
+          WriteVolumeToDsp(p, c, (p->sfx_start_arg_pan & 0x80 ? (p->original_ast ? 12 : 16) :
+                                 p->sfx_start_arg_pan & 0x40 ? (p->original_ast ? 8 : 4) : 10) << 8);
           cmd = p->ram[++p->sfx_sound_ptr_cur];
         }
       }
@@ -1027,12 +1029,14 @@ found_channel:
   p->sfx_channel_bit = p->current_bit;
   p->is_chan_on |= p->current_bit;
   if (p->sfx_play_echo_flag)
-    p->sfx_channels_echo_mask2 |= p->current_bit;
+    p->sfx_channels_echo_mask2 |= p->original_ast ? p->is_chan_on : p->current_bit;
   Sfx_MaybeDisableEcho(p);
   return c;
 }
 
 static void Port2_HandleCmd(SpcPlayer *p) {
+  // AST filters pan-only commands at entry, not inside the chained loop.
+  if (p->original_ast && !(p->new_value_from_snes[2] & 0x3f)) return;
   while (p->new_value_from_snes[2] != 0 && p->is_chan_on != 0xff) {
     Channel *c = Port2_AllocateChan(p);
     c->sfx_pan = p->new_value_from_snes[2] & 0xc0;
@@ -1091,12 +1095,14 @@ found_channel:
   p->sfx_channel_bit = p->current_bit;
   p->is_chan_on |= p->current_bit;
   if (p->sfx_play_echo_flag)
-    p->sfx_channels_echo_mask2 |= p->current_bit;
+    p->sfx_channels_echo_mask2 |= p->original_ast ? p->is_chan_on : p->current_bit;
   Sfx_MaybeDisableEcho(p);
   return c;
 }
 
 static void Port3_HandleCmd(SpcPlayer *p) {
+  // AST filters pan-only commands at entry, not inside the chained loop.
+  if (p->original_ast && !(p->new_value_from_snes[3] & 0x3f)) return;
   while (p->new_value_from_snes[3] != 0 && p->is_chan_on != 0xff) {
     Channel *c = Port3_AllocateChan(p);
     c->sfx_pan = p->new_value_from_snes[3] & 0xc0;
@@ -1140,6 +1146,7 @@ static void Spc_Loop_Part2(SpcPlayer *p, uint8 ticks) {
   int t = p->sfx_timer_accum + (uint8)(ticks * 0x38);
   p->sfx_timer_accum = t;
   if (t >= 256) {
+    if (p->original_ast) p->cur_chan_bit = 0;
     Port1_StartNewSound(p);
     Port1_HandleCmd(p);
     ReadPortFromSnes(p, 1);
@@ -1328,6 +1335,7 @@ void SpcPlayer_InitializeAst(SpcPlayer *p, const AstStartupSpcBank *bank) {
   CopyUploadBlocks(p, bank->stream);
   // The original reset advances its initially zero LFSR once at $0868.
   p->lfsr_value = 0x0080;
+  p->original_ast = true;
 }
 
 void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data) {

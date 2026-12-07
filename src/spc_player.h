@@ -62,6 +62,7 @@ typedef struct SpcPlayer {
   uint8 timer_cycles;
   Dsp *dsp;
   uint8 new_value_from_snes[4];
+  bool original_ast; // Set by original boot; not part of SPC RAM snapshot.
   uint8 port_to_snes[4];
   uint8 last_value_from_snes[4];
   uint8 counter_sf0c;
