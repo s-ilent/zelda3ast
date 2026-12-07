@@ -1,0 +1,115 @@
+#define main ast_previous_probe_main
+#include "compare_probe.c"
+#undef main
+// Test-only mapping of the documented original broadcast save window.
+// Never maps other broadcast devices or claims full hardware emulation.
+static bool original_map;
+static const uint8 *supplement;
+uint8_t __real_cart_read(Cart *, uint8_t, uint16_t);
+void __real_cart_write(Cart *, uint8_t, uint16_t, uint8_t);
+uint8_t __wrap_cart_read(Cart *c, uint8_t bank, uint16_t addr) {
+  if (supplement && bank >= 0x4a && bank <= 0x4f && addr >= 0x8000) return supplement[(bank - 0x20)*0x8000u + (addr & 0x7fff)];
+  if (original_map && bank >= 0x10 && bank <= 0x12 && addr >= 0x5000 && addr < 0x6000) return c->ram[(bank - 0x10) * 0x1000 + addr - 0x5000];
+  return __real_cart_read(c, bank, addr);
+}
+void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
+  if (original_map && bank >= 0x10 && bank <= 0x12 && addr >= 0x5000 && addr < 0x6000) { c->ram[(bank - 0x10) * 0x1000 + addr - 0x5000] = v; return; }
+  __real_cart_write(c, bank, addr, v);
+}
+#include "src/ending.h"
+#include "src/misc.h"
+#include "src/dungeon.h"
+#include "src/load_gfx.h"
+int main(int argc, char **argv) {
+  assert(argc==5); size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
+  unsigned week=atoi(argv[3]); assert(os==0x100000 && week>=1 && week<=4);
+  assert(ZeldaInstallAssetPack(assets,as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
+  assert(Sprite_ConfigureAst(orig,os,week,false));
+  assert(ZeldaConfigureAstCampaign(orig,os,week)); assert(ZeldaAstOriginalCampaign());
+  size_t fs; supplement=ReadWholeFile(argv[4],&fs); assert(ZeldaConfigureAstDungeonFloors(supplement,fs));
+  static const unsigned starts[]={0xcee6,0xdd8a,0xe0a0,0xe721}, ends[]={0xd1ba,0xe05e,0xe374,0xe9f5};
+  unsigned start=starts[week-1], end=ends[week-1];
+  uint8 ref_ram[0x20000]; Snes *sn=snes_init(ref_ram); original_map=true; cart_load(sn->cart,1,orig,os,0x4000);
+  puts("week,identity,fixture,steps,wram_raw,wram_outside_scratch,player_oam_scratch,sram,vram,cgram,oam,ref_pc,module,submodule,route");
+  for(unsigned id=1;id<=7;id++) for(unsigned f=0;f<8;f++) {
+    snes_reset(sn,true); ppu_reset(g_zenv.ppu); memset(g_ram,0,0x20000); memset(g_zenv.sram,0,0x4000);
+    g_ram[0x11]=2;g_ram[0xb0]=6; g_ram[0x40c]=0xff;
+    g_ram[0x1fff0]=0x20;g_ram[0x1fff1]=0x11;g_ram[0x1fff2]=0x34;g_ram[0x1fff3]=0x12;g_ram[0x1fff9]=19;g_ram[0x1ffff]=(f&1)?55:21;
+    uint8 *s=g_zenv.sram;
+    if(f) {
+      for(unsigned i=0;i<0x500;i++) {s[0x2000+i]=(uint8)(i*13+7);s[0x2500+i]=(uint8)(i*3+11);}
+      s[0x23e3]=0xaa;s[0x23e4]=0x55;s[0x240e]=(week-1)*2;s[0x240f]=0;
+      memcpy(s+0x2410,g_ram+0x1fff0,4);s[0x2414]=g_ram[0x1fff9];s[0x24ff]=6;
+      if(f==2)s[0x240e]^=2;
+      if(f==3)s[0x2410]^=1;
+      if(f==4)s[0x2411]-=2;
+      if(f==5)s[0x2414]^=1;
+      if(f==6)s[0x23e3]=0;
+      if(f==7){s[0x240e]^=2;s[0x28c8]=1;s[0x28c9]=0;}
+    }
+    s[0x2416]=id;s[0x2417]=0;s[0x1c]=f&1;
+    memcpy(ref_ram,g_ram,0x20000);memcpy(sn->cart->ram,s,0x4000);
+    Cpu *c=sn->cpu;c->k=0x8c;c->pc=start;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+    unsigned steps=0,minsp=c->sp;while(c->k!=0x8c || c->pc!=end){assert(++steps<300000);cpu_runOpcode(c);while(sn->dma->dmaBusy) dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+    Module00_Intro();
+    assert(g_ram[0x10]==1 && !g_ram[0x11] && !g_zenv.ast_intro_save_pending && !g_zenv.ast_intro_presentation_pending);
+    // Independently choose valid equipment values for the world-load fixture.
+    // No memory is copied from reference to native after either starts.
+    g_ram[0xf359]=ref_ram[0xf359]=f%5;
+    g_ram[0xf35a]=ref_ram[0xf35a]=f%4;
+    g_ram[0xf35b]=ref_ram[0xf35b]=0; // original shield loader uses a word index
+    g_ram[0xf354]=ref_ram[0xf354]=f%3; // valid glove palette index
+    // Explicit valid original inventory/HUD/route state on both sides;
+    // the warm-save fuzz fixtures are not valid inventories as a whole.
+    for(unsigned i=0;i<20;i++)g_ram[0xf340+i]=ref_ram[0xf340+i]=0;
+    g_ram[0xf340]=ref_ram[0xf340]=f%5;g_ram[0xf349]=ref_ram[0xf349]=1;
+    g_ram[0xf36e]=ref_ram[0xf36e]=80;g_ram[0xf36f]=ref_ram[0xf36f]=f*8;
+    g_ram[0xf370]=ref_ram[0xf370]=f*16;g_ram[0xf379]=ref_ram[0xf379]=f*4;
+    g_ram[0xf371]=ref_ram[0xf371]=f&1?255:f;
+    g_ram[0xf363]=ref_ram[0xf363]=0x35;g_ram[0xf364]=ref_ram[0xf364]=0x42;g_ram[0xf365]=ref_ram[0xf365]=0;
+    g_ram[0x202]=ref_ram[0x202]=f;g_ram[0x203]=ref_ram[0x203]=0;
+    for(unsigned i=0;i<8;i++)g_ram[0x4cb+i]=ref_ram[0x4cb+i]=i&1?0:2*(i/2);
+    g_ram[0xf3cc]=ref_ram[0xf3cc]=f%3!=2;
+    g_ram[0x1b]=ref_ram[0x1b]=f%3==1;
+    g_ram[0x10a]=ref_ram[0x10a]=0;g_ram[0x4aa]=ref_ram[0x4aa]=0;
+    g_ram[0x95]=ref_ram[0x95]=0;g_ram[0xf3ca]=ref_ram[0xf3ca]=f;
+    g_ram[0xf3c8]=ref_ram[0xf3c8]=f&1;
+    // Set legal entrance inputs on both sides; select normal and both starting branches.
+    WORD(which_entrance)=f*11;WORD(ref_ram[0x10e])=f*11;
+    WORD(g_ram[0xf3ce])=WORD(ref_ram[0xf3ce])=f%3==1?4:0;
+    WORD(death_var4)=WORD(ref_ram[0x4aa])=f%3==2?1:0;
+    for(unsigned i=0;i<32;i++)g_ram[0xf37e + i]=ref_ram[0xf37e + i]=i%10;
+    // Select a documented no-bank-upload input state before dispatch. Start
+    // entrances set the queued track to zero, which is safe when the indoor
+    // bank is already selected. This is not a cold audio boot test.
+    g_ram[0x132]=ref_ram[0x132]=0xff;
+    g_ram[0x136]=ref_ram[0x136]=1;
+    if (week==4) g_ram[0xf3c8]=ref_ram[0xf3c8]=1;
+    bool is_overworld = g_ram[0xf3cc] && !g_ram[0x1b];
+    bool is_temp = !g_ram[0xf3cc] && !mosaic_level && (!death_var5 || death_var4);
+    AstWorldLoadRoute route = is_overworld ? kAstWorldLoad_Overworld : is_temp ? kAstWorldLoad_DungeonTemporaryEntrance : kAstWorldLoad_Dungeon;
+    unsigned boundary = is_overworld ? 0x820c : is_temp ? 0x8235 : 0x8397;
+    c->k=0x82;c->pc=0x8186;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+    steps=0;
+    while(c->k!=0x82 || c->pc!=boundary || c->sp!=0x1ff){assert(++steps<2000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+    Module_MainRouting();
+    if (is_overworld) continue;
+    fprintf(stderr,"entry room=%02x module=%02x sub=%02x subsub=%02x player=%02x pos=%04x,%04x\n",g_ram[0xa0],g_ram[0x10],g_ram[0x11],g_ram[0xb0],g_ram[0x5d],link_x_coord,link_y_coord);
+    // Simulated long-call entry, stop at $82:88C9 (before Sprite_Main).
+    c->k=0x82;c->pc=0x882d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+    steps=0;
+    while(c->k!=0x82 || c->pc!=0x88c9) {
+      assert(++steps<2000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+    }
+    ZeldaAstDungeonLandingPrefix();
+    unsigned raw=0,out=0,extra=0,sram=0;
+    for(unsigned i=0;i<0x20000;i++) if(g_ram[i]!=ref_ram[i]){raw++; if(i>=16 && !(i>=0xbd && i<=0xcd) && !(route!=kAstWorldLoad_Overworld && ((i>=0x7c && i<=0x7f)||(i>=0xb7 && i<=0xb9))) && !(i>minsp && i<=0x1ff)){if(i==0x74 || i==0x75) extra++; else out++;fprintf(stderr,"WRAM %05x %02x %02x\n",i,g_ram[i],ref_ram[i]);}}
+    for(unsigned i=0;i<0x4000;i++)if(s[i]!=sn->cart->ram[i]){sram++;fprintf(stderr,"SRAM %04x %02x %02x\n",i,s[i],sn->cart->ram[i]);}
+    unsigned vram=memcmp(g_zenv.ppu->vram,sn->ppu->vram,sizeof(sn->ppu->vram))!=0;
+    if(vram){unsigned n=0;for(unsigned i=0;i<0x8000;i++)if(g_zenv.ppu->vram[i]!=sn->ppu->vram[i]){if(n++<30)fprintf(stderr,"VRAM %04x %04x %04x\n",i,g_zenv.ppu->vram[i],sn->ppu->vram[i]);}fprintf(stderr,"VRAM diff words %u\n",n);}
+    unsigned cgram=memcmp(g_zenv.ppu->cgram,sn->ppu->cgram,sizeof(sn->ppu->cgram))!=0;
+    unsigned oam=memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam))!=0;
+    printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u\n",week,id,f,steps,raw,out,extra,sram,vram,cgram,oam,0x82,0x88c9,g_ram[0x10],g_ram[0x11],route);fflush(stdout);if(out || sram || vram || cgram || oam) return 1;
+  }
+  snes_free(sn);return 0;
+}

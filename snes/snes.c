@@ -36,6 +36,7 @@ Snes* snes_init(uint8_t *ram) {
   snes->input2 = input_init(snes);
   snes->debug_cycles = false;
   snes->disableHpos = false;
+  snes->astReference = false;
   return snes;
 }
 
@@ -151,6 +152,7 @@ uint8_t snes_readBBus(Snes* snes, uint8_t adr) {
     //apu_cycle(snes->apu);//spc_runOpcode(snes->apu->spc);
     return snes->apu->outPorts[adr & 0x3];
   }
+  if (snes->astReference && adr == 0x90) return 0; // no BS modem data available
   if(adr == 0x80) {
     uint8_t ret = snes->ram[snes->ramAdr++];
     snes->ramAdr &= 0x1ffff;
@@ -360,7 +362,13 @@ static uint8_t snes_rread(Snes* snes, uint32_t adr) {
 int g_bp_addr = 0;
 
 
+#ifdef AST57_SCRATCH_AUDIT
+extern void Ast57Watch(uint32_t adr, bool write);
+#endif
 void snes_write(Snes* snes, uint32_t adr, uint8_t val) {
+#ifdef AST57_SCRATCH_AUDIT
+  Ast57Watch(adr, true);
+#endif
   snes->openBus = val;
   uint8_t bank = adr >> 16;
   adr &= 0xffff;
@@ -400,6 +408,9 @@ static int snes_getAccessTime(Snes* snes, uint32_t adr) {
 }
 
 uint8_t snes_read(Snes* snes, uint32_t adr) {
+#ifdef AST57_SCRATCH_AUDIT
+  Ast57Watch(adr, false);
+#endif
   uint8_t val = snes_rread(snes, adr);
   snes->openBus = val;
   return val;

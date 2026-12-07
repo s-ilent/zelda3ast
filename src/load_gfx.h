@@ -58,6 +58,7 @@ void LoadSpriteGraphics(uint16 *vram_ptr, int gfx_pack, uint8 *decomp_addr);
 void LoadBackgroundGraphics(uint16 *vram_ptr, int gfx_pack, int slot, uint8 *decomp_addr);
 void LoadCommonSprites();
 int Decomp_spr(uint8 *dst, int gfx);
+bool ZeldaConfigureAstItemGraphics(const uint8 *rom, size_t size);
 int Decomp_bg(uint8 *dst, int gfx);
 int Decompress(uint8 *dst, const uint8 *src);
 void ResetHUDPalettes4and5();
@@ -108,6 +109,8 @@ void Dungeon_HandleTranslucencyAndPalette();
 void Overworld_LoadAllPalettes();
 void Dungeon_LoadPalettes();
 void Overworld_LoadPalettesInner();
+void ZeldaAstOverworldBasePalettes(void);
+void ZeldaAstOverworldAuxPalettes(const int8 *bg, const int8 *spr);
 void OverworldLoadScreensPaletteSet();
 void Overworld_LoadAreaPalettesEx(uint8 x);
 void SpecialOverworld_CopyPalettesToCache();
@@ -162,3 +165,5 @@ void Palette_LoadAgahnim();
 void HandleScreenFlash();
 
 #endif // ZELDA3_LOAD_GFX_H_
+
+bool ZeldaConfigureAstTilesets(const uint8 *rom, size_t size);

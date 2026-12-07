@@ -739,6 +739,10 @@ RESTART:
   switch(opcode) {
     case 0x00: { // brk imp
       uint32_t addr = (cpu->k << 16) | cpu->pc;
+      if (((Snes*)cpu->mem)->astReference) {
+        fprintf(stderr, "Unexpected BRK in AST reference at %06x\n", addr - 1);
+        abort();
+      }
       switch (addr - 1) {
       case 0x7B269:  // Link_APress_LiftCarryThrow reads OOB
         if ((cpu->x & 0xff) >= 28)

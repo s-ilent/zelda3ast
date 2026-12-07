@@ -342,7 +342,7 @@ void FileSelect_Main() {  // 8ccebd
     if (selectfile_R16 < 3) {
       selectfile_R17 = 0;
       if (!selectfile_arr1[selectfile_R16]) {
-        main_module_index = 4;
+        ZeldaSetMainModule(4);
         submodule_index = 0;
         subsubmodule_index = 0;
       } else {
@@ -352,7 +352,7 @@ void FileSelect_Main() {  // 8ccebd
         CopySaveToWRAM();
       }
     } else if (selectfile_arr1[0] | selectfile_arr1[1] | selectfile_arr1[2]) {
-      main_module_index = (selectfile_R16 == 3) ? 2 : 3;
+      ZeldaSetMainModule((selectfile_R16 == 3) ? 2 : 3);
       selectfile_R16 = 0;
       submodule_index = 0;
       subsubmodule_index = 0;
@@ -492,7 +492,7 @@ void CopyFile_SelectionAndBlinker() {  // 8cd13f
 }
 
 void ReturnToFileSelect() {  // 8cd22d
-  main_module_index = 1;
+  ZeldaSetMainModule(1);
   submodule_index = 1;
   subsubmodule_index = 0;
   selectfile_R16 = 0;

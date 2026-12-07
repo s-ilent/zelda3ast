@@ -230,6 +230,7 @@ int AncillaAdd_Arrow(uint8 a, uint8 ax, uint8 ay, uint16 xcoord, uint16 ycoord);
 void AncillaAdd_BunnyPoof(uint8 a, uint8 y);
 void AncillaAdd_CapePoof(uint8 a, uint8 y);
 void AncillaAdd_DwarfPoof(uint8 ain, uint8 yin);
+void ZeldaAstAddOpeningAnnouncement(void);
 void AncillaAdd_BushPoof(uint16 x, uint16 y);
 void AncillaAdd_EtherSpell(uint8 a, uint8 y);
 void AncillaAdd_VictorySpin();

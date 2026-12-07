@@ -2075,7 +2075,7 @@ void Sprite_62_MasterSword(int k) {  // 8588c5
 }
 
 void MasterSword_Main(int k) {  // 8588d6
-  if (main_module_index != 26 && save_ow_event_info[BYTE(overworld_screen_index)] & 0x40) {
+  if (ZeldaGetMainModule() != 26 && save_ow_event_info[BYTE(overworld_screen_index)] & 0x40) {
     sprite_state[k] = 0;
     return;
   }
@@ -4115,11 +4115,22 @@ void Sprite_4E_Popo(int k) {  // 85b80a
   case 1:
     sprite_subtype2[k]++;
     if (!sprite_delay_main[k]) {
-      sprite_delay_main[k] = (GetRandomNumber() & 63) + 128;
-      sprite_ai_state[k]++;
-      int j = GetRandomNumber() & 15;
-      sprite_x_vel[k] = kSpriteKeese_Tab2[j] << 2;
-      sprite_y_vel[k] = kSpriteKeese_Tab3[j] << 2;
+      int j;
+      if (Sprite_IsAstConfigured()) {
+        // The AI-state dispatch CMP #$01 sets C for state 1.
+        bool carry = true;
+        unsigned r = Sprite_AstRandom(&carry);
+        sprite_delay_main[k] = (r & 63) + 128 + carry;
+        sprite_ai_state[k]++;
+        carry = false; // masked ADC #$80 cannot overflow
+        j = Sprite_AstRandom(&carry) & 15;
+      } else {
+        sprite_delay_main[k] = (GetRandomNumber() & 63) + 128;
+        sprite_ai_state[k]++;
+        j = GetRandomNumber() & 15;
+      }
+      sprite_x_vel[k] = kSpriteKeese_Tab2[j] * 4;
+      sprite_y_vel[k] = kSpriteKeese_Tab3[j] * 4;
     }
     break;
   case 2:
@@ -6574,6 +6585,158 @@ void Sasha_Idle(int k) {  // 85f160
   sprite_graphics[k] = frame_counter >> 5 & 1;
 }
 
+// Original AST elder graphics table (identical in all four broadcast ROMs).
+void ZeldaAstDrawOpeningElder(int k) {
+  static const DrawMultipleData tiles[24] = {
+    {0,-9,0x0080,2}, {0,0,0x0082,2},
+    {0,-8,0x0080,2}, {0,0,0x4084,2},
+    {0,-9,0x0000,2}, {0,0,0x0002,2},
+    {0,-8,0x0000,2}, {0,0,0x4004,2},
+    {0,0,0x000e,2}, {0,-9,0x000c,2},
+    {0,0,0x400e,2}, {0,-9,0x000c,2},
+    {0,0,0x0008,2}, {-1,-10,0x0006,2},
+    {0,-1,0x000a,2}, {-1,-11,0x0006,2},
+    {0,0,0x4008,2}, {1,-10,0x4006,2},
+    {0,-1,0x400a,2}, {1,-11,0x4006,2},
+    {0,-10,0x00c6,2}, {0,0,0x40a0,2},
+    {0,-9,0x00c6,2}, {0,0,0x00a0,2},
+  };
+  unsigned frame = sprite_graphics[k] + sprite_C[k];
+  assert(ZeldaAstOriginalCampaign() && frame < 12);
+  PrepOamCoordsRet info;
+  Sprite_DrawMultiplePlayerDeferred(k, &tiles[frame * 2], 2, &info);
+  SpriteDraw_Shadow(k, &info);
+}
+
+// A bounded part of the original 22-state opening elder. Keep the
+// unverified dialogue/actor transitions fail-closed until separately tested.
+bool ZeldaAstRunOpeningElder(int k) {
+  assert(ZeldaAstOriginalCampaign() && sprite_type[k] == 0x16 && sprite_state[k] == 9);
+  unsigned state = sprite_subtype2[k];
+  if (state >= 22 || sprite_graphics[k] + sprite_C[k] >= 12) return false;
+  if (main_module_index != 0x17) sprite_graphics[k] = frame_counter >> 5 & 1;
+  ZeldaAstDrawOpeningElder(k);
+  if (main_module_index == 0x17 || Sprite_ReturnIfInactive(k)) return true;
+  Sprite_BehaveAsBarrier(k);
+  switch (state) {
+  case 0: case 4: case 9: case 14: {
+    if (g_ram[0x1ffff] < 6 || g_ram[0x1ffff] >= 0x38) return true;
+    unsigned index = state == 0 ? 0 : state == 4 ? 1 : state == 9 ? 2 : 3;
+    if (state == 0) g_ram[0xf404] |= 2;
+    if (player_sleep_in_bed_state != 4) return true;
+    static const uint16 messages[] = {0x11, 0x81, 0xf2, 0x127};
+    Sprite_ShowMessageUnconditional(messages[index]);
+    sprite_subtype2[k]++;
+    return true;
+  }
+  case 1: case 5: case 10:
+    if (submodule_index == 2) return true;
+    sprite_subtype2[k]++;
+    ZeldaAstAddOpeningAnnouncement();
+    player_sleep_in_bed_state++;
+    g_ram[0xf3c8] = 1;
+    ZeldaAstCommitWorkingSave();
+    g_ram[0x37c] = 0;
+    link_player_handler_state = 0;
+    g_ram[0x202] = 1;
+    Hud_SearchForEquippedItem(); Hud_Rebuild(); Hud_UpdateEquippedItem();
+    return true;
+  case 2: case 6: case 11:
+    if (flag_is_link_immobilized) return true;
+    Sprite_ShowMessageUnconditional(state == 2 ? 0xa9 : state == 6 ? 0x82 : 0xf3);
+    sprite_subtype2[k]++;
+    if (state != 2) g_ram[0xf404] |= state == 6 ? 8 : 0x20;
+    return true;
+  case 3: {
+    unsigned j = 0;
+    if (g_ram[0xf359]) {
+      j++;
+      if (g_ram[0xf37c] & 1) {
+        j++;
+        if (g_ram[0xf356]) {
+          j++;
+          if (g_ram[0xf37c] & 2) {
+            j++;
+            if (g_ram[0xf340] && g_ram[0xf341] && g_ram[0xf355] && g_ram[0xf35a] && g_ram[0xf36e] >= 0x40) j++;
+          }
+        }
+      }
+    }
+    static const uint8 messages[] = {0xaa,0x12,0x13,0x14,0x16,0x15};
+    Sprite_ShowSolicitedMessage(k, messages[j]);
+    return true;
+  }
+  case 7: case 8: {
+    unsigned j = 0;
+    if ((g_ram[0xf37c] & 1) && g_ram[0xf340] && g_ram[0xf355] && g_ram[0xf359]) {
+      j++;
+      if ((g_ram[0xf37c] & 2) && g_ram[0xf341]) {
+        j++;
+        if (g_ram[0xf37c] & 4) {
+          j++;
+          if (g_ram[0xf37c] & 8) {
+            j++;
+            if ((g_ram[0xf422] ? g_ram[0xf422] : g_ram[0xf359]) >= 2 &&
+                g_ram[0xf35d] && g_ram[0xf346] && g_ram[0xf35b] && g_ram[0xf348] &&
+                g_ram[0xf35a] == 2 && g_ram[0xf356] && g_ram[0xf347] == 2 && g_ram[0xf36e] >= 0x60) j++;
+          }
+        }
+      }
+    }
+    if (state == 7) {
+      Sprite_ShowMessageUnconditional(0x83 + j);
+      sprite_subtype2[k]++;
+    } else {
+      Sprite_ShowSolicitedMessage(k, 0x83 + j);
+    }
+    return true;
+  }
+  case 12: case 13: {
+    unsigned j = 0;
+    if (g_ram[0xf355] && (g_ram[0xf37c] & 1) && (g_ram[0xf37c] & 2) &&
+        g_ram[0xf35b] && (g_ram[0xf37c] & 4) && (g_ram[0xf37c] & 8)) {
+      j++;
+      if (g_ram[0xf37c] & 0x10) {
+        j++;
+        if (g_ram[0xf37c] & 0x20) {
+          j++;
+          if ((g_ram[0xf422] ? g_ram[0xf422] : g_ram[0xf359]) >= 3 &&
+              g_ram[0xf35a] >= 2 && g_ram[0xf35e] && g_ram[0xf356] &&
+              g_ram[0xf347] == 2 && g_ram[0xf36e] >= 0x80) j++;
+        }
+      }
+    }
+    if (state == 12) {
+      Sprite_ShowMessageUnconditional(0xf4 + j);
+      sprite_subtype2[k]++;
+    } else {
+      Sprite_ShowSolicitedMessage(k, 0xf4 + j);
+    }
+    return true;
+  }
+  case 19: {
+    unsigned j = 0;
+    if ((g_ram[0xf37c] & 0x3f) == 0x3f) {
+      j++;
+      if (g_ram[0xf37c] & 0x40) {
+        j++;
+        if (g_ram[0xf37c] & 0x80) {
+          j++;
+          if (g_ram[0xf0b5] & 8) j++;
+        }
+      }
+    }
+    static const uint16 messages[] = {0x12c,0x12b,0x12d,0x12e,0x12f};
+    Sprite_ShowSolicitedMessage(k, messages[j]);
+    return true;
+  }
+  case 17:
+    return true;
+  default:
+    return false;
+  }
+}
+
 void Elder_Draw(int k) {  // 85f23a
   static const DrawMultipleData kElder_Dmd[4] = {
     {0, -9, 0x00a0, 2},
@@ -7233,7 +7396,21 @@ void BottleMerchant_BuyFish(int k) {  // 868054
 void SpritePrep_ThrowableScenery(int k) {  // 86850f
 }
 
+#include "ast_sprite_prep.inc"
+
 void SpriteModule_Initialize(int k) {  // 86864d
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x16) {
+    ZeldaAstPrepareOpeningElderPrefix(k);
+    if (!ZeldaAstRunOpeningElder(k)) abort();
+    return;
+  }
+  if (Sprite_IsAstConfigured()) {
+    if (!Sprite_TryInitializeAst(k)) {
+      fprintf(stderr, "AST: unsupported sprite initializer (slot %d, type %02x)\n", k, sprite_type[k]);
+      abort();
+    }
+    return;
+  }
   SpritePrep_LoadProperties(k);
   sprite_state[k]++;
   kSpritePrep_Main[sprite_type[k]](k);
@@ -7907,7 +8084,7 @@ bool Sprite_ReturnIfBossFinished(int k) {  // 868f1c
     return true;
   }
   for (int j = 15; j >= 0; j--) {
-    if (!(kSpriteInit_BumpDamage[sprite_type[j]] & 0x10))
+    if (!(Sprite_GetInitBumpDamage(sprite_type[j]) & 0x10))
       sprite_state[j] = 0;
   }
   return false;
@@ -8254,7 +8431,102 @@ void SpritePrep_KeySetItemDrop(int k) {  // 869267
   byte_7E0B9B++;
 }
 
+// Bounded AST active path. Do not execute unsupported player attack,
+// overworld, or non-active lifecycle paths through inherited ALTTP code.
+bool Sprite_TryRunAstActive(int k) {
+  if (!Sprite_IsAstConfigured() || (unsigned)k >= 16 || !player_is_indoors ||
+      sprite_state[k] != 9 || enhanced_features0 ||
+      (player_oam_y_offset != 0x80 && (link_is_running ||
+       (link_item_in_hand & 10) || (link_position_mode & 0x10) ||
+       (button_b_frames >= 3 && (button_b_frames > 6 || player_oam_y_offset || player_oam_x_offset ||
+        link_sword_type < 1 || link_sword_type > 4 || link_direction_facing > 6 || (link_direction_facing & 1))))))
+    return false;
+  switch (sprite_type[k]) {
+  case 0x13:
+    if (sprite_D[k] >= 4) return false;
+    Sprite_13_MiniHelmasaur(k);
+    return true;
+  case 0x4e: case 0x4f:
+    if (sprite_A[k] >= 4 || sprite_ai_state[k] > 2 ||
+        (sprite_ai_state[k] == 1 && !sprite_delay_main[k] && !Sprite_AstHasCounterSource()))
+      return false;
+    Sprite_4E_Popo(k);
+    return true;
+  default:
+    return false;
+  }
+}
+
+// The original opening actors publish their location even while paused.
+static void AstPublishOpeningActorPosition(int k) {
+  g_ram[0x1e6c] = sprite_x_lo[k];
+  g_ram[0x1e6d] = sprite_x_hi[k];
+  g_ram[0x1e6e] = sprite_y_lo[k];
+  g_ram[0x1e6f] = sprite_y_hi[k];
+}
+
+static bool AstRunOpeningActorCe(int k) {
+  if (sprite_ai_state[k] != 0) return false;
+  AstPublishOpeningActorPosition(k);
+  if (Sprite_ReturnIfInactive(k) || !g_ram[0x1e06]) return true;
+  // State zero ends by teleporting the actor to the episode starting point.
+  // The subsequent state is still guarded.
+  static const uint16 xs[] = {0x0278,0x1d78,0x1af8,0x1cf8};
+  static const uint16 ys[] = {0x0df0,0x09f0,0x09d5,0x01d0};
+  unsigned ep = g_ram[0x2b2];
+  if (ep & 1 || ep >= 8) return false;
+  sprite_ai_state[k]++;
+  sprite_subtype2[k] = sprite_D[k] = 0;
+  Sprite_SetX(k, xs[ep/2]);
+  Sprite_SetY(k, ys[ep/2]);
+  sprite_E[k] = link_player_handler_state;
+  link_player_handler_state = 0x1f;
+  return true;
+}
+
+static bool AstRunOpeningActor73(int k) {
+  // State 9, normal standing animation and advice in the starting room.
+  if (sprite_ai_state[k] != 9 || (sprite_D[k] & 0xfc) != 8) return false;
+  static const DrawMultipleData tiles[16] = {
+    {0,-8,0x0e2c,2}, {0,0,0x0e2e,2},
+    {0,-8,0x0e2c,2}, {0,0,0x4e2e,2},
+    {0,-8,0x0e20,2}, {0,0,0x0e22,2},
+    {0,-8,0x0e20,2}, {0,0,0x4e22,2},
+    {0,-8,0x0e26,2}, {0,0,0x0e28,2},
+    {0,-8,0x0e26,2}, {0,0,0x0e2a,2},
+    {0,-8,0x4e26,2}, {0,0,0x4e28,2},
+    {0,-8,0x4e26,2}, {0,0,0x4e2a,2},
+  };
+  AstPublishOpeningActorPosition(k);
+  sprite_graphics[k] = frame_counter >> 4 & 1;
+  PrepOamCoordsRet info;
+  Sprite_DrawMultiplePlayerDeferred(k, &tiles[((sprite_D[k] & 3) * 2 + sprite_graphics[k]) * 2], 2, &info);
+  SpriteDraw_Shadow(k, &info);
+  if (!Sprite_ReturnIfInactive(k)) {
+    Sprite_BehaveAsBarrier(k);
+    Sprite_ShowSolicitedMessage(k, (g_ram[0xf0b5] & 8) ? 0x139 : 0x138);
+  }
+  return true;
+}
+
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x73) {
+    if (!AstRunOpeningActor73(k)) abort();
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xce) {
+    if (!AstRunOpeningActorCe(k)) abort();
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x16) {
+    if (!ZeldaAstRunOpeningElder(k)) abort();
+    return;
+  }
+  if (Sprite_IsAstConfigured()) {
+    if (Sprite_TryRunAstActive(k)) return;
+    fprintf(stderr, "AST: unsupported active sprite/path (slot %d, type %02x)\n", k, sprite_type[k]);
+    abort();
+  }
   uint8 type = sprite_type[k];
   kSpriteActiveRoutines[type](k);
 }
@@ -9235,7 +9507,7 @@ void Sprite_13_MiniHelmasaur(int k) {  // 86a409
   static const uint8 kHelmasaur_OamFlags[8] = {0x40, 0x40, 0, 0, 0, 0x40, 0x40, 0};
   int j = sprite_subtype2[k] >> 2 & 1 | sprite_D[k] << 1;
   sprite_graphics[k] = kHelmasaur_Gfx[j];
-  sprite_oam_flags[k] = sprite_oam_flags[k] & ~0x40 | kHelmasaur_OamFlags[j];
+  sprite_oam_flags[k] = sprite_oam_flags[k] & ~0x40 | kHelmasaur_OamFlags[j] | (Sprite_IsAstConfigured() ? 0x0c : 0);
   if (!((k ^ frame_counter) & 15)) {
     uint8 x = sprite_x_vel[k];
     if (sign8(x)) x = -x;

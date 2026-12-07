@@ -641,7 +641,7 @@ void Death_Func31() {  // 8cf0e2
   BG2VOFS_copy = 0;
   music_control = 0xF1;
   attract_sequence = 0;
-  main_module_index = 0;
+  ZeldaSetMainModule(0);
   submodule_index = 10;
   subsubmodule_index = 10;
 }

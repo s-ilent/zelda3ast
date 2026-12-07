@@ -1,0 +1,133 @@
+/* Included by sprite.c. AST34/41 corpus layout; configuration owns copied data. */
+static struct {
+  bool enabled;
+  unsigned week;
+  bool weather_hook;
+  uint8 (*counter_sample)(void *);
+  void *counter_context;
+  uint8 props[8][243], bank9[32768], damage[0x800];
+  uint16 dungeon[144], overworld[3][80];
+} ast_sprites;
+static unsigned AstRead16(const uint8 *p) { return p[0] | p[1] << 8; }
+static unsigned AstRead24(const uint8 *p) { return AstRead16(p) | p[2] << 16; }
+static size_t AstRomOffset(unsigned a) { return ((a >> 16) & 127) * 32768u + (a & 32767); }
+static bool AstCheckList(const uint8 *bank, unsigned start, unsigned lo, unsigned hi, bool dungeon) {
+  if (start < lo || start >= hi) return false;
+  unsigned p = start + dungeon, slots = 0;
+  for (; p < hi && p - start <= 256; p += 3) {
+    if (bank[p] == 255) return true;
+    if (p + 3 >= hi) return false;
+    unsigned y = bank[p], x = bank[p+1], id = bank[p+2];
+    if (dungeon) {
+      if (id == 0xe4 && (y == 0xfd || y == 0xfe)) { if (!slots) return false; continue; }
+      if (id != 0xe4 && x >= 0xe0) { if (!id) return false; continue; }
+      if (id >= 243 || ++slots > 16) return false;
+    }
+  }
+  return false;
+}
+/* Bounded bank02 stream decoder for the AST damage asset. */
+static bool AstDecodeDamage(const uint8 *src, size_t size, uint8 *dst) {
+  unsigned in = 0, out = 0;
+  while (in < size) {
+    unsigned c = src[in++], count;
+    if (c == 255) return out == 0x6c0;
+    if ((c & 0xe0) == 0xe0) {
+      if (in >= size) return false;
+      count = ((c & 3) << 8) + src[in++] + 1;
+      c = (c << 3) & 0xe0;
+    } else { count = (c & 31) + 1; c &= 0xe0; }
+    if (count > 0x800 - out) return false;
+    unsigned need = c == 0 ? count : (c & 0x80) || c == 0x40 ? 2 : 1;
+    if (need > size - in) return false;
+    if (c == 0) { memcpy(dst + out, src + in, count); in += count; out += count; }
+    else if (c & 0x80) {
+      unsigned offset = src[in] * 256 + src[in+1]; in += 2;
+      if (offset >= out) return false;
+      while (count--) dst[out++] = dst[offset++];
+    } else if (c == 0x40) {
+      for (unsigned i = 0; i < count; i++) dst[out++] = src[in + (i & 1)];
+      in += 2;
+    } else {
+      unsigned v = src[in++];
+      while (count--) { dst[out++] = v; if (c == 0x60) v++; }
+    }
+  }
+  return false;
+}
+void Sprite_LoadAstDamageData(void) {
+  if (!ast_sprites.enabled) abort();
+  memcpy(g_ram + 0x14000, ast_sprites.damage, 0x6c0);
+  for (unsigned i = 0; i < sizeof ast_sprites.damage; i++) {
+    enemy_damage_data[2*i] = g_ram[0x14000+i] >> 4;
+    enemy_damage_data[2*i+1] = g_ram[0x14000+i] & 15;
+  }
+}
+void Sprite_ClearAstConfig(void) {
+  ast_sprites.enabled = false;
+  ast_sprites.counter_sample = NULL;
+  ast_sprites.counter_context = NULL;
+}
+bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool restored) {
+  Sprite_ClearAstConfig();
+  if (!rom || week < 1 || week > 4 || len != (restored ? 0x400000u : 0x100000u)) return false;
+  const uint8 *b = rom + 9 * 32768u;
+  if (memcmp(b+0x447a, "\xc2\x30\xda\xad\x8e\x04\x0a\xaa\xbf", 9) || AstRead24(b+0x4483) != 0x89dc18) return false;
+  unsigned d = AstRead24(b+0x46dc), a = AstRead24(b+0x46ec), w = AstRead24(b+0x46fa);
+  if (d>>16 != 0x89 || a>>16 != 0x89 || w>>16 != 0x89 || d != w+160 || (a != d && a != d+160)) return false;
+  d &= 32767; a &= 32767; w &= 32767;
+  if (w < 0x5d38 || a+160 > 0x65f0 || b[0x46db]!=0xbf || b[0x46eb]!=0xbf || b[0x46f9]!=0xbf) return false;
+  bool hook = restored && week <= 2;
+  if (hook ? memcmp(b+0x46f1,"\x20\xf0\xe5",3) : memcmp(b+0x46f1,"\xad\xdb\x04",3)) return false;
+  for (unsigned i=0;i<144;i++) {
+    unsigned p=AstRead16(b+0x5c18+2*i);
+    if (p<0x8000 || !AstCheckList(b,p&32767,0x5d38,w,true)) return false;
+    ast_sprites.dungeon[i]=p&32767;
+  }
+  unsigned tables[]={d,a,w};
+  for (unsigned j=0;j<3;j++) for(unsigned i=0;i<80;i++) {
+    unsigned p=AstRead16(b+tables[j]+2*i);
+    if (p<0x8000 || !AstCheckList(b,p&32767,a+160,0x65f0,false)) return false;
+    ast_sprites.overworld[j][i]=p&32767;
+  }
+  /* Order matches the eight actual absolute indexed loads in the property routine. */
+  static const unsigned base[]={0x0dafde,0x0db0d1,0x0db3aa,0x0db590,0x0db683,0x0db1c4,0x0db49d,0x0db2b7};
+  size_t load=AstRomOffset(0x0db781);
+  if (memcmp(rom+load-11,"\x22\xcf\xb7\x8d\x5a\x8b\x4b\xab\xbc\x20\x0e",11)) return false;
+  for(unsigned i=0;i<8;i++) {
+    size_t op=load+6*i;
+    if(i==7) op=AstRomOffset(0x0db7c1); /* separate palette entry */
+    if(rom[op]!=0xb9 || AstRead16(rom+op+1)!=(base[i]&65535))return false;
+    memcpy(ast_sprites.props[i],rom+AstRomOffset(base[i]),243);
+  }
+  size_t loader = AstRomOffset(0x82f2c8);
+  const uint8 *l = rom + loader;
+  if (memcmp(l, "\xa9\x00\x85\x00\xa9\x40\x85\x01\xa9\x7f\x85\x02\xa9", 13) ||
+      memcmp(l+14, "\x85\xc8\xa9", 3) || memcmp(l+18, "\x85\xc9\xa9\x83\x85\xca", 6)) return false;
+  unsigned ptr = l[13] | l[17] << 8;
+  if (ptr < 0x8000) return false;
+  size_t damage = AstRomOffset(0x830000 | ptr);
+  if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
+  memcpy(ast_sprites.bank9,b,32768);
+  ast_sprites.week=week; ast_sprites.weather_hook=hook; ast_sprites.enabled=true;
+  return true;
+}
+static const uint8 *AstDungeonList(unsigned room) {
+  if(room>=144) abort();
+  return ast_sprites.bank9+ast_sprites.dungeon[room];
+}
+static const uint8 *AstOverworldList(unsigned area) {
+  if(area>=64 && (area<128 || area>=144)) abort();
+  unsigned table=0;
+  if(!AstRead16(g_ram+0x2b2) && AstRead16(g_ram+0x1e00)) table=1;
+  else {
+    if(ast_sprites.weather_hook && (!g_ram[0x410] || (g_ram[0x410]==8 && g_ram[0xc21f]==8))) {
+      unsigned m=g_ram[0x1ffff], v=0;
+      if(ast_sprites.week==1) { if((m>=21&&m<=22)||(m>=30&&m<=32))v=1; if(m>=23&&m<=29)v=2; }
+      else { if((m>=10&&m<=11)||(m>=17&&m<=20))v=1; if(m>=12&&m<=16)v=2; }
+      g_ram[0x4db]=v;
+    }
+    if(AstRead16(g_ram+0x4db)==2)table=2;
+  }
+  return ast_sprites.bank9+ast_sprites.overworld[table][area>=128?area-64:area];
+}

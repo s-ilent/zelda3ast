@@ -175,7 +175,7 @@ static void MsuPlayer_Open(MsuPlayer *mp, int orig_track, bool resume_from_snaps
   if (!resume_from_snapshot) {
     resume.tag = 0;
     // Attempt to resume MSU playback when exiting back to the overworld.
-    if (main_module_index == 9 &&
+    if (ZeldaGetMainModule() == 9 &&
         actual_track == ((MsuPlayerResumeInfo *)msu_resume_info_alt)->actual_track && g_config.resume_msu) {
       memcpy(&resume, msu_resume_info_alt, sizeof(mp->resume_info));
     }

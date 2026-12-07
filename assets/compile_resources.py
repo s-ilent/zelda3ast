@@ -781,6 +781,8 @@ enum {
 extern const uint8 *g_asset_ptrs[kNumberOfAssets];
 extern uint32 g_asset_sizes[kNumberOfAssets];
 extern MemBlk FindInAssetArray(int asset, int idx);
+// Caller owns the writable asset buffer for the runtime lifetime.
+bool ZeldaInstallAssetPack(uint8 *data, size_t length);
 ''' % len(assets))
 
   for i, (k, (tp, data)) in enumerate(assets.items()):

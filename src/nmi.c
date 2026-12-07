@@ -4,6 +4,7 @@
 #include "messaging.h"
 #include "snes/snes_regs.h"
 #include "snes/ppu.h"
+#include "snes/dma.h"
 #include "assets.h"
 #include "audio.h"
 
@@ -143,6 +144,7 @@ void Interrupt_NMI(uint16 joypad_input) {  // 8080c9
     nmi_boolean = true;
     NMI_DoUpdates();
     NMI_ReadJoypads(joypad_input);
+    if (g_zenv.ast_mode) ZeldaAstClockTick();
   }
 
   if (is_nmi_thread_active) {
@@ -169,15 +171,45 @@ void NMI_ReadJoypads(uint16 joypad_input) {  // 8083d1
   joypad1H_last2 = r1;
 }
 
+// DMA source and length differ in original AST; keep the wire tilemap intact.
+void NMI_UploadHud() {
+  if (!flag_update_hud_in_nmi)
+    return;
+  bool original = ZeldaAstOriginalCampaign();
+  const uint8 *src = g_ram + (original ? 0xc780 : 0xc700);
+  unsigned words = original ? 199 : 165;
+  unsigned dst = word_7E0219 & 0x7fff;
+  unsigned first = words < 0x8000 - dst ? words : 0x8000 - dst;
+  memcpy(g_zenv.vram + dst, src, first * 2);
+  if (first != words)
+    memcpy(g_zenv.vram, src + first * 2, (words - first) * 2);
+}
+
+// Original broadcast avatar graphics occupy distinct cartridge banks.
+// Keep these separate from the ALTTP asset pack and restored profile.
+static uint8 ast_avatar_graphics[2][0x8000];
+bool ZeldaConfigureAstAvatarGraphics(const uint8 *rom, size_t size) {
+  if (!rom || size != 0x100000) return false;
+  // $90:8000 and $98:8000, selected by the original $1E7E field.
+  memcpy(ast_avatar_graphics[0], rom + 0x80000, 0x8000);
+  memcpy(ast_avatar_graphics[1], rom + 0xc0000, 0x8000);
+  return true;
+}
+
 void NMI_DoUpdates() {  // 8089e0
   if (!nmi_disable_core_updates) {
-    memcpy(&g_zenv.vram[0x4100], &kLinkGraphics[dma_source_addr_0 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4120], &kLinkGraphics[dma_source_addr_1 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4140], &kLinkGraphics[dma_source_addr_2 - 0x8000], 0x20);
+    const uint8 *player_graphics = kLinkGraphics;
+    if (ZeldaAstOriginalCampaign()) {
+      if (g_ram[0x1e7e] != 0x90 && g_ram[0x1e7e] != 0x98) Die("Invalid AST avatar graphics bank");
+      player_graphics = ast_avatar_graphics[g_ram[0x1e7e] == 0x98];
+    }
+    memcpy(&g_zenv.vram[0x4100], &player_graphics[dma_source_addr_0 - 0x8000], 0x40);
+    memcpy(&g_zenv.vram[0x4120], &player_graphics[dma_source_addr_1 - 0x8000], 0x40);
+    memcpy(&g_zenv.vram[0x4140], &player_graphics[dma_source_addr_2 - 0x8000], 0x20);
 
-    memcpy(&g_zenv.vram[0x4000], &kLinkGraphics[dma_source_addr_3 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4020], &kLinkGraphics[dma_source_addr_4 - 0x8000], 0x40);
-    memcpy(&g_zenv.vram[0x4040], &kLinkGraphics[dma_source_addr_5 - 0x8000], 0x20);
+    memcpy(&g_zenv.vram[0x4000], &player_graphics[dma_source_addr_3 - 0x8000], 0x40);
+    memcpy(&g_zenv.vram[0x4020], &player_graphics[dma_source_addr_4 - 0x8000], 0x40);
+    memcpy(&g_zenv.vram[0x4040], &player_graphics[dma_source_addr_5 - 0x8000], 0x20);
 
     memcpy(&g_zenv.vram[0x4050], &g_ram[dma_source_addr_6], 0x40);
     memcpy(&g_zenv.vram[0x4070], &g_ram[dma_source_addr_7], 0x40);
@@ -204,9 +236,13 @@ void NMI_DoUpdates() {  // 8089e0
     memcpy(&g_zenv.vram[animated_tile_vram_addr], &g_ram[animated_tile_data_src], 0x400);
   }
 
-  if (flag_update_hud_in_nmi) {
-    memcpy(&g_zenv.vram[word_7E0219], hud_tile_indices_buffer, 165 * sizeof(uint16));
-  }
+  // Original $80:8BA1 skips setting DMAP0/BBAD0 when core uploads are
+  // disabled. If the preceding frame ended with OAM DMA, the HUD block
+  // writes to OAM instead of VRAM; the following OAM transfer replaces it.
+  // Keep the channel state for the verified normal/OAM/dialogue paths.
+  if (!ZeldaAstOriginalCampaign() || !nmi_disable_core_updates ||
+      g_zenv.dma->channel[0].bAdr != 4 || g_zenv.dma->channel[0].mode != 0)
+    NMI_UploadHud();
 
   if (flag_update_cgram_in_nmi) {
     memcpy(g_zenv.ppu->cgram, main_palette_buffer, 0x200);
@@ -216,6 +252,10 @@ void NMI_DoUpdates() {  // 8089e0
   flag_update_cgram_in_nmi = 0;
 
   memcpy(g_zenv.ppu->oam, &g_ram[0x800], 0x220);
+  if (ZeldaAstOriginalCampaign()) {
+    dma_write(g_zenv.dma, 0x4300, 0);
+    dma_write(g_zenv.dma, 0x4301, 4);
+  }
 
   if (nmi_load_bg_from_vram) {
     const uint8 *p;
@@ -283,7 +323,11 @@ void NMI_UploadTilemap_doNothing() {  // 808ce3
 }
 
 void NMI_UploadBG3Text() {  // 808ce4
-  memcpy(&g_zenv.vram[0x7c00], &g_ram[0x10000], 0x7e0);
+  if (ZeldaAstOriginalCampaign()) {
+    dma_write(g_zenv.dma, 0x4300, 1);
+    dma_write(g_zenv.dma, 0x4301, 0x18);
+  }
+  memcpy(&g_zenv.vram[0x7c00], &g_ram[0x10000], ZeldaAstOriginalCampaign() ? 0x780 : 0x7e0);
   nmi_disable_core_updates = 0;
 }
 

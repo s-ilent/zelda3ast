@@ -168,7 +168,7 @@ void Link_ControlHandler() {  // 87807f
           mapbak_TM = TM_copy;
           mapbak_TS = TS_copy;
           saved_module_for_menu = main_module_index;
-          main_module_index = 18;
+          ZeldaSetMainModule(18);
           submodule_index = 1;
           countdown_for_blink = 0;
           link_hearts_filler = 0;
@@ -248,7 +248,7 @@ void PlayerHandler_00_Ground_3() {  // 8781a0
       // down don't assume this and change the module indexes randomly.
       // This also fixes a bug where bombos, ether, quake get aborted if you use spin attack at the same time.
       if ((enhanced_features0 & kFeatures0_MiscBugFixes) && (
-          main_module_index == 14 && submodule_index != 2 ||
+          ZeldaGetMainModule() == 14 && submodule_index != 2 ||
           link_player_handler_state == kPlayerState_Bombos ||
           link_player_handler_state == kPlayerState_Ether ||
           link_player_handler_state == kPlayerState_Quake))
@@ -1550,7 +1550,7 @@ endif_1:
     } else {
       if ((uint8)overworld_screen_index != 5) {
         Overworld_GetPitDestination();
-        main_module_index = 17;
+        ZeldaSetMainModule(17);
         submodule_index = 0;
         subsubmodule_index = 0;
       } else {
@@ -1916,6 +1916,17 @@ void Link_ReceiveItem(uint8 item, int chest_position) {  // 8799ad
 }
 
 void Link_TuckIntoBed() {  // 879a2c
+  if (ZeldaAstOriginalCampaign()) {
+    const AstBedInfo *b = ZeldaAstGetBedInfo();
+    link_x_coord = b->x; link_y_coord = b->y;
+    link_player_handler_state = kPlayerState_AsleepInBed;
+    player_sleep_in_bed_state = 0;
+    link_countdown_for_dash = b->timer;
+    link_direction_facing = b->direction;
+    link_pose_during_opening = b->pose;
+    AncillaAdd_Blanket(0x20);
+    return;
+  }
   link_y_coord = 0x215a;
   link_x_coord = 0x940;
   link_player_handler_state = kPlayerState_AsleepInBed;
@@ -1925,7 +1936,86 @@ void Link_TuckIntoBed() {  // 879a2c
   AncillaAdd_Blanket(0x20);
 }
 
+// AST's episode-specific wake-up sequence, through the elder-dialogue handoff.
+static void AstLinkStateSleeping(void) {
+  unsigned ep = g_ram[0x2b2] >> 1;
+  if (ep >= 3 || player_sleep_in_bed_state > 4) abort();
+  static const uint8 directions[] = {6, 4, 6};
+  static const uint8 vx[] = {21, 0xf0, 21};
+  switch (player_sleep_in_bed_state) {
+  case 0:
+    if (sign8(--link_countdown_for_dash)) {
+      player_sleep_in_bed_state++;
+      link_pose_during_opening++;
+      link_direction_facing = directions[ep];
+      link_countdown_for_dash = 16;
+    }
+    if (!(frame_counter & 31)) AncillaAdd_Snoring(0x21, 1);
+    break;
+  case 1:
+    if (sign8(--link_countdown_for_dash)) {
+      link_actual_vel_y = 4;
+      link_actual_vel_x = vx[ep];
+      link_actual_vel_z = link_actual_vel_z_copy = 24;
+      link_incapacitated_timer = 16;
+      link_auxiliary_state = 2;
+      player_sleep_in_bed_state++;
+      link_pose_during_opening++;
+    }
+    break;
+  case 2:
+    WORD(g_ram[0x40]) = link_x_coord;
+    WORD(g_ram[0x3e]) = link_y_coord;
+    Player_ChangeZ(2);
+    link_cant_change_direction = 0;
+    draw_water_ripples_or_grass = 0;
+    Link_MovePosition();
+    if (sign8(link_z_coord) && sign8(link_actual_vel_z)) {
+      link_z_coord = 0;
+      link_auxiliary_state = 0;
+      g_ram[0x5e] = link_cant_change_direction = 0;
+      link_item_in_hand = g_ram[0x37a] = player_handler_timer = g_ram[0x37b] = link_electrocute_on_touch = 0;
+      link_actual_vel_x = link_actual_vel_y = g_ram[0x2e] = link_incapacitated_timer = 0;
+      player_sleep_in_bed_state++;
+      link_countdown_for_dash = 0;
+      Ancilla_Sfx2_Near(0x21);
+    }
+    break;
+  case 3: {
+    // The first three episodes walk to different room-relative targets.
+    if (ep && link_countdown_for_dash > 1) abort();
+    link_direction_last = link_direction = !ep ? 1 : !link_countdown_for_dash ? 4 : ep == 1 ? 2 : 1;
+    Link_HandleVelocity();
+    Link_HandleMovingAnimation_FullLongEntry();
+    if (!ep) {
+      if (link_x_coord <= 0x280) break;
+      link_x_coord = 0x280;
+    } else if (!link_countdown_for_dash) {
+      uint16 target = ep == 1 ? 0x980 : 0xd70;
+      if (link_y_coord <= target) break;
+      link_y_coord = target;
+      link_countdown_for_dash++;
+      break;
+    } else {
+      uint16 target = ep == 1 ? 0x1d88 : 0x178;
+      if (ep == 1 ? link_x_coord > target : link_x_coord <= target) break;
+      link_x_coord = target;
+    }
+    link_direction_facing = 0;
+    player_sleep_in_bed_state++;
+    link_direction_last = link_direction = g_ram[0x2e] = 0;
+    if (ep) link_countdown_for_dash = 0;
+    break;
+  }
+  case 4: break;
+  }
+}
+
 void LinkState_Sleeping() {  // 879a5a
+  if (ZeldaAstOriginalCampaign()) {
+    AstLinkStateSleeping();
+    return;
+  }
   switch (player_sleep_in_bed_state) {
   case 0:
     if (!(frame_counter & 0x1f))
@@ -2463,7 +2553,7 @@ fail:
     link_item_in_hand = 0;
     submodule_index = 4;
     saved_module_for_menu = main_module_index;
-    main_module_index = 14;
+    ZeldaSetMainModule(14);
     animate_heart_refill_countdown = 7;
     Hud_Rebuild();
   } else if (b == 4) { // green potion
@@ -2473,7 +2563,7 @@ fail:
     link_item_in_hand = 0;
     submodule_index = 8;
     saved_module_for_menu = main_module_index;
-    main_module_index = 14;
+    ZeldaSetMainModule(14);
     animate_heart_refill_countdown = 7;
     Hud_Rebuild();
   } else if (b == 5) { // blue potion
@@ -2483,7 +2573,7 @@ fail:
     link_item_in_hand = 0;
     submodule_index = 9;
     saved_module_for_menu = main_module_index;
-    main_module_index = 14;
+    ZeldaSetMainModule(14);
     animate_heart_refill_countdown = 7;
     Hud_Rebuild();
   } else if (b == 6) { // fairy
@@ -2620,7 +2710,7 @@ void LinkItem_Flute() {  // 87a3db
     return;
   flute_countdown = 128;
   Ancilla_Sfx2_Near(19);
-  if (player_is_indoors || overworld_screen_index & 0x40 || main_module_index == 11)
+  if (player_is_indoors || overworld_screen_index & 0x40 || ZeldaGetMainModule() == 11)
     return;
   int i = 4;
   do {
@@ -2939,7 +3029,7 @@ void DoSwordInteractionWithTiles_Mirror() {  // 87a95c
       index_of_changable_dungeon_objs[0] = 0;
       index_of_changable_dungeon_objs[1] = 0;
     }
-  } else if (main_module_index != 11) {
+  } else if (ZeldaGetMainModule() != 11) {
     last_light_vs_dark_world = overworld_screen_index & 0x40;
     if (last_light_vs_dark_world) {
       bird_travel_y_lo[15] = link_y_coord;
@@ -3011,7 +3101,7 @@ do_mirror:
 void Link_PerformDesertPrayer() {  // 87aa6c
   submodule_index = 5;
   saved_module_for_menu = main_module_index;
-  main_module_index = 14;
+  ZeldaSetMainModule(14);
   flag_unk1 = 1;
   some_animation_timer = 22;
   some_animation_timer_steps = 0;
@@ -4239,7 +4329,7 @@ endif_19:
     }
     if (tiledetect_inroom_staircase & 0x77) {
       submodule_index = tiledetect_inroom_staircase & 0x70 ? 16 : 8;
-      main_module_index = 7;
+      ZeldaSetMainModule(7);
       Link_CancelDash();
     } else if (enhanced_features0 & kFeatures0_TurnWhileDashing) {
       // avoid weirdness in stairs
@@ -5691,7 +5781,7 @@ void Player_HandleIncapacitated_Inner2() {  // 87e1d7
 }
 
 void Link_HandleVelocity() {  // 87e245
-  if (submodule_index == 2 && main_module_index == 14 || link_prevent_from_moving) {
+  if (submodule_index == 2 && ZeldaGetMainModule() == 14 || link_prevent_from_moving) {
     link_y_coord_safe_return_lo = link_y_coord;
     link_y_coord_safe_return_hi = link_y_coord >> 8;
     link_x_coord_safe_return_lo = link_x_coord;
@@ -6106,7 +6196,7 @@ void HandleDoorTransitions() {  // 87e901
   // There's an added return to catch the same behavior a bit up, but this one catches more cases,
   // at the expense of link already having done his movement, so by returning here we might
   // miss handling the door causing other kinds of issues.
-  if ((enhanced_features0 & kFeatures0_MiscBugFixes) && !(main_module_index == 7 && submodule_index == 0))
+  if ((enhanced_features0 & kFeatures0_MiscBugFixes) && !(ZeldaGetMainModule() == 7 && submodule_index == 0))
     return;
 
   if (link_direction_last & 0xC && is_standing_in_doorway == 1) {

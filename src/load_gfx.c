@@ -324,7 +324,122 @@ static const int8 kGraphicsLoadSp6[20] = {
 };
 static const uint8 kMirrorWarp_LoadNext_NmiLoad[15] = {0, 14, 15, 16, 17, 0, 0, 0, 0, 0, 0, 18, 19, 20, 0};
 
+// AST item-animation graphics packs, extracted during campaign configuration.
+// Temporary ROM-backed extraction until the unified asset pack is available.
+static struct {
+  bool configured;
+  unsigned pack_count;
+  uint8 raw0[0x600];
+  uint8 compressed[20][0x1000];
+} ast_item_gfx;
+static const uint8 kAstItemGfxIds[20] = {95, 96, 84, 88, 102, 101, 15, 5, 94, 105, 106, 107, 100, 89, 0x5c, 0x5d, 0x5e, 0x5f, 103, 104};
+
+static size_t AstGfxRomOffset(uint32 addr) {
+  return ((addr >> 16) & 0x7f) * 0x8000 + (addr & 0x7fff);
+}
+static uint32 AstGfxPackAddress(const uint8 *rom, bool sprite, unsigned id) {
+  uint32 hi = sprite ? 0x8e8073 : 0x8e8000;
+  return (rom[AstGfxRomOffset(hi) + id] << 16) |
+         (rom[AstGfxRomOffset(hi + 0xdf) + id] << 8) |
+         rom[AstGfxRomOffset(hi + 0x1be) + id];
+}
+// Validate the compressed stream before passing it to the shared decompressor.
+static size_t AstGfxStreamSize(const uint8 *p, size_t available, size_t expected) {
+  size_t i = 0, out = 0;
+  while (i < available) {
+    unsigned cmd = p[i++], len;
+    if (cmd == 0xff) return out == expected ? i : 0;
+    if ((cmd & 0xe0) == 0xe0) {
+      if (i == available) return 0;
+      len = ((cmd & 3) << 8) + p[i++] + 1;
+      cmd = (cmd << 3) & 0xe0;
+    } else {
+      len = (cmd & 31) + 1;
+      cmd &= 0xe0;
+    }
+    size_t n = cmd == 0 ? len : (cmd & 0x80) || cmd == 0x40 ? 2 : 1;
+    if (n > available - i || len > expected - out) return 0;
+    if ((cmd & 0x80) && (unsigned)(p[i] | p[i+1] << 8) >= out) return 0;
+    i += n; out += len;
+  }
+  return 0;
+}
+bool ZeldaConfigureAstItemGraphics(const uint8 *rom, size_t size) {
+  ast_item_gfx.configured = false;
+  if (!rom || (size != 0x400000 && size != 0x100000)) return false;
+  uint32 a = AstGfxPackAddress(rom, true, 0);
+  size_t off = AstGfxRomOffset(a);
+  if ((a & 0xffff) < 0x8000 || off + sizeof(ast_item_gfx.raw0) > size) return false;
+  memcpy(ast_item_gfx.raw0, rom + off, sizeof(ast_item_gfx.raw0));
+  ast_item_gfx.pack_count = size == 0x100000 ? 20 : 8;
+  for (unsigned i = 0; i < ast_item_gfx.pack_count; i++) {
+    a = AstGfxPackAddress(rom, i < 6 || (i >= 8 && i < 14) || i >= 18, kAstItemGfxIds[i]);
+    off = AstGfxRomOffset(a);
+    if ((a & 0xffff) < 0x8000 || off >= size) return false;
+    size_t cap = sizeof(ast_item_gfx.compressed[i]);
+    if (cap > size - off) cap = size - off;
+    size_t n = AstGfxStreamSize(rom + off, cap, (i >= 9 && i <= 11) || i >= 18 ? 0x800 : 0x600);
+    if (!n) return false;
+    memcpy(ast_item_gfx.compressed[i], rom + off, n);
+  }
+  ast_item_gfx.configured = true;
+  return true;
+}
+static const uint8 *AstItemGfxOverride(bool sprite, int id) {
+  if (!g_zenv.ast_mode || !ast_item_gfx.configured) return NULL;
+  if (sprite && !id) return ast_item_gfx.raw0;
+  for (unsigned i = 0; i < ast_item_gfx.pack_count; i++)
+    if (sprite == (i < 6 || (i >= 8 && i < 14) || i >= 18) && id == kAstItemGfxIds[i]) return ast_item_gfx.compressed[i];
+  return NULL;
+}
+
+// Original dungeon tileset selection, $8E:921B. Only validated 3bpp
+// streams are available to this path; missing/invalid packs fail closed.
+static struct {
+  bool ready;
+  uint8 main[37][8], aux[49][4], sprite[144][4];
+  uint8 raw[12][0x600];
+  uint16 palette_bank[(0xe800 - 0xc900) / 2];
+  uint8 packs[2][115][0x1000];
+  bool valid[2][115];
+} ast_tilesets;
+
+bool ZeldaConfigureAstTilesets(const uint8 *rom, size_t size) {
+  ast_tilesets.ready = false;
+  if (size != 0x100000) return false;
+  memcpy(ast_tilesets.main, rom + AstGfxRomOffset(0x8e90f3), sizeof(ast_tilesets.main));
+  memcpy(ast_tilesets.aux, rom + AstGfxRomOffset(0x8e8e17), sizeof(ast_tilesets.aux));
+  memcpy(ast_tilesets.sprite, rom + AstGfxRomOffset(0x8e8bd7), sizeof(ast_tilesets.sprite));
+  memcpy(ast_tilesets.palette_bank, rom + AstGfxRomOffset(0x9bc900), sizeof(ast_tilesets.palette_bank));
+  memset(ast_tilesets.valid, 0, sizeof(ast_tilesets.valid));
+  for (unsigned i = 0; i < 12; i++) {
+    uint32 a = AstGfxPackAddress(rom, true, i);
+    size_t off = AstGfxRomOffset(a);
+    if ((a & 0xffff) < 0x8000 || off + 0x600 > size) return false;
+    memcpy(ast_tilesets.raw[i], rom + off, 0x600);
+  }
+  for (unsigned spr = 0; spr < 2; spr++) for (unsigned i = spr ? 12 : 0; i < (spr ? 103 : 115); i++) {
+    uint32 a = AstGfxPackAddress(rom, spr, i);
+    size_t off = AstGfxRomOffset(a);
+    if ((a & 0xffff) < 0x8000 || off >= size) continue;
+    size_t cap = sizeof(ast_tilesets.packs[spr][i]);
+    if (cap > size - off) cap = size - off;
+    size_t n = AstGfxStreamSize(rom + off, cap, 0x600);
+    if (!n) continue;
+    memcpy(ast_tilesets.packs[spr][i], rom + off, n);
+    ast_tilesets.valid[spr][i] = true;
+  }
+  ast_tilesets.ready = true;
+  return true;
+}
+static void AstDecompressTileset(uint8 *dst, bool sprite, unsigned id) {
+  if (!ast_tilesets.ready || id >= 115 || !ast_tilesets.valid[sprite][id]) Die("Invalid original AST tileset graphics pack");
+  Decompress(dst, ast_tilesets.packs[sprite][id]);
+}
+
 static const uint8 *GetCompSpritePtr(int i) {
+  const uint8 *p = AstItemGfxOverride(true, i);
+  if (p) return p;
   return kSprGfx(i).ptr;
 }
 
@@ -516,9 +631,11 @@ void DecompressAnimatedDungeonTiles(uint8 a) {  // 80d337
 }
 
 void DecompressAnimatedOverworldTiles(uint8 a) {  // 80d394
-  Decomp_bg(&g_ram[0x14000], a);
+  if (ZeldaAstOriginalCampaign()) AstDecompressTileset(&g_ram[0x14000], false, a);
+  else Decomp_bg(&g_ram[0x14000], a);
   Do3To4Low16Bit(&g_ram[0x9000 + 0x1680], &g_ram[0x14000], 64);
-  Decomp_bg(&g_ram[0x14000], a + 1);
+  if (ZeldaAstOriginalCampaign()) AstDecompressTileset(&g_ram[0x14000], false, a + 1);
+  else Decomp_bg(&g_ram[0x14000], a + 1);
   Do3To4Low16Bit(&g_ram[0x9000 + 0x1E80], &g_ram[0x14000], 32);
   animated_tile_vram_addr = 0x3c00;
 }
@@ -815,6 +932,10 @@ void InitializeTilesets() {  // 80e19b
   LoadCommonSprites();
 
   const uint8 *p = kSpriteTilesets[sprite_graphics_index];
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_tilesets.ready || sprite_graphics_index >= countof(ast_tilesets.sprite)) Die("Invalid AST sprite theme");
+    p = ast_tilesets.sprite[sprite_graphics_index];
+  }
   if (p[0]) sprite_gfx_subset_0 = p[0];
   if (p[1]) sprite_gfx_subset_1 = p[1];
   if (p[2]) sprite_gfx_subset_2 = p[2];
@@ -827,6 +948,11 @@ void InitializeTilesets() {  // 80e19b
 
   const uint8 *mt = kMainTilesets[main_tile_theme_index];
   const uint8 *at = kAuxTilesets[aux_tile_theme_index];
+  if (ZeldaAstOriginalCampaign()) {
+    if (main_tile_theme_index >= countof(ast_tilesets.main) || aux_tile_theme_index >= countof(ast_tilesets.aux)) Die("Invalid AST dungeon theme");
+    mt = ast_tilesets.main[main_tile_theme_index];
+    at = ast_tilesets.aux[aux_tile_theme_index];
+  }
 
   aux_bg_subset_0 = at[0] ? at[0] : mt[3];
   aux_bg_subset_1 = at[1] ? at[1] : mt[4];
@@ -960,7 +1086,8 @@ void Do3To4Low(uint16 *vram_ptr, const uint8 *decomp_addr) {  // 80e63c
 }
 
 void LoadSpriteGraphics(uint16 *vram_ptr, int gfx_pack, uint8 *decomp_addr) {  // 80e583
-  Decomp_spr(decomp_addr, gfx_pack);
+  if (ZeldaAstOriginalCampaign()) AstDecompressTileset(decomp_addr, true, gfx_pack);
+  else Decomp_spr(decomp_addr, gfx_pack);
   if (gfx_pack == 0x52 || gfx_pack == 0x53 || gfx_pack == 0x5a || gfx_pack == 0x5b ||
       gfx_pack == 0x5c || gfx_pack == 0x5e || gfx_pack == 0x5f)
     Do3To4High(vram_ptr, decomp_addr);
@@ -969,7 +1096,8 @@ void LoadSpriteGraphics(uint16 *vram_ptr, int gfx_pack, uint8 *decomp_addr) {  /
 }
 
 void LoadBackgroundGraphics(uint16 *vram_ptr, int gfx_pack, int slot, uint8 *decomp_addr) {  // 80e609
-  Decomp_bg(decomp_addr, gfx_pack);
+  if (ZeldaAstOriginalCampaign()) AstDecompressTileset(decomp_addr, false, gfx_pack);
+  else Decomp_bg(decomp_addr, gfx_pack);
   if ((main_tile_theme_index >= 0x20) ? (slot == 7 || slot == 2 || slot == 3 || slot == 4) : (slot >= 4))
     Do3To4High(vram_ptr, decomp_addr);
   else
@@ -977,8 +1105,15 @@ void LoadBackgroundGraphics(uint16 *vram_ptr, int gfx_pack, int slot, uint8 *dec
 }
 
 void LoadCommonSprites() {  // 80e6b7
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_tilesets.ready || misc_sprites_graphics_index >= 12) Die("Invalid AST common sprite pack");
+    Do3To4High(&g_zenv.vram[0x4400], ast_tilesets.raw[misc_sprites_graphics_index]);
+    Do3To4Low(&g_zenv.vram[0x4800], ast_tilesets.raw[6]);
+    Do3To4Low(&g_zenv.vram[0x4c00], ast_tilesets.raw[7]);
+    return;
+  }
   Do3To4High(&g_zenv.vram[0x4400], GetCompSpritePtr(misc_sprites_graphics_index));
-  if (main_module_index != 1) {
+  if (ZeldaGetMainModule() != 1) {
     Do3To4Low(&g_zenv.vram[0x4800], GetCompSpritePtr(6));
     Do3To4Low(&g_zenv.vram[0x4c00], GetCompSpritePtr(7));
   } else {
@@ -989,6 +1124,8 @@ void LoadCommonSprites() {  // 80e6b7
 }
 
 int Decomp_spr(uint8 *dst, int gfx) {  // 80e772
+  const uint8 *p = gfx >= 12 ? AstItemGfxOverride(true, gfx) : NULL;
+  if (p) return Decompress(dst, p);
   if (gfx < 12)
     gfx = 12; // ensure it wont decode bad sheets.
   MemBlk blk = kSprGfx(gfx);
@@ -1001,6 +1138,8 @@ int Decomp_spr(uint8 *dst, int gfx) {  // 80e772
 }
 
 int Decomp_bg(uint8 *dst, int gfx) {  // 80e78f
+  const uint8 *p = AstItemGfxOverride(false, gfx);
+  if (p) return Decompress(dst, p);
   return Decompress(dst, kBgGfx(gfx).ptr);
 }
 
@@ -1231,7 +1370,7 @@ void PaletteFilter_StartBlindingWhite() {  // 80ef27
   } else {
     if (++palette_filter_countdown == 31) {
       darkening_or_lightening_screen ^= 2;
-      if (main_module_index != 21)
+      if (ZeldaGetMainModule() != 21)
         return;
       zelda_snes_dummy_write(HDMAEN, 0);
       HDMAEN_copy = 0;
@@ -1429,7 +1568,8 @@ void SpotlightInternal(uint8 x, uint8 y) {  // 80f29d
   spotlight_var2 = y;
 
   zelda_snes_dummy_write(HDMAEN, 0);
-  HdmaSetup(0xF2FB, 0xF2FB, 0x41, (uint8)WH0, (uint8)WH0, 0);
+  uint32 table = ZeldaAstOriginalCampaign() ? 0x80db27 : 0xF2FB;
+  HdmaSetup(table, table, 0x41, (uint8)WH0, (uint8)WH0, 0);
 
   W12SEL_copy = 0x33;
   W34SEL_copy = 3;
@@ -1456,6 +1596,9 @@ void IrisSpotlight_ConfigureTable() {  // 80f312
   if (r6 < 224)
     r6 = 224;
   uint16 r4 = r14 * 2 - r6;
+  bool original = ZeldaAstOriginalCampaign();
+  uint16 *table = original ? hdma_table_unused : hdma_table_dynamic;
+  unsigned limit = original ? 224 : 240;
   for(;;) {
     uint16 r8 = 0xff;
     if (r6 < spotlight_y_upper) {
@@ -1464,19 +1607,24 @@ void IrisSpotlight_ConfigureTable() {  // 80f312
         spotlight_var4--;
       r8 = IrisSpotlight_CalculateCircleValue(t);
     }
-    if (r4 < 240)
-      hdma_table_dynamic[r4] = r8;
-    if (r6 < 240)
-      hdma_table_dynamic[r6] = r8;
+    if (r4 < limit)
+      table[r4] = r8;
+    if (r6 < limit)
+      table[r6] = r8;
     if (r4 == r14)
       break;
     r4++, r6--;
   }
 
-  for (int i = 224; i < 240; i++)
-    hdma_table_dynamic[i] = 0;
-
-  memcpy(hdma_table_unused, hdma_table_dynamic, 224  * sizeof(uint16));
+  if (original) {
+    // AST builds the window table in $7F:7000, then copies exactly
+    // 224 scanlines to the live table at $7E:1B00.
+    memcpy(hdma_table_dynamic_orig_pos, table, 224 * sizeof(uint16));
+  } else {
+    for (int i = 224; i < 240; i++)
+      hdma_table_dynamic[i] = 0;
+    memcpy(hdma_table_unused, hdma_table_dynamic, 224 * sizeof(uint16));
+  }
 
   spotlight_var1 += kSpotlight_delta_size[spotlight_var2 >> 1];
 
@@ -1491,20 +1639,24 @@ void IrisSpotlight_ConfigureTable() {  // 80f312
   subsubmodule_index = 0;
   submodule_index = 0;
 
-  if (main_module_index == 7 || main_module_index == 16) {
+  if (ZeldaGetMainModule() == 7 || ZeldaGetMainModule() == 16) {
     if (!player_is_indoors)
-      sound_effect_ambient = overworld_music[BYTE(overworld_screen_index)] >> 4;
-    if (queued_music_control != 0xff)
+      sound_effect_ambient = original ?
+          ((BYTE(overworld_screen_index) == 0x43 || BYTE(overworld_screen_index) == 0x45 || BYTE(overworld_screen_index) == 0x47) ? 9 : sound_effect_ambient) :
+          overworld_music[BYTE(overworld_screen_index)] >> 4;
+    if (!original && queued_music_control != 0xff)
       music_control = queued_music_control;
   }
   main_module_index = saved_module_for_menu;
-  if (main_module_index == 6)
+  if (ZeldaGetMainModule() == 6)
     Sprite_ResetAll();
 }
 
 void IrisSpotlight_ResetTable() {  // 80f427
-  for (int i = 0; i < 240; i++)
-    hdma_table_dynamic[i] = 0xff00;
+  bool original = ZeldaAstOriginalCampaign();
+  uint16 *table = original ? hdma_table_dynamic_orig_pos : hdma_table_dynamic;
+  for (int i = 0; i < (original ? 224 : 240); i++)
+    table[i] = 0xff00;
 }
 
 uint16 IrisSpotlight_CalculateCircleValue(uint8 a) {  // 80f4cc
@@ -1722,7 +1874,96 @@ void Overworld_LoadAllPalettes() {  // 82c5b2
     main_palette_buffer[0x1b0 / 2 + i] = aux_palette_buffer[0x1d0 / 2 + i];
 }
 
+// AST palette offsets and indexed selection tables in bank $9B. Retain the
+// shared palette-buffer writers; avatar selection uses original saved identity.
+static const uint16 *AstPaletteWords(unsigned addr, unsigned count) {
+  if (!ast_tilesets.ready || addr < 0xc900 || addr + 2*count > 0xe800) Die("Invalid AST palette range");
+  return (const uint16 *)((const uint8 *)ast_tilesets.palette_bank + addr - 0xc900);
+}
+static unsigned AstPaletteByte(unsigned addr) {
+  if (addr < 0xc900 || addr >= 0xe800) Die("Invalid AST palette index");
+  return ((const uint8 *)ast_tilesets.palette_bank)[addr - 0xc900];
+}
+static unsigned AstPaletteWord(unsigned addr) {
+  return AstPaletteByte(addr) | AstPaletteByte(addr+1)<<8;
+}
+static void AstPaletteSp0L(void) {
+  Palette_LoadSingle(AstPaletteWords(0xcb02 + AstPaletteByte(0xe3ce + palette_sp0l),7),palette_swap_flag?0x1e2:0x102,6);
+}
+static void AstPaletteSpriteMain(void) {
+  Palette_LoadMultiple(AstPaletteWords(0xc97c + AstPaletteWord(0xe47d + (overworld_screen_index&0x40?2:0)),60),0x122,14,3);
+}
+static void AstPaletteSpriteAux(void) {
+  Palette_LoadSingle(AstPaletteWords(0xcc44 + AstPaletteWord(0xe3de + 2*palette_sp5l),7),0x1a2,6);
+  Palette_LoadSingle(AstPaletteWords(0xcc44 + AstPaletteWord(0xe3de + 2*palette_sp6l),7),0x1c2,6);
+}
+static void AstPaletteWeapons(void) {
+  Palette_LoadMultiple_Arbitrary(AstPaletteWords(0xcda2 + AstPaletteByte(0xe3bc + link_sword_type),3),0x1b2,2);
+  flag_update_cgram_in_nmi++;
+  Palette_LoadMultiple_Arbitrary(AstPaletteWords(0xcdba + AstPaletteByte(0xe3c9 + link_shield_type),4),0x1b8,3);
+  flag_update_cgram_in_nmi++;
+}
+static void AstPaletteSpriteEnvironment(void) {
+  if (player_is_indoors) {
+    Palette_LoadSingle(AstPaletteWords(0xcbaa + AstPaletteByte(0xe3ce + palette_sp6r_indoors),7),0x1d2,6);
+  } else {
+    unsigned t=(overworld_screen_index&0x40)?9:7;
+    Palette_LoadSingle(AstPaletteWords(0xcbaa + AstPaletteByte(0xe3ce + t),7),palette_swap_flag?0x1f2:0x112,6);
+    Palette_LoadSingle(AstPaletteWords(0xcbaa + AstPaletteByte(0xe3ce + t-1),7),0x1d2,6);
+  }
+}
+static void AstPaletteAvatar(void) {
+  if (g_zenv.sram[0x1c] > 1 || link_armor > 4 || link_item_gloves > 3) Die("Invalid AST avatar palette");
+  Palette_LoadMultiple_Arbitrary(AstPaletteWords(AstPaletteWord(0xe605 + 2*g_zenv.sram[0x1c])+2*AstPaletteByte(0xe410 + link_armor),15),0x1e2,14);
+  if (link_item_gloves) main_palette_buffer[0xfd]=aux_palette_buffer[0xfd]=AstPaletteWord(0xe5ff + 2*(link_item_gloves-1));
+  flag_update_cgram_in_nmi++;
+}
+static void AstPaletteHud(void) {
+  Palette_LoadMultiple(AstPaletteWords(0xcdd2 + AstPaletteByte(0xe451 + hud_palette),32),0,15,1);
+}
+static void AstDungeonLoadPalettes() {
+  overworld_palette_aux_or_main = 0;
+  Palette_BgAndFixedColor_Black();
+  AstPaletteSp0L();
+  AstPaletteSpriteMain();
+  AstPaletteSpriteAux();
+  AstPaletteWeapons();
+  AstPaletteSpriteEnvironment();
+  AstPaletteAvatar();
+  AstPaletteHud();
+  const uint16 *src=AstPaletteWords(0xcea6 + AstPaletteWord(0xe455 + palette_main_indoors),90);
+  Palette_LoadMultiple(src,0x42,14,5);
+  Palette_LoadSingle(src,palette_swap_flag?0x1f2:0x112,6);
+  Overworld_LoadPalettesInner();
+}
+
+// $82:C24F and $8C relocated palette loader, regular outdoor screens.
+void ZeldaAstOverworldBasePalettes(void) {
+  assert(ZeldaAstOriginalCampaign() && !player_is_indoors && overworld_screen_index < 64);
+  uint8 sc=overworld_screen_index;
+  overworld_palette_mode = sc == 7 ? 3 : sc == 3 || sc == 5 ? 2 : 0;
+  overworld_palette_aux_or_main &= 0xff;
+  AstPaletteSpriteMain(); AstPaletteSpriteEnvironment(); AstPaletteSpriteAux();
+  AstPaletteWeapons(); AstPaletteAvatar();
+  palette_sp0l = (g_ram[0xf3cc]&0x40) ? 3 : 1;
+  AstPaletteSp0L(); AstPaletteHud();
+  Palette_LoadMultiple(AstPaletteWords(0xde3a + AstPaletteWord(0xe445 + 2*WORD(overworld_palette_mode)),35),0x42,6,4);
+}
+void ZeldaAstOverworldAuxPalettes(const int8 *bg, const int8 *spr) {
+  overworld_palette_aux_or_main &= 0xff;
+  if (bg[0]>=0) overworld_palette_aux1_bp2to4_hi=bg[0];
+  if (bg[1]>=0) overworld_palette_aux2_bp5to7_hi=bg[1];
+  if (bg[2]>=0) overworld_palette_aux3_bp7_lo=bg[2];
+  if (spr[0]>=0) palette_sp5l=spr[0];
+  if (spr[1]>=0) palette_sp6l=spr[1];
+  Palette_LoadMultiple(AstPaletteWords(0xdfde + AstPaletteWord(0xe41d+2*overworld_palette_aux1_bp2to4_hi),21),0x52,6,2);
+  Palette_LoadMultiple(AstPaletteWords(0xdfde + AstPaletteWord(0xe41d+2*overworld_palette_aux2_bp5to7_hi),21),0xb2,6,2);
+  Palette_LoadSingle(AstPaletteWords(0xdd76 + AstPaletteByte(0xe3ce + overworld_palette_aux3_bp7_lo),7),0xe2,6);
+  AstPaletteSpriteAux();
+}
+
 void Dungeon_LoadPalettes() {  // 82c630
+  if (ZeldaAstOriginalCampaign()) { AstDungeonLoadPalettes(); return; }
   overworld_palette_aux_or_main = 0;
   Palette_BgAndFixedColor_Black();
   Palette_Load_Sp0L();
@@ -1895,6 +2136,14 @@ void Palette_ElectroThemedGear() {  // 8ed6d1
 }
 
 void LoadGearPalettes_bunny() {  // 8ed6dd
+  if (ZeldaAstOriginalCampaign()) {
+    Palette_LoadMultiple_Arbitrary(AstPaletteWords(0xcda2 + AstPaletteByte(0xe3bc + link_sword_type),3),0x1b2,2);
+    Palette_LoadMultiple_Arbitrary(AstPaletteWords(0xcdba + AstPaletteByte(0xe3c9 + link_shield_type),4),0x1b8,3);
+    if (g_zenv.sram[0x1c] > 1) Die("Invalid AST avatar palette");
+    Palette_LoadMultiple_Arbitrary(AstPaletteWords(AstPaletteWord(0xe605 + 2*g_zenv.sram[0x1c]) + 2*AstPaletteByte(0xe410 + 3),15),0x1e2,14);
+    flag_update_cgram_in_nmi++;
+    return;
+  }
   LoadGearPalettes(link_sword_type, link_shield_type, 3);
 }
 

@@ -25,6 +25,8 @@ Cart* cart_init(Snes* snes) {
 }
 
 void cart_free(Cart* cart) {
+  free(cart->rom);
+  free(cart->ram);
   free(cart);
 }
 
@@ -41,8 +43,9 @@ void cart_load(Cart* cart, int type, uint8_t* rom, int romSize, int ramSize) {
   if(cart->rom != NULL) free(cart->rom);
   cart->rom = (uint8_t*)malloc(romSize);
   cart->romSize = romSize;
-  assert(ramSize == cart->ramSize);
-  memset(cart->ram, 0, ramSize);
+  free(cart->ram);
+  cart->ram = ramSize ? (uint8_t *)calloc(1, ramSize) : NULL;
+  assert(!ramSize || cart->ram);
   cart->ramSize = ramSize;
   memcpy(cart->rom, rom, romSize);
 }

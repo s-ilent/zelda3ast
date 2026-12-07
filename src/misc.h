@@ -50,6 +50,23 @@ void RoomDraw_AdjustTorchLightingChange(uint16 x, uint16 y, uint16 r8);
 int Dungeon_PrepOverlayDma_nextPrep(int dst, uint16 r8);
 int Dungeon_PrepOverlayDma_watergate(int dst, uint16 r8, uint16 r6, int loops);
 void Module05_LoadFile();
+bool ZeldaConfigureAstWorldLoad(const uint8 *rom, size_t size);
+void ZeldaAstWorldLoadPrefix();
+void ZeldaAstWorldLoadModule();
+typedef enum AstWorldLoadRoute {
+  kAstWorldLoad_Overworld,
+  kAstWorldLoad_Dungeon,
+  kAstWorldLoad_DungeonTemporaryEntrance,
+} AstWorldLoadRoute;
+// Returns at first HUD call; not the full world-loading handler.
+AstWorldLoadRoute ZeldaAstWorldLoadPrepareRoute(uint8 *previous_entrance);
+void ZeldaAstWorldLoadHudAndRoute(AstWorldLoadRoute route);
+void ZeldaAstWorldLoadDungeonEntrance();
+typedef struct AstBedInfo {
+  uint16 x,y,blanket_x,blanket_y;
+  uint8 timer,direction,pose;
+} AstBedInfo;
+const AstBedInfo *ZeldaAstGetBedInfo();
 void Module13_BossVictory_Pendant();
 void BossVictory_Heal();
 void Dungeon_StartVictorySpin();

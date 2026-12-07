@@ -133,7 +133,7 @@ static const uint8 kTagalongDraw_SprInfo0[24] = {
 static const uint16 kTagalongDraw_SprOffs0[2] = {0x170, 0xc0};
 static const uint16 kTagalongDraw_SprOffs1[2] = {0x1c0, 0x110};
 bool Tagalong_IsFollowing() {
-  uint8 main = main_module_index;
+  uint8 main = ZeldaGetMainModule();
   uint8 sub = submodule_index;
   return !flag_is_link_immobilized && sub != 10 && !(main == 9 && sub == 0x23) && !(main == 14 && (sub == 1 || sub == 2));
 }
@@ -190,13 +190,21 @@ bool Follower_CheckBlindTrigger() {  // 899e90
 }
 
 void Follower_Initialize() {  // 899efc
-  tagalong_y_lo[0] = link_y_coord;
-  tagalong_y_hi[0] = link_y_coord >> 8;
-
-  tagalong_x_lo[0] = link_x_coord;
-  tagalong_x_hi[0] = link_x_coord >> 8;
-
-  tagalong_layerbits[0] = kTagalongFlags[link_is_on_lower_level] >> 2 | (link_direction_facing >> 1);
+  uint8 layer = kTagalongFlags[link_is_on_lower_level] >> 2 | (link_direction_facing >> 1);
+  if (ZeldaAstOriginalCampaign()) {
+    // Original AST uses 27-entry follower history arrays, not ALTTP's 20.
+    g_ram[0x1a00] = link_y_coord;
+    g_ram[0x1a1b] = link_y_coord >> 8;
+    g_ram[0x1a36] = link_x_coord;
+    g_ram[0x1a51] = link_x_coord >> 8;
+    g_ram[0x1a87] = layer;
+  } else {
+    tagalong_y_lo[0] = link_y_coord;
+    tagalong_y_hi[0] = link_y_coord >> 8;
+    tagalong_x_lo[0] = link_x_coord;
+    tagalong_x_hi[0] = link_x_coord >> 8;
+    tagalong_layerbits[0] = layer;
+  }
   timer_tagalong_reacquire = 64;
   tagalong_var2 = 0;
   tagalong_var1 = 0;
@@ -623,8 +631,8 @@ void Follower_AnimateMovement_preserved(uint8 ain, uint16 xin, uint16 yin) {  //
   } else if (follower_indicator == 11) {
     av = (frame_counter >> 1) & 4;
   } else if ((follower_indicator == 12 || follower_indicator == 13) && follower_dropped || flag_is_link_immobilized ||
-             submodule_index == 10 || main_module_index == 9 && submodule_index == 0x23 ||
-             main_module_index == 14 && (submodule_index == 1 || submodule_index == 2) ||
+             submodule_index == 10 || ZeldaGetMainModule() == 9 && submodule_index == 0x23 ||
+             ZeldaGetMainModule() == 14 && (submodule_index == 1 || submodule_index == 2) ||
              (link_y_vel | link_x_vel) == 0) {
     av = sc = 4;
   } else {

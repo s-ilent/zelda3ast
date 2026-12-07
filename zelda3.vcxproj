@@ -233,6 +233,7 @@
     <ClCompile Include="src\glsl_shader.c" />
     <ClCompile Include="src\hud.c" />
     <ClCompile Include="src\load_gfx.c" />
+    <ClCompile Include="src\assets.c" />
     <ClCompile Include="src\main.c" />
     <ClCompile Include="src\messaging.c" />
     <ClCompile Include="src\misc.c" />

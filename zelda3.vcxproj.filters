@@ -181,6 +181,9 @@
     <ClCompile Include="src\load_gfx.c">
       <Filter>Zelda</Filter>
     </ClCompile>
+    <ClCompile Include="src\assets.c">
+      <Filter>Zelda</Filter>
+    </ClCompile>
     <ClCompile Include="src\main.c">
       <Filter>Zelda</Filter>
     </ClCompile>

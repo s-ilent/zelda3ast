@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""AST83 focused differential verification of the current checkout.
+No source ROMs or generated assets are included in this checkpoint.
+"""
+import csv, hashlib, os, shutil, subprocess, sys, tempfile, zipfile
+from pathlib import Path
+here=Path(__file__).resolve().parent
+corpus=Path(sys.argv[1]).resolve(); out=Path(sys.argv[2]).resolve();out.mkdir(parents=True,exist_ok=True)
+source=here.parents[1]
+import json
+hashes=json.loads((here/'input-hashes.json').read_text())
+def sha(b):return hashlib.sha256(b).hexdigest()
+def run(args,**kw):return subprocess.run(args,check=True,**kw)
+def write_rows(path,rows):
+    assert rows
+    with path.open('w',newline='') as f:
+        wr=csv.DictWriter(f,fieldnames=list(rows[0]));wr.writeheader();wr.writerows(rows)
+with tempfile.TemporaryDirectory() as tmp:
+    t=Path(tmp)
+    # Use the live checkout (including edits to tracked files), not a historical patch stack.
+    src=t/'zelda3';src.mkdir()
+    tracked=subprocess.check_output(['git','ls-files','-z'],cwd=source).decode().split('\0')
+    for name in tracked:
+        if not name.startswith(('src/','snes/','third_party/','assets/','other/')):continue
+        p=source/name
+        if not p.is_file():continue
+        target=src/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(p,target)
+    print('verification source:',subprocess.check_output(['git','rev-parse','HEAD'],cwd=source,text=True).strip(),flush=True)
+    inc=t/'include';inc.mkdir();(inc/'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
+    with zipfile.ZipFile(corpus/'AST-PC-Corpus.zip') as z:
+        us=z.read(next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc')))
+        assert sha(us)==hashes['us'];(src/'zelda3.sfc').write_bytes(us)
+        for w in range(1,5):
+            orig=z.read(next(n for n in z.namelist() if f'Dai-{w}-wa' in n and n.endswith('.bs')))
+            supp=z.read(next(n for n in z.namelist() if f'(Week {w})' in n and n.endswith('.sfc')))
+            assert sha(orig)==hashes[f'original_w{w}'] and sha(supp)==hashes[f'supplement_w{w}']
+            (t/f'original{w}.bs').write_bytes(orig);(t/f'supplement{w}.sfc').write_bytes(supp)
+    run([sys.executable,'assets/restool.py','--extract-from-rom'],cwd=src,stdout=subprocess.DEVNULL)
+    assets=src/'zelda3_assets.dat'
+    common=['cc','-O1','-ffunction-sections','-fdata-sections','-I.','-iquote','src','-I'+str(inc),'-DAST57_SCRATCH_AUDIT']
+    units=[str(p.relative_to(src)) for p in sorted((src/'src').glob('*.c')) if p.name not in ('main.c','config.c','glsl_shader.c','opengl.c')]+[str(p.relative_to(src)) for p in sorted((src/'snes').glob('*.c'))]+['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
+    objs=[]
+    for i,unit in enumerate(units):
+        obj=t/f'unit{i}.o';run(common+['-c',unit,'-o',str(obj)],cwd=src);objs.append(str(obj))
+    for name in ('original_overworld_properties_probe','original_overworld_exit_probe','compare_probe'):
+        run(common+[str(here/(name+'.c'))]+objs+['-Wl,--gc-sections','-lm']+(['-Wl,--wrap=cart_read,--wrap=cart_write'] if name!='compare_probe' else [])+['-o',str(t/name)],cwd=src)
+    print('compiled three focused probes',flush=True)
+    rooms=[];routine=[];prefix=[]
+    prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
+    for w in range(5):
+        orig=t/f'original{w}.bs' if w else src/'zelda3.sfc'
+        r=run([str(t/'original_overworld_exit_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=90)
+        rows=list(csv.DictReader(r.stdout.splitlines()));assert len(rows)==(248 if w else 304)
+        assert all(all(x[k]=='0' for k in ('wram_outside_stack','vram','cgram','oam')) for x in rows);routine.extend(rows)
+        if not w:continue
+        r=run([str(t/'original_overworld_properties_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
+        rows=list(csv.DictReader(r.stdout.splitlines()));assert len(rows)=={1:4683,2:3920,3:3605,4:1515}[w]
+        assert all(all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) and x['native_x']==x['reference_x'] and x['native_y']==x['reference_y'] and x['ref_pc']=='808088' for x in rows)
+        for identity in range(1,8):
+            rr=[x for x in rows if int(x['identity'])==identity]
+            assert rr[-1]['module']=='4' and rr[-1]['submodule']=='0' and sum(x['module']=='11' for x in rr)==18
+        rooms.extend(rows)
+        pr=[dict(zip(prefix_keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_FINAL,')];assert len(pr)==7 and all(all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in pr);prefix.extend(pr)
+        print('week',w,'frames',len(rows),'outdoor-property cases',len(pr),flush=True)
+    write_rows(out/'original-room-exit-comparison.csv',rooms);write_rows(out/'original-overworld-exit-comparison.csv',routine);write_rows(out/'original-overworld-properties-comparison.csv',prefix)
+    control={r['test']:r['control_sha256'] for r in csv.DictReader((here/'ast81-regression.csv').open())}
+    reg=[];env=dict(os.environ);env.pop('AST53_US_COMPARE',None);env.pop('AST61_FIXTURE',None);env.pop('AST53_DETAIL',None)
+    def check(name,data):
+        h=sha(data);assert h==control[name],(name,h,control[name]);reg.append(dict(test=name,candidate_sha256=h,control_sha256=control[name],result='PASS'))
+    for name,n in [('us-native.raw',120),('us-diff.raw',10)]:
+        e=dict(env)
+        if n==10:e['AST53_US_COMPARE']='1'
+        data=run([str(t/'compare_probe'),str(src/'zelda3.sfc'),str(assets),str(n)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=e,timeout=90).stdout
+        check(name,data)
+    for w in range(1,5):
+        with zipfile.ZipFile(corpus/f'ast{w}.zip') as z:
+            b=z.read(next(n for n in z.namelist() if n.endswith('.smc')));b=b[len(b)%32768:]
+        assert sha(b)==hashes[f'restored_w{w}'];p=t/'restored.sfc';p.write_bytes(b)
+        for f in ('cold','carry'):
+            e=dict(env)
+            if f=='carry':e['AST61_FIXTURE']=f
+            data=run([str(t/'compare_probe'),str(p),str(assets),'post-logo'],capture_output=True,env=e,timeout=90).stdout
+            check(f'smoke-{w}-{f}.csv',data)
+    write_rows(out/'ast83-regression.csv',reg)
+    print('all focused tests passed',len(rooms),len(routine),len(prefix),len(reg),flush=True)

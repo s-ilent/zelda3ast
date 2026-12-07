@@ -1,0 +1,13 @@
+# AST79 — Original scripted wake-up and dialogue preparation
+Parent AST78-original-opening-movement.zip; pinned upstream 45a149d8b4bb8098f53d1009f76e76e7d8b79bbf. 35 cumulative patches. No ROMs or executables.
+
+## Implementation
+Original sleeping-player states 0–4 for episodes 1–3: countdown, pose change, hop, velocity/gravity landing, scripted episode-specific walk and elder handoff. Shared native Link_MovePosition, Player_ChangeZ, Link_HandleVelocity and Link_HandleMovingAnimation_FullLongEntry. The Week 2 X target uses the original inclusive comparison; the elder barrier can move the player back one pixel. Scope guard restricts sleeping dispatch to the three starting rooms, bounded states, no follower and directional-only latched input. Existing ALTTP sleep path unchanged. Shared interface preparation extracted from Module0E_Interface; only a bounded test entry is exposed, full AST interface dispatch still guarded.
+
+## Validation
+21 independent synthetic startup sequences across weeks 1–3, 136/172/128 logical frames per identity respectively; 3052 comparisons, all reach wire module 0A/02 with sleep state 4. Idle or alternating directional input after first frame. Original main-loop body plus synthetic NMI and actual RTI; no reference state copied after start. No additional comparison exclusions. All 21 chained cases then pass the interface preparation at $80:E059 (separately invoked module prefix, not another complete frame). Tests use original ROM plus documented supplemental floor banks, same prior fixtures and scratch exclusions. Actual Japanese text renderer remains unsupported.
+
+ALTTP 120 native and 10 differential rows match retained pristine controls on final candidate. 6 restored scenarios match retained AST78 records; 630 complete prior opening-frame regression rows confirmed. Prior 1120 awake movement frames rerun before the final interface-only refactor, passed. All 34 parent patches applied from source archive; incremental patch 35 independently applies to exact parent files and reproduces tested files. Full clean runner not executed end-to-end. No room exit, Week 1 awake bee hook, dialogue rendering/dismissal, independent boot, physical timing, pixels/audio or host verification claimed.
+
+## Reproduction
+python run_compare.py <corpus directory> <output directory>. New original_wakeup_probe accepts original ROM, ALTTP asset pack, week and supplemental ROM. Its CSV records logical frames; assertions verify the subsequent separate interface preparation; stderr emits DIALOGUE_PREFIX_PASS for each case. Week 4 intentionally produces no wake-up rows. See original-wakeup-comparison.csv and original-dialogue-prefix-comparison.csv.

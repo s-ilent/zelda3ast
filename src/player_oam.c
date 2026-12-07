@@ -794,7 +794,7 @@ void LinkOam_Main() {  // 8da18e
   }
   yt = draw_water_ripples_or_grass ? 10 : 0;
 
-  if (submodule_index == 14 && main_module_index != 18 && ((yt = 10), link_actual_vel_x)) {
+  if (submodule_index == 14 && ZeldaGetMainModule() != 18 && ((yt = 10), link_actual_vel_x)) {
     if (link_direction_facing != 4 && link_direction_facing != 6) {
       rt = kPlayerOam_Tab1[link_animation_steps];
       yt = which_staircase_index & 4 ? 0x1a : 0x19;
