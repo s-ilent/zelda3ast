@@ -5,6 +5,7 @@
 #include "player.h"
 #include <string.h>
 #include "variables.h"
+#include "load_gfx.h"
 
 static uint16_t ReadWord(const uint8_t *p) {
   return p[0] | (uint16_t)p[1] << 8;
@@ -359,4 +360,122 @@ bool AstBroadcast_NativeEvent(uint8_t *ram, unsigned bit, bool activation, void 
     return true;
   }
   return false;
+}
+
+// Resolve original item award and episode score pointers from the operands
+// of the actual receipt routine, not from the restored ROM layout.
+bool AstBroadcast_ExtractScoreTables(const uint8_t *rom, size_t size, AstScoreTables *out) {
+  if (!rom || size != 0x100000 || !out) return false;
+  const uint8_t *caller = rom + 9 * 32768u + 0x67a;
+  if (caller[0] != 0xc2 || caller[1] != 0x20 || caller[2] != 0xbf || caller[5] != 0x8a ||
+      caller[6] != 0x22 || caller[9] != 0x8a || caller[10] != 0x22 || caller[13] != 0x8a)
+    return false;
+  unsigned awards = ReadWord(caller + 3), add = ReadWord(caller + 7), bonus = ReadWord(caller + 11);
+  if (awards < 0x8000 || awards > 0x10000 - 0xa2 || add < 0x8000 || add > 0xff9a || awards + 0xa2 + 9 != add || bonus != add + 0x30)
+    return false;
+  const uint8_t *bank = rom + 10 * 32768u - 0x8000;
+  const uint8_t *routine = bank + add;
+  if (memcmp(routine, "\x8b\x4b\xab\x5a\x8d\xb4\x02\xad\xb2\x02\x4a\x18\x6d\xb2\x02\xa8\xb9", 17) ||
+      routine[19] != 0x85 || routine[20] != 0x0c || routine[21] != 0xb9 ||
+      routine[24] != 0x85 || routine[25] != 0x0e || bank[bonus] != 0xe0 || bank[bonus + 1] != 0x6e)
+    return false;
+  unsigned ptr = ReadWord(routine + 17);
+  if (ptr < 0x8000 || ptr > 0xfff3 || ReadWord(routine + 22) != ptr + 2) return false;
+  AstScoreTables result = {0};
+  for (unsigned i = 0; i < 4; i++) {
+    result.slot[i] = ReadWord(bank + ptr + i * 3);
+    result.bank_word[i] = ReadWord(bank + ptr + i * 3 + 2);
+    if (result.slot[i] != 0xf3f5 + i * 3 || (result.bank_word[i] & 255) != 0x7e) return false;
+  }
+  for (unsigned i = 0; i < 0x51; i++) result.awards[i] = ReadWord(bank + awards + i * 2);
+  *out = result;
+  return true;
+}
+
+static void AddScoreWord(uint8_t *p, uint16_t award) {
+  unsigned sum = ReadWord(p) + (unsigned)award;
+  WriteWord(p, sum);
+  WriteWord(p + 2, ReadWord(p + 2) + (sum >> 16));
+}
+
+bool AstBroadcast_AddEpisodeScore(uint8_t *ram, const AstScoreTables *tables, uint16_t award) {
+  if (!ram || !tables) return false;
+  unsigned episode = ReadWord(ram + 0x2b2);
+  if (episode > 6 || (episode & 1)) return false;
+  episode >>= 1;
+  WriteWord(ram + 0x2b4, award);
+  WriteWord(ram + 0x0c, tables->slot[episode]);
+  WriteWord(ram + 0x0e, tables->bank_word[episode]);
+  // Original stores 3-byte slots but adds through a 4-byte window.
+  AddScoreWord(ram + tables->slot[episode], award);
+  return true;
+}
+
+bool AstBroadcast_AwardItemScore(uint8_t *ram, const AstScoreTables *tables, unsigned item) {
+  if (!tables || item >= 0x51 || !AstBroadcast_AddEpisodeScore(ram, tables, tables->awards[item])) return false;
+  if (item == 0x37) {
+    // Original 8-bit X loop is do/while, including malformed clock bytes.
+    // The scratch word $00 is saved/restored by the original bonus helper.
+    uint8_t x = 59 - ram[0x1ffff];
+    do { AddScoreWord(ram + ReadWord(ram + 0x0c), 50); } while (!(--x & 0x80));
+  }
+  return true;
+}
+
+bool AstBroadcast_EndingTransitionStep(void) {
+  uint8_t *ram = g_ram;
+  if (ram[0x10] != 0x17) return false;
+  unsigned sub = ram[0x11];
+  switch (sub) {
+  case 0: // $9C:CAEF: prepare black target and transition counters.
+    ram[0x11] += 2;
+    WriteWord(ram + 0xc007, 0);
+    WriteWord(ram + 0xc009, 0);
+    memset(ram + 0xc300, 0, 0x200);
+    WriteWord(ram + 0x1e81, 0);
+    ram[0xb0] = 0;
+    return true;
+  case 2: { // $9C:CB59: subtract towards the target for 31 calls.
+    unsigned episode = ReadWord(ram + 0x2b2);
+    if (episode > 6 || (episode & 1)) return false;
+    // The existing shared palette helper implements the exact component
+    // subtraction, including wrap. Publish original last-colour scratch.
+    unsigned c = ReadWord(ram + 0xc6fe);
+    WriteWord(ram + 8, c & 0x1f);
+    WriteWord(ram + 0xa, c & 0x3e0);
+    WriteWord(ram + 0xc, c & 0x7c00);
+    WriteWord(ram + 0xe, 0x200);
+    PaletteFilter_RestoreSubtractive(0, 0x200);
+    uint16_t count = ReadWord(ram + 0xc007) + 1;
+    WriteWord(ram + 0xc007, count);
+    if (count == 31) {
+      WriteWord(ram + 0xc009, ReadWord(ram + 0xc009) ^ 2);
+      WriteWord(ram + 0x11, ReadWord(ram + 0x11) + 2);
+      static const uint16_t clear[] = {0x1e86,0x1e87,0x4b,0x28,0x27,0x5d,0xee,0xabd,0x36b,
+                                       0xf3ce,0x98,0x1e,0x1f,0x95};
+      for (unsigned i = 0; i < sizeof(clear)/sizeof(*clear); i++) ram[clear[i]] = 0;
+      memset(ram + 0xdd0, 0, 16); // original $9C:D17B
+      memset(ram + 0xc4a, 0, 10); // original $9C:D184
+      if (episode == 6) {
+        ram[0x11] = 0x26;
+        if (ram[0xf0b5] & 8) {
+          ram[0x1e8c] = 0;
+          ram[0x1e81]++;
+          ram[0x11] = 0x30;
+        }
+      }
+    }
+    ram[0x15]++;
+    return true;
+  }
+  // Shared INIDISP steps $9C:CC42 and $9C:CC54, not per-scene code.
+  case 6: case 0xe: case 0x16: case 0x1e: case 0x28: case 0x32: case 0x3a: case 0x42:
+    if (!(ram[0x1a] & 1) && ++ram[0x13] == 15) ram[0x11] += 2;
+    return true;
+  case 0xa: case 0x12: case 0x1a: case 0x22: case 0x36: case 0x3e:
+    if (!(ram[0x1a] & 1) && --ram[0x13] == 0) ram[0x11] += 2;
+    return true;
+  default:
+    return false;
+  }
 }

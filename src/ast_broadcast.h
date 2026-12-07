@@ -46,4 +46,20 @@ typedef struct AstEventContext {
 // False denotes an unavailable dependency or invalid episode/bit.
 bool AstBroadcast_NativeEvent(uint8_t *ram, unsigned bit, bool activation, void *context);
 
+// Original per-episode item award helper. The caller owns item acquisition
+// eligibility (including the original room exclusions), not this arithmetic.
+typedef struct AstScoreTables {
+  uint16_t awards[0x51];
+  uint16_t slot[4], bank_word[4];
+} AstScoreTables;
+bool AstBroadcast_ExtractScoreTables(const uint8_t *rom, size_t size, AstScoreTables *out);
+bool AstBroadcast_AddEpisodeScore(uint8_t *ram, const AstScoreTables *tables, uint16_t award);
+bool AstBroadcast_AwardItemScore(uint8_t *ram, const AstScoreTables *tables, unsigned item);
+
+// Verified transition bodies of original wire module $17. Operates on shared
+// g_ram and palette buffers. Does NOT run the sprite/OAM postamble at $9C:CADE;
+// the ending dispatcher must separately supply that verified consumer.
+// False leaves state unchanged for an unimplemented submodule.
+bool AstBroadcast_EndingTransitionStep(void);
+
 #endif

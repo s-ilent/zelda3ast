@@ -268,6 +268,7 @@ static struct {
   bool configured;
   uint16 masks[4][60], delays[4][60];
   AstEventTables event_tables;
+  AstScoreTables score_tables;
   uint16 glyph_index[513];
   uint8 save_defaults[62], save_defaults_debug[62];
   uint16 start_identity_masks[7], start_signature, start_thresholds[4][2];
@@ -339,7 +340,8 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   ast_campaign.start_ready = false;
   if (!rom || (size != 0x400000 && size != 0x100000) || week < 1 || week > 4) return false;
   bool original = size == 0x100000;
-  if (original && !AstBroadcast_ExtractEventTables(rom, size, &ast_campaign.event_tables)) return false;
+  if (original && (!AstBroadcast_ExtractEventTables(rom, size, &ast_campaign.event_tables) ||
+                   !AstBroadcast_ExtractScoreTables(rom, size, &ast_campaign.score_tables))) return false;
   const uint8 *p = rom + AstCampaignRomOffset(roots[week - 1]);
   if (memcmp(p, "\x8b\x4b\xab\xac\xb2\x02\xb9", 7) ||
       p[9] != 0x85 || p[10] != 2 || p[11] != 0xb9 ||
@@ -508,6 +510,10 @@ void ZeldaAstInitializeSave(void) {
 }
 
 bool ZeldaAstOriginalCampaign(void) { return ast_campaign.configured && ast_campaign.original; }
+
+bool ZeldaAstAwardItemScore(unsigned item) {
+  return ZeldaAstOriginalCampaign() && AstBroadcast_AwardItemScore(g_ram, &ast_campaign.score_tables, item);
+}
 
 uint8 ZeldaDecodeMainModule(uint8 wire, bool original) {
   if (!original) return wire < 28 ? wire : 0xff;

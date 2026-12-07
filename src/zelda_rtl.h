@@ -63,6 +63,8 @@ void ZeldaAstPrepareSavePresentation(void);
 bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week);
 bool ZeldaAstFinalizeInitialState(void);
 bool ZeldaAstOriginalCampaign(void);
+// At the original item award boundary only, after eligibility checks.
+bool ZeldaAstAwardItemScore(unsigned item);
 // Native code uses upstream module identities. Original AST keeps its wire
 // indices in WRAM. AST slot 0x10 is a no-op; slots 0x15-0x17 are unresolved.
 // 0xff means no correspondence; mapping does not imply handler parity.
