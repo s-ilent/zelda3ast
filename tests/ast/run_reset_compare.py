@@ -97,6 +97,40 @@ def main():
                         '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT',
                         str(here / 'original_reset_probe.c'), *units,
                         '-Wl,--gc-sections,--wrap=snes_cpuRead,--wrap=snes_cpuWrite,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(exe)], cwd=src, check=True)
+        # The same native host entry called by main.c; only SDL host functions
+        # are stubbed here, not the parser, file IO or game engine.
+        host = t / 'host_probe'
+        subprocess.run(['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.',
+                        '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT',
+                        str(here / 'ast_host_probe.c'), *units, '-Wl,--gc-sections', '-lm', '-o', str(host)], cwd=src, check=True)
+        assert hashlib.sha256((src / 'zelda3_assets.dat').read_bytes()).hexdigest() == '0fe2e4bd75d70f06fb9a74cd3a9cb336c838149b831b56e8792114a89292c793'
+        def host_args(w, modem, identity, avatar):
+            return [str(host), '--campaign', 'ast', '--boot-check', '--episode', str(w),
+                    '--rom', str(t / f'original{w}.rom'), '--supplement', str(t / f'supplement{w}.rom'),
+                    '--assets', str(src / 'zelda3_assets.dat'), '--identity', str(identity),
+                    '--avatar', str(avatar), '--modem', modem]
+        def host_check(args, code, message):
+            p = subprocess.run(args, cwd=t, capture_output=True, text=True, timeout=30)
+            assert p.returncode == code and message in (p.stdout if code == 0 else p.stderr), (p.returncode, p.stdout, p.stderr)
+        base = host_args(1, 'idle', 1, 0)
+        host_check([str(host), '--campaign', 'ast'], 2, 'diagnostic only')
+        host_check(base, 2, 'diagnostic only')
+        host_check(base + ['--fresh', '--sram', 'absent'], 2, 'diagnostic only')
+        host_check(base + ['--fresh', '--episode', '2'], 2, 'diagnostic only')
+        host_check(base + ['--fresh', '--config', 'bad.ini'], 2, 'diagnostic only')
+        host_check(base + ['--sram', 'absent'], 1, 'SRAM file missing')
+        bad = t / 'bad.sram'; bad.write_bytes(bytes(8192))
+        host_check(base + ['--sram', str(bad)], 1, 'invalid AST SRAM')
+        def replace_arg(args, key, value):
+            a = args.copy(); a[a.index(key)+1] = str(value); return a
+        host_check(replace_arg(base, '--episode', 2) + ['--fresh'], 1, 'original ROM revision/episode mismatch')
+        host_check(replace_arg(base, '--supplement', t / 'supplement2.rom') + ['--fresh'], 1, 'supplemental ROM revision/episode mismatch')
+        host_check(replace_arg(base, '--rom', t / 'absent') + ['--fresh'], 1, 'original ROM unreadable')
+        bad_assets = t / 'bad-assets.dat'; b = bytearray((src / 'zelda3_assets.dat').read_bytes()); b[-1] ^= 1; bad_assets.write_bytes(b)
+        host_check(replace_arg(base, '--assets', bad_assets) + ['--fresh'], 1, 'base asset pack revision mismatch')
+        bad_assets.write_bytes(b[:-1])
+        host_check(replace_arg(base, '--assets', bad_assets) + ['--fresh'], 1, 'base asset pack unreadable')
+        host_count = 0
         rows = []
         nmi_rows = []
         first_main_rows = []
@@ -170,6 +204,19 @@ def main():
                     if prior is not None:
                         scenarios.append(('carry', prior, carry))
                     for mode, inp, dst in scenarios:
+                        cli = host_args(w, modem, identity, avatar)
+                        # Exercise relative paths from the invocation directory.
+                        for key in ('--rom', '--supplement', '--assets'):
+                            cli = replace_arg(cli, key, Path(cli[cli.index(key)+1]).relative_to(t))
+                        if mode == 'fresh':
+                            before = set(t.iterdir())
+                            cli += ['--fresh']
+                        else:
+                            before = inp.read_bytes()
+                            cli += ['--sram', str(inp.relative_to(t))]
+                        host_check(cli, 0, f'episode {w}, room $'+['0061','004E','0060','000E'][w-1]+', module 03/0F/00.')
+                        assert (set(t.iterdir()) if mode == 'fresh' else inp.read_bytes()) == before
+                        host_count += 1
                         actual = subprocess.check_output(args + [str(inp), str(dst), 'world'], text=True, timeout=30).splitlines()
                         # Earlier checkpoints are asserted inside the same probe;
                         # the baseline suite above also fixes their exact rows.
@@ -204,6 +251,8 @@ def main():
                     if w == 1:
                         shutil.copyfile(fresh, carry)
                     prior = carry
+        host_check(replace_arg(base, '--identity', 7) + ['--sram', str(t / 'io-control.sram')], 1, 'SRAM identity/avatar mismatch')
+        print(f'{host_count} read-only native host boot checks and 13 invalid input cases passed', flush=True)
         # Exercise real host save IO with two independent native-generated saves.
         # Fault injection wraps POSIX calls; no change to engine or reference state.
         save_test = t / 'save_io_test'

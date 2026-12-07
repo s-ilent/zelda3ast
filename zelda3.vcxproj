@@ -234,6 +234,10 @@
     <ClCompile Include="src\hud.c" />
     <ClCompile Include="src\load_gfx.c" />
     <ClCompile Include="src\assets.c" />
+    <ClCompile Include="src\ast_boot.c" />
+    <ClCompile Include="src\ast_host.c" />
+    <ClCompile Include="src\ast_rom.c" />
+    <ClCompile Include="src\ast_save.c" />
     <ClCompile Include="src\main.c" />
     <ClCompile Include="src\messaging.c" />
     <ClCompile Include="src\misc.c" />
@@ -444,6 +448,10 @@
   <ItemGroup>
     <ClInclude Include="src\ancilla.h" />
     <ClInclude Include="src\assets.h" />
+    <ClInclude Include="src\ast_boot.h" />
+    <ClInclude Include="src\ast_host.h" />
+    <ClInclude Include="src\ast_rom.h" />
+    <ClInclude Include="src\ast_save.h" />
     <ClInclude Include="src\attract.h" />
     <ClInclude Include="src\config.h" />
     <ClInclude Include="src\dungeon.h" />

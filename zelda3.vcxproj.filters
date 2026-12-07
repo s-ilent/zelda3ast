@@ -184,6 +184,18 @@
     <ClCompile Include="src\assets.c">
       <Filter>Zelda</Filter>
     </ClCompile>
+    <ClCompile Include="src\ast_boot.c">
+      <Filter>Zelda</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ast_host.c">
+      <Filter>Zelda</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ast_rom.c">
+      <Filter>Zelda</Filter>
+    </ClCompile>
+    <ClCompile Include="src\ast_save.c">
+      <Filter>Zelda</Filter>
+    </ClCompile>
     <ClCompile Include="src\main.c">
       <Filter>Zelda</Filter>
     </ClCompile>
@@ -358,6 +370,18 @@
       <Filter>Zelda</Filter>
     </ClInclude>
     <ClInclude Include="src\assets.h">
+      <Filter>Zelda</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ast_boot.h">
+      <Filter>Zelda</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ast_host.h">
+      <Filter>Zelda</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ast_rom.h">
+      <Filter>Zelda</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ast_save.h">
       <Filter>Zelda</Filter>
     </ClInclude>
     <ClInclude Include="src\attract.h">

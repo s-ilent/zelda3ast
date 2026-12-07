@@ -26,6 +26,7 @@
 #include "load_gfx.h"
 #include "util.h"
 #include "audio.h"
+#include "ast_host.h"
 
 static bool g_run_without_emu = 0;
 
@@ -279,6 +280,15 @@ void OpenGLRenderer_Create(struct RendererFuncs *funcs, bool use_opengl_es);
 #undef main
 int main(int argc, char** argv) {
   argc--, argv++;
+  if (AstHostRequested(argc, argv)) {
+    // Terminal diagnostic, before config/chdir and the default ALTTP path.
+    // No audio device is opened; retain the existing lock contract.
+    g_audio_mutex = SDL_CreateMutex();
+    if (!g_audio_mutex) Die("No mutex");
+    int status = AstHostRun(argc, argv);
+    SDL_DestroyMutex(g_audio_mutex);
+    return status;
+  }
   const char *config_file = NULL;
   if (argc >= 2 && strcmp(argv[0], "--config") == 0) {
     config_file = argv[1];
@@ -856,7 +866,4 @@ static void SwitchDirectory() {
     while (pos != 0 && buf[pos] != '/' && buf[pos] != '\\')
       pos--;
   }
-}
-
-, idx);
 }

@@ -17,4 +17,7 @@ typedef enum AstRomResult {
 AstRomResult AstAuthenticateRoms(const uint8 *original, size_t original_size,
                                  const uint8 *supplement, size_t supplement_size,
                                  unsigned week);
+// Default unmodified asset pack generated from the verified US ALTTP ROM.
+enum { kAstBaseAssetSize = 683888 };
+bool AstAuthenticateBaseAssets(const uint8 *data, size_t size);
 #endif

@@ -75,3 +75,8 @@ AstRomResult AstAuthenticateRoms(const uint8 *original, size_t original_size,
   if (!MatchHash(supplement, supplement_size, kSupplementHashes[week-1])) return kAstRomSupplementMismatch;
   return kAstRomOk;
 }
+
+bool AstAuthenticateBaseAssets(const uint8 *data, size_t size) {
+  return data && size == kAstBaseAssetSize && MatchHash(data, size,
+      "0fe2e4bd75d70f06fb9a74cd3a9cb336c838149b831b56e8792114a89292c793");
+}
