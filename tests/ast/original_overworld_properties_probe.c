@@ -23,6 +23,30 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 #include "src/nmi.h"
 #include "src/messaging.h"
 #include "src/overworld.h"
+#include "src/audio.h"
+#include "src/spc_player.h"
+#include "snes/apu.h"
+#include "snes/dma.h"
+
+#ifdef AST89_OPENING
+static unsigned RunWithApu(Snes *sn, unsigned bank, unsigned entry, unsigned stop, unsigned *minsp) {
+  Cpu *c=sn->cpu; c->k=bank;c->pc=entry;c->db=bank;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+  unsigned steps=0; while (!(c->k==bank && c->pc==stop && c->sp==0x1ff)) {
+    assert(++steps<5000000);cpu_runOpcode(c);
+    for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);
+    while(sn->dma->dmaBusy)dma_doDma(sn->dma);
+    if(c->sp<*minsp)*minsp=c->sp;
+  }
+  return steps;
+}
+static bool CheckOpening(Snes *sn,unsigned minsp,unsigned week,unsigned id,const char *stage,unsigned steps) {
+  unsigned raw=0,out=0,extra=0;
+  for(unsigned i=0;i<0x20000;i++)if(g_ram[i]!=sn->ram[i]) {raw++;if(i>=16 && !(i>=0xbd && i<=0xcd) && !((i>=0x7c && i<=0x7f)||(i>=0xb7 && i<=0xb9)) && !(i>minsp && i<=0x1ff)){if(i==0x74 || i==0x75)extra++;else{out++;if(out<40)fprintf(stderr,"%s WRAM %05x %02x %02x\n",stage,i,g_ram[i],sn->ram[i]);}}}
+  unsigned sr=memcmp(g_zenv.sram,sn->cart->ram,0x4000)!=0,v=memcmp(g_zenv.ppu->vram,sn->ppu->vram,sizeof(sn->ppu->vram))!=0,cg=memcmp(g_zenv.ppu->cgram,sn->ppu->cgram,sizeof(sn->ppu->cgram))!=0,oa=memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam))!=0;
+  fprintf(stderr,"OW_CHAIN,%u,%u,%s,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,stage,steps,raw,out,extra,sr,v,cg,oa,ZeldaGetMainModule(),submodule_index);
+  return !(out||sr||v||cg||oa);
+}
+#endif
 int main(int argc, char **argv) {
   assert(argc==5); size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
   unsigned week=atoi(argv[3]); assert(os==0x100000 && week>=1 && week<=4);
@@ -37,6 +61,15 @@ int main(int argc, char **argv) {
   for(unsigned id=1;id<=7;id++) for(unsigned f=0;f<8;f++) {
     if (f != 2) continue;
     snes_reset(sn,true); ppu_reset(g_zenv.ppu); memset(g_ram,0,0x20000); memset(g_zenv.sram,0,0x4000);
+#ifdef AST89_OPENING
+    // Start the original APU independently before constructing the CPU fixture.
+    unsigned boot_sp=0x1ff;
+    RunWithApu(sn,0x80,0x894d,0x895e,&boot_sp);
+    for(unsigned i=0;i<300000;i++)apu_cycle(sn->apu);
+    assert(!sn->apu->romReadable && !sn->apu->outPorts[0]);
+    SpcPlayer_Initialize(g_zenv.player);
+    SpcPlayer_Upload(g_zenv.player,orig+0xc8000);
+#endif
     g_ram[0x11]=2;g_ram[0xb0]=6; g_ram[0x40c]=0xff;
     g_ram[0x1fff0]=0x20;g_ram[0x1fff1]=0x11;g_ram[0x1fff2]=0x34;g_ram[0x1fff3]=0x12;g_ram[0x1fff9]=19;g_ram[0x1ffff]=(f&1)?55:21;
     uint8 *s=g_zenv.sram;
@@ -176,6 +209,25 @@ int main(int argc, char **argv) {
     for(int i=0;i<4;i++) fprintf(stderr," %04x",dung_exit_door_addresses[i]);fputc('\n',stderr);
 
 
+#ifdef AST89_FRAMES
+    for(unsigned lf=0;lf<3;lf++) {
+      assert(ZeldaGetMainModule()==8 && submodule_index==lf);
+      c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      sn->portAutoRead[0]=0; unsigned fs=0;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+      ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      ZeldaRunFrameInternal(0,1);
+      if(!CheckOpening(sn,minsp,week,id,lf==0?"frame0":lf==1?"frame1":"frame2",fs))return 1;
+      if(!lf)assert(!flag_which_music_type && !ref_ram[0x136] && !memcmp(g_zenv.player->ram+0x36d0,sn->apu->ram+0x36d0,45) && !memcmp(sn->apu->ram+0x36d0,orig+0xd1efd+4,45));
+    }
+    assert(ZeldaGetMainModule()==16);
+#else
     {
       // Continue into the actual original next-module routine, stopping
       // before the key/HUD stage. No state seeding or reference copy.
@@ -200,7 +252,25 @@ int main(int argc, char **argv) {
       fprintf(stderr,"OW_FINAL,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%04x,%04x,%04x,%04x,%04x\n",week,id,steps,raw,out,extra,sram,vram,cgram,oam,overworld_screen_index,link_x_coord,link_y_coord,BG2HOFS_copy2,BG2VOFS_copy2);
       if(out || sram || vram || cgram || oam)return 1;
       assert(!player_is_indoors);
+#ifdef AST89_OPENING
+      assert(flag_which_music_type && ref_ram[0x136]);
+      unsigned ss=RunWithApu(sn,0x82,0x852b,0x8548,&minsp);
+      ZeldaAstFinishOverworldSpc();
+      assert(!flag_which_music_type && !ref_ram[0x136]);
+      assert(!memcmp(g_zenv.player->ram+0x36d0,sn->apu->ram+0x36d0,45) && !memcmp(sn->apu->ram+0x36d0,orig+0xd1efd+4,45));
+      if(!CheckOpening(sn,minsp,week,id,"spc",ss))return 1;
+      ss=RunWithApu(sn,0x82,0xad7e,0xaf37,&minsp); PreOverworld_LoadOverlays();
+      if(!CheckOpening(sn,minsp,week,id,"overlay",ss))return 1;
+      ss=RunWithApu(sn,0x80,0x8f8a,0x9030,&minsp); NMI_UpdateSubscreenOverlay();
+      if(!CheckOpening(sn,minsp,week,id,"overlay_upload",ss))return 1;
+      ss=RunWithApu(sn,0x82,0xe219,0xe224,&minsp); Module08_02_LoadAndAdvance();
+      if(!CheckOpening(sn,minsp,week,id,"screen",ss))return 1;
+      ss=RunWithApu(sn,0x80,0x8f8a,0x9030,&minsp); NMI_UpdateSubscreenOverlay();
+      if(!CheckOpening(sn,minsp,week,id,"screen_upload",ss))return 1;
+      assert(ZeldaGetMainModule()==16);
+#endif
     }
+#endif
     fprintf(stderr,"ROOM_EXIT_PASS %u %u\n",week,id);
   }
   snes_free(sn);return 0;

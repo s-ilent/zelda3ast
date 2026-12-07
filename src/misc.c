@@ -367,6 +367,16 @@ void Module_MainRouting() {  // 8080b5
     Module0F_SpotlightClose();
     return;
   }
+  // Original ordinary starting-room overworld load. No other world-load
+  // or spotlight/overworld gameplay dispatch is enabled by this guard.
+  if (ZeldaAstOriginalCampaign() && module == 8 && submodule_index <= 2 && !subsubmodule_index &&
+      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60 || dungeon_room_index == 0x0e) &&
+      !g_ram[0xf3ce] && (submodule_index == 0 ? player_is_indoors :
+          !player_is_indoors && overworld_screen_index < 64 &&
+          overworld_screen_index < 56 && (overworld_screen_index & 7) != 7 && WORD(g_ram[0x4db]) <= 2)) {
+    Module08_OverworldLoad();
+    return;
+  }
   // Original observed opening conversation messages only; other dialogue stays guarded.
   if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors &&
       (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
