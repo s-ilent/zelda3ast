@@ -186,6 +186,7 @@ void Link_ControlHandler() {  // 87807f
           uint8 new_dmg = link_health_current - dmg;
           bool dead = original ? AstApplyPlayerDamage(dmg) : (!new_dmg || new_dmg >= 0xa8);
           if (dead) {
+            if (original) Die("Unsupported original AST player death");
             mapbak_TM = TM_copy;
             mapbak_TS = TS_copy;
             saved_module_for_menu = main_module_index;
@@ -203,6 +204,16 @@ void Link_ControlHandler() {  // 87807f
   }
   if (link_player_handler_state)
     Player_CheckHandleCapeStuff();
+  if (ZeldaAstOriginalCampaign()) {
+    switch (link_player_handler_state) {
+    case kPlayerState_Ground:
+    case kPlayerState_RecoilWall:
+    case kPlayerState_AsleepInBed:
+      break;
+    default:
+      Die("Unsupported original AST player handler");
+    }
+  }
   kPlayerHandlers[link_player_handler_state]();
 }
 
@@ -2135,6 +2146,10 @@ void Link_HandleYItem() {  // 879b0e
   if (current_item_active == 5 || current_item_active == 6)
     eq_selected_rod = current_item_active - 5 + 1;
 
+  if (ZeldaAstOriginalCampaign() && current_item_active &&
+      ((joypad1H_last & kJoypadH_Y) || link_item_in_hand || link_position_mode || (button_mask_b_y & 0x40)))
+    Die("Unsupported original AST Y-item use");
+
   switch (current_item_active) {
   case 0:
     break;
@@ -2231,6 +2246,8 @@ attempt_action:
 }
 
 void Link_APress_PerformBasic(uint8 action_x2) {  // 879c5f
+  if (ZeldaAstOriginalCampaign() && action_x2 != 2)
+    Die("Unsupported original AST A-button action");
   switch (action_x2 >> 1) {
   case 0: Link_PerformDesertPrayer(); break;
   case 1: Link_PerformThrow(); break;
@@ -2344,6 +2361,7 @@ void Link_ResetSwordAndItemUsage() {  // 879d84
 }
 
 void Player_Sword_SpinAttackJerks_HoldDown() {  // 879d9f
+  if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST charged sword attack");
   if ((bitmask_of_dragstate & 0x80) || (bitmask_of_dragstate & 9) == 0) {
     if (set_when_damaging_enemies == 0) {
       button_b_frames = 9;
@@ -3666,6 +3684,9 @@ void Link_ItemReset_FromOverworldThings() {  // 87b107
 }
 
 void Link_PerformThrow() {  // 87b11c
+  if (ZeldaAstOriginalCampaign() && !player_is_indoors &&
+      !(flag_is_sprite_to_pick_up | flag_is_ancilla_to_pick_up))
+    Die("Unsupported original AST outdoor lift");
 
   if (!(flag_is_sprite_to_pick_up | flag_is_ancilla_to_pick_up)) {
     Link_ResetSwordAndItemUsage();

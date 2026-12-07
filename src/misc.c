@@ -321,137 +321,42 @@ static void KillAghanim_Func12() {
   savegame_map_icons_indicator = 6;
 }
 
-// Bounded scripted bed-to-elder path, not dialogue dispatch.
-static bool AstCanRunStartingRoomWakeup(void) {
-  return submodule_index == 0 && subsubmodule_index == 0 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
-      g_ram[0x2b2] < 6 && !(g_ram[0x2b2] & 1) &&
-      link_player_handler_state == kPlayerState_AsleepInBed && player_sleep_in_bed_state <= 4 &&
-      !g_ram[0xf3ce] && !(joypad1H_last & 0xf0) && !joypad1L_last;
-}
-
-// Bounded normal dungeon control: original awake starting rooms.
-static bool AstCanRunStartingRoomAnnouncement(void) {
-  return submodule_index == 0 && subsubmodule_index == 0 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
-      link_player_handler_state == kPlayerState_Ground && !g_ram[0xf3ce] &&
-      flag_is_link_immobilized && link_pose_for_item == 2;
-}
-
-// Short, stationary sword swings only; charged attacks, beams, and other
-// actors remain outside the verified original starting-room path.
-static bool AstCanRunStartingRoomSword(void) {
-  if (!(joypad1H_last & kJoypadH_B) && !(button_mask_b_y & 0x80) && !button_b_frames)
+// Admit implemented dungeon operations, not rooms or test fixtures. Branches
+// that still need original-campaign work reject at their own mechanic dispatch.
+static bool AstDungeonOperationSupported(void) {
+  switch (submodule_index) {
+  case 0: // player control
+  case 4: // locked-door animation
+  case 5: // shutters
     return true;
-  if ((joypad1H_last & kJoypadH_AnyDir) || flag_is_link_immobilized || link_pose_for_item ||
-      (link_sword_type < 1 || link_sword_type > 3) || g_ram[0xf422] || (g_ram[0x2b2] == 4 && g_ram[0x1e00]) ||
-      link_spin_attack_step_counter || (button_b_frames >= 8 && (joypad1H_last & kJoypadH_B)))
+  case 1: // quadrant transition
+    return subsubmodule_index < 8;
+  case 15: // landing wipe
+    return subsubmodule_index < 2;
+  default:
     return false;
-  for (int k = 0; k < 16; k++)
-    if (sprite_state[k] && sprite_type[k] != 0x16 && sprite_type[k] != 0xce && sprite_type[k] != 0x73)
-      return false;
-  for (int k = 0; k < 10; k++)
-    if (ancilla_type[k] && ancilla_type[k] != 0x26 && ancilla_type[k] != 0x20)
-      return false;
-  return true;
-}
-
-static bool AstCanRunStartingRoomMovement(void) {
-  return submodule_index == 0 && subsubmodule_index == 0 && player_is_indoors &&
-      (dungeon_room_index == 0x4e || dungeon_room_index == 0x60 || dungeon_room_index == 0x0e ||
-       (dungeon_room_index == 0x61 && (g_ram[0xf404] & 2) && !player_sleep_in_bed_state)) &&
-      link_player_handler_state == kPlayerState_Ground && !link_auxiliary_state &&
-      !link_give_damage && !link_cape_mode && !link_is_running && !link_item_in_hand &&
-      !link_state_bits && !link_position_mode && !flag_custom_spell_anim_active &&
-      !g_ram[0xf3ce] && !(joypad1H_last & 0x70) && !joypad1L_last && AstCanRunStartingRoomSword();
-}
-
-// Week 1, room $54: ordinary movement, pot lift/throw, internal north
-// quadrant scroll/shutter, short sword swings and bounded Popo lifecycle.
-// Randomized Popo movement and ordinary prize class 2 require an explicit
-// counter source. Other reward paths, attacks and rooms stay closed.
-static bool AstCanRunRoom54Gameplay(void) {
-  if (!player_is_indoors || dungeon_room_index != 0x54 || WORD(g_ram[0x2b2]) ||
-      enhanced_features0 || g_ram[0xf3ce] || link_cape_mode || link_is_running ||
-      link_item_in_hand || link_position_mode || flag_custom_spell_anim_active ||
-      g_ram[0xf422] || link_spin_attack_step_counter || link_sword_type != 2 ||
-      g_ram[0xf37b] != 0x40 || (joypad1H_last & 0x70) || (joypad1L_last & 0x7f) ||
-      (link_state_bits & 0x7f) || link_picking_throw_state > 2 ||
-      (button_b_frames >= 8 && (joypad1H_last & kJoypadH_B)))
-    return false;
-  if (link_player_handler_state != kPlayerState_Ground &&
-      link_player_handler_state != kPlayerState_RecoilWall)
-    return false;
-  if (link_give_damage && link_give_damage >= g_ram[0xf36f]) return false;
-  if ((joypad1H_last & kJoypadH_B || button_b_frames || (button_mask_b_y & 0x80)) &&
-      ((joypad1H_last & kJoypadH_AnyDir) || joypad1L_last || link_state_bits)) return false;
-  if (submodule_index == 0) {
-    if (subsubmodule_index) return false;
-    // Only the verified pot-facing lift and subsequent throw are admitted.
-    if (joypad1L_last && !(link_state_bits & 0x80) &&
-        (link_x_coord != 0x878 || link_y_coord != 0xb68 || link_direction_facing != 0) &&
-        (link_x_coord != 0x8c0 || link_y_coord != 0xaa8 || link_direction_facing != 2) &&
-        ((link_x_coord != 0x968 && link_x_coord != 0x988) || link_y_coord != 0xb68 || link_direction_facing != 0)) return false;
-  } else if (submodule_index == 1) {
-    if (subsubmodule_index > 7 || (link_direction_facing != 0 &&
-        (link_direction_facing != 2 || link_x_coord != 0x878)) || joypad1L_last || button_b_frames) return false;
-  } else if (submodule_index == 4) {
-    if (subsubmodule_index || joypad1L_last || button_b_frames || dung_which_key_x2 ||
-        door_animation_step_indicator >= 16 || (door_type_and_slot[0] & 0xfe) != kDoorType_SmallKeyDoor) return false;
-  } else if (submodule_index == 5) {
-    if (subsubmodule_index || joypad1L_last || button_b_frames) return false;
-  } else return false;
-  for (int k = 0; k < 16; k++) {
-    if (!sprite_state[k]) continue;
-    if (sprite_type[k] == 0x4f) {
-      if ((sprite_state[k] != 9 && sprite_state[k] != 6) || sprite_ai_state[k] > 2 ||
-          sprite_A[k] >= 4 ||
-          (sprite_state[k] == 9 && sprite_ai_state[k] == 1 && sprite_delay_main[k] <= 1 &&
-           !Sprite_AstHasCounterSource())) return false;
-      if (sprite_state[k] == 6 && sprite_delay_main[k] <= 1 &&
-          (k >= 2 || !Sprite_AstHasCounterSource() || sprite_die_action[k] ||
-           (sprite_flags5[k] & 15) != 2 || item_drop_luck || g_ram[0x1e16] || prizes_arr1[1] >= 8)) return false;
-    } else if (sprite_type[k] >= 0xd9 && sprite_type[k] <= 0xdb && sprite_state[k] == 9 &&
-               k < 2 && Sprite_AstHasCounterSource()) {
-      continue;
-    } else if (sprite_type[k] != 0xec || sprite_C[k] != 2 ||
-               (sprite_state[k] != 9 && sprite_state[k] != 10 && sprite_state[k] != 6)) return false;
   }
-  for (int k = 0; k < 10; k++)
-    if (ancilla_type[k] && ancilla_type[k] != 0x26) return false;
-  return true;
 }
 
 void Module_MainRouting() {  // 8080b5
   uint8 module = ZeldaGetMainModule();
   // World-load handler is verified only for non-upload audio paths.
-  // Landing wipe, scripted wake-up and bounded awake starting-room movement are verified.
+  // Dungeon operation dispatch is independent of the current room/episode.
   if (ZeldaAstOriginalCampaign() && module == 5) {
     ZeldaAstWorldLoadModule();
     return;
   }
-  if (ZeldaAstOriginalCampaign() && module == 7 && ((submodule_index == 15 && subsubmodule_index <= 1) || AstCanRunRoom54Gameplay() || AstCanRunStartingRoomMovement() || AstCanRunStartingRoomWakeup() || AstCanRunStartingRoomAnnouncement())) {
+  if (ZeldaAstOriginalCampaign() && module == 7 && AstDungeonOperationSupported()) {
     Module07_Dungeon();
     return;
   }
-  // Original first exit, bounded to the original starting rooms.
-  if (ZeldaAstOriginalCampaign() && module == 15 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60 || dungeon_room_index == 0x0e) &&
-      submodule_index <= 1 && !subsubmodule_index && !g_ram[0xf3ce]) {
+  // Indoor spotlight exit and normal dialogue are mechanic dispatches;
+  // unsupported destination modules and text commands reject independently.
+  if (ZeldaAstOriginalCampaign() && module == 15 && player_is_indoors && submodule_index <= 1) {
     Module0F_SpotlightClose();
     return;
   }
-  // Original observed opening conversation messages only; other dialogue stays guarded.
-  if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
-      !g_ram[0xf3ce] &&
-      ((player_sleep_in_bed_state == 4 && (dialogue_message_index == 17 || dialogue_message_index == 129 || dialogue_message_index == 242)) ||
-       (flag_is_link_immobilized && link_pose_for_item == 2 && dialogue_message_index == 0x41) ||
-       (link_player_handler_state == kPlayerState_Ground &&
-        ((dungeon_room_index == 0x61 && dialogue_message_index == 0xa9) ||
-         (dungeon_room_index == 0x4e && (dialogue_message_index == 0x82 || dialogue_message_index == 0x84)) ||
-         (dungeon_room_index == 0x60 && (dialogue_message_index == 0xf3 || dialogue_message_index == 0xf4))))) &&
-      (messaging_module == 0 || (messaging_module == 1 && text_render_state <= 4))) {
+  if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors) {
     Module0E_Interface();
     return;
   }

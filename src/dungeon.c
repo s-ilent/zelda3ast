@@ -5898,6 +5898,8 @@ uint8 Dungeon_LiftAndReplaceLiftable(Point16U *pt) {  // 81d9ec
   attr &= 0xf;
   uint16 rt = dung_replacement_tile_state[attr];
 
+  if (ZeldaAstOriginalCampaign() && (rt & 0xf0f0) != 0x1010)
+    Die("Unsupported original AST liftable tile class");
   if ((rt & 0xf0f0) == 0x1010) {
     dung_misc_objs_index = attr * 2;
     RevealPotItem(xy, dung_object_tilemap_pos[attr]);
@@ -7254,6 +7256,11 @@ void Module07_03_OverlayChange() {  // 828c05
 }
 
 void Module07_04_UnlockDoor() {  // 828c0a
+  if (ZeldaAstOriginalCampaign()) {
+    unsigned slot = dung_which_key_x2 >> 1;
+    if (slot >= 16 || (door_type_and_slot[slot] & 0xfe) != kDoorType_SmallKeyDoor)
+      Die("Unsupported original AST locked-door type");
+  }
   Dungeon_OpeningLockedDoor_Combined(false);
 }
 

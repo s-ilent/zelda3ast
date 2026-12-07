@@ -1025,6 +1025,8 @@ void Sprite_SpawnThrowableTerrain(uint8 what, uint16 x, uint16 y) {  // 86814b
 }
 
 int Sprite_SpawnThrowableTerrain_silently(uint8 what, uint16 x, uint16 y) {  // 868156
+  if (ZeldaAstOriginalCampaign() && what != 2)
+    Die("Unsupported original AST throwable terrain subtype");
   int k = 15;
   for (; k >= 0 && sprite_state[k] != 0; k--);
   if (k < 0)
@@ -1064,23 +1066,31 @@ int Sprite_SpawnThrowableTerrain_silently(uint8 what, uint16 x, uint16 y) {  // 
 }
 
 void Sprite_SpawnSecret(int k) {  // 868264
+  if (ZeldaAstOriginalCampaign() && !player_is_indoors) Die("Unsupported original AST outdoor secret RNG");
   if (!player_is_indoors && (GetRandomNumber() & 8))
     return;
   int b = BYTE(dung_secrets_unk1);
   if (b == 0)
     return;
-  if (b == 4)
+  bool original = ZeldaAstOriginalCampaign();
+  if (original) {
+    if (!Sprite_IsAstConfigured()) Die("Original AST secret tables not configured");
+    if (!g_ram[0xf359] && (b == 5 || b == 10)) return;
+    if (b == 4) Die("Unsupported original AST random secret");
+    if ((unsigned)b > 23) Die("Invalid original AST secret code");
+  } else if (b == 4) {
     b = 19 + (GetRandomNumber() & 3);
-  if (!kSpawnSecretItems[b - 1])
-    return;
+  }
+  unsigned item = original ? ast_sprites.secret[0][b-1] : kSpawnSecretItems[b-1];
+  if (!item) return;
   SpriteSpawnInfo info;
-  int j = Sprite_SpawnDynamically(k, kSpawnSecretItems[b - 1], &info);
+  int j = Sprite_SpawnDynamically(k, item, &info);
   if (j < 0)
     return;
-  sprite_ai_state[j] = kSpawnSecretItem_SpawnFlag[b - 1];
-  sprite_ignore_projectile[j] = kSpawnSecretItem_IgnoreProj[b - 1];
-  sprite_z_vel[j] = kSpawnSecretItem_ZVel[b - 1];
-  Sprite_SetX(j, info.r0_x + kSpawnSecretItem_XLo[b - 1]);
+  sprite_ai_state[j] = original ? ast_sprites.secret[1][b-1] : kSpawnSecretItem_SpawnFlag[b-1];
+  sprite_ignore_projectile[j] = original ? ast_sprites.secret[3][b-1] : kSpawnSecretItem_IgnoreProj[b-1];
+  sprite_z_vel[j] = original ? ast_sprites.secret[4][b-1] : kSpawnSecretItem_ZVel[b-1];
+  Sprite_SetX(j, info.r0_x + (original ? ast_sprites.secret[2][b-1] : kSpawnSecretItem_XLo[b-1]));
   Sprite_SetY(j, info.r2_y);
   sprite_z[j] = info.r4_z;
   sprite_graphics[j] = 0;
@@ -1239,6 +1249,20 @@ void Sprite_Get16BitCoords(int k) {  // 8684c1
 
 void Sprite_ExecuteSingle(int k) {  // 8684e2
   uint8 st = sprite_state[k];
+  if (ZeldaAstOriginalCampaign()) {
+    switch (st) {
+    case 0: case 8: case 9: break;
+    case 6:
+      if (sprite_type[k] == 0x4e || sprite_type[k] == 0x4f || (sprite_type[k] == 0xec && sprite_C[k] == 2)) break;
+      Die("Unsupported original AST sprite death handler");
+      break;
+    case 10:
+      if (sprite_type[k] == 0xec && sprite_C[k] == 2) break;
+      Die("Unsupported original AST carried sprite");
+      break;
+    default: Die("Unsupported original AST sprite lifecycle");
+    }
+  }
   if (st != 0)
     Sprite_TimersAndOam(k);
   kSprite_ExecuteSingle[st](k);
@@ -2988,6 +3012,10 @@ void SpriteModule_Die(int k) {  // 86f8a2
 
 void Sprite_DoTheDeath(int k) {  // 86f923
   uint8 type = sprite_type[k];
+  if (ZeldaAstOriginalCampaign() &&
+      (sprite_die_action[k] || (sprite_flags5[k] & 15) != 2 ||
+       item_drop_luck || g_ram[0x1e16] || prizes_arr1[1] >= 8))
+    Die("Unsupported original AST enemy prize mechanic");
   // This is how Vitreous knows whether to come out of his slime pool
   if (type == 0xBE)
     sprite_G[0]--;
@@ -3033,7 +3061,7 @@ void Sprite_DoTheDeath(int k) {  // 86f923
       if (ZeldaAstOriginalCampaign()) {
         // Original ordinary Popo prize dispatch calls $8D:B9D7 with C clear.
         // Other prize classes/event paths have not been verified.
-        if (type != 0x4f || prize != 1 || g_ram[0x1e16]) abort();
+        if (prize != 1 || g_ram[0x1e16]) abort();
         bool carry = false;
         random = Sprite_AstRandom(&carry);
       } else {

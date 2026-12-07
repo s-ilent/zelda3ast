@@ -8510,15 +8510,13 @@ static bool AstRunOpeningActor73(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
-  if (ZeldaAstOriginalCampaign() && player_is_indoors && !WORD(g_ram[0x2b2]) &&
-      dungeon_room_index == 0x54 && sprite_type[k] == 0xec && sprite_C[k] == 2 &&
+  if (ZeldaAstOriginalCampaign() && player_is_indoors && sprite_type[k] == 0xec && sprite_C[k] == 2 &&
       (sprite_state[k] == 9 || sprite_state[k] == 10)) {
     Sprite_EC_ThrownItem(k);
     return;
   }
-  if (ZeldaAstOriginalCampaign() && player_is_indoors && !WORD(g_ram[0x2b2]) &&
-      dungeon_room_index == 0x54 && sprite_type[k] >= 0xd9 && sprite_type[k] <= 0xdb &&
-      sprite_state[k] == 9 && k < 2 && Sprite_AstHasCounterSource()) {
+  if (ZeldaAstOriginalCampaign() && player_is_indoors && sprite_type[k] >= 0xd9 && sprite_type[k] <= 0xdb &&
+      sprite_state[k] == 9) {
     Sprite_D9_GreenRupee(k);
     return;
   }
@@ -8534,19 +8532,17 @@ void SpriteActive_Main(int k) {  // 869271
     if (!ZeldaAstRunOpeningElder(k)) abort();
     return;
   }
+  if (ZeldaAstOriginalCampaign() && player_is_indoors &&
+      (sprite_type[k] == 0x4e || sprite_type[k] == 0x4f)) {
+    // Valid animation/AI indices are properties of the Popo handler, not
+    // restrictions on the player's equipment, position or input history.
+    if (sprite_A[k] >= 4 || sprite_ai_state[k] > 2)
+      Die("Invalid original AST Popo state");
+    Sprite_4E_Popo(k);
+    return;
+  }
   if (Sprite_IsAstConfigured()) {
     if (Sprite_TryRunAstActive(k)) return;
-    // Room $54 short swing and death-animation drawing, after the normal
-    // active path has declined. Reward generation is separately guarded.
-    if (ZeldaAstOriginalCampaign() && player_is_indoors && !WORD(g_ram[0x2b2]) &&
-        dungeon_room_index == 0x54 && !enhanced_features0 && sprite_type[k] == 0x4f &&
-        (sprite_state[k] == 9 || sprite_state[k] == 6) && button_b_frames < 13 &&
-        link_sword_type == 2 && link_direction_facing <= 6 && !(link_direction_facing & 1) &&
-        !link_is_running && !link_item_in_hand && !link_position_mode && sprite_A[k] < 4 &&
-        sprite_ai_state[k] <= 2 && (sprite_ai_state[k] != 1 || sprite_delay_main[k] || Sprite_AstHasCounterSource())) {
-      Sprite_4E_Popo(k);
-      return;
-    }
     fprintf(stderr, "AST: unsupported active sprite/path (slot %d, type %02x)\n", k, sprite_type[k]);
     abort();
   }
