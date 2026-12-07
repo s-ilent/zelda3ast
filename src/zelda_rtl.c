@@ -735,22 +735,30 @@ static void AstCampaignPreFrame(void) {
     AstCampaignSet(0x4d5, bcd);
     AstCampaignSet(0x19ea, 48);
     AstCampaignSet(0x4d9, ast_campaign.delays[e / 2][m]);
-    // AST33: minute dispatch shifts right, visits slots 15..0. Only
-    // inactive/retirement paths are implemented; active handlers are next.
-    for (int slot = 30; slot >= 0; slot -= 2, mask >>= 1) {
-      if (mask & 1) {
-        if (!AstCampaignGet(0x1e40 + slot)) abort();
-      } else if (!AstCampaignGet(0x1e20 + slot)) {
-        AstCampaignSet(0x1e00 + slot, 0);
-        AstCampaignSet(0x1e20 + slot, 0);
-        AstCampaignSet(0x1e40 + slot, 0);
+    if (ast_campaign.original) {
+      if (!AstBroadcast_ActivateEvents(g_ram, mask, ast_campaign.delays[e / 2][m],
+                                       AstBroadcast_NativeEvent, NULL)) abort();
+    } else {
+      // Keep the previously bounded restoration path unchanged.
+      for (int slot = 30; slot >= 0; slot -= 2, mask >>= 1) {
+        if (mask & 1) {
+          if (!AstCampaignGet(0x1e40 + slot)) abort();
+        } else if (!AstCampaignGet(0x1e20 + slot)) {
+          AstCampaignSet(0x1e00 + slot, 0);
+          AstCampaignSet(0x1e20 + slot, 0);
+          AstCampaignSet(0x1e40 + slot, 0);
+        }
       }
+      AstCampaignSet(0x4d7, 0);
     }
-    AstCampaignSet(0x4d7, 0);
     sound_effect_1 = 6;
   }
-  for (unsigned slot = 0; slot < 32; slot += 2)
-    if (AstCampaignGet(0x1e40 + slot)) abort(); // not yet ported active event handlers
+  if (ast_campaign.original) {
+    if (!AstBroadcast_UpdateEvents(g_ram, AstBroadcast_NativeEvent, NULL)) abort();
+  } else {
+    for (unsigned slot = 0; slot < 32; slot += 2)
+      if (AstCampaignGet(0x1e40 + slot)) abort();
+  }
   unsigned t = AstCampaignGet(0x2b6);
   if (t) AstCampaignSet(0x2b6, t - 1);
   t = (uint16)(AstCampaignGet(0x19ea) + 1);
