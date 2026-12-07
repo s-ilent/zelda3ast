@@ -504,6 +504,9 @@ void ZeldaAstInitializeSave(void) {
 }
 
 bool ZeldaAstOriginalCampaign(void) { return ast_campaign.configured && ast_campaign.original; }
+unsigned ZeldaAstRestoredCampaignWeek(void) {
+  return ast_campaign.configured && !ast_campaign.original ? ast_campaign.week : 0;
+}
 
 uint8 ZeldaDecodeMainModule(uint8 wire, bool original) {
   if (!original) return wire < 28 ? wire : 0xff;
@@ -1148,6 +1151,7 @@ uint16 StateRecorder_ReadNextReplayState(StateRecorder *sr) {
       if (sr->replay_cmd < 0xc0) {
         sr->last_inputs ^= 1 << (sr->replay_cmd >> 4);
       } else if (sr->replay_cmd < 0xd0) {
+        if (g_zenv.ast_mode) abort(); // AST input-only matching, no RAM patches
         int nb = 1 + ((sr->replay_cmd >> 2) & 3);
         uint8 t;
         if (nb == 4) do {
@@ -1187,6 +1191,54 @@ uint16 StateRecorder_ReadNextReplayState(StateRecorder *sr) {
     sr->replay_mode = false;
   }
   return sr->last_inputs;
+}
+
+// AST reuses the upstream input-command stream, but its save-state format
+// is not yet supported. These APIs never save/load/copy game memory.
+void ZeldaAstResetInputRecording(void) {
+  ByteArray_Destroy(&state_recorder.log);
+  ByteArray_Destroy(&state_recorder.base_snapshot);
+  StateRecorder_Init(&state_recorder);
+}
+
+bool ZeldaAstGetInputRecording(MemBlk *log, uint32 *frames) {
+  if (!g_zenv.ast_mode || !g_emu_runframe || !log || !frames ||
+      state_recorder.replay_mode || !state_recorder.total_frames) return false;
+  *log = (MemBlk){state_recorder.log.data, state_recorder.log.size};
+  *frames = state_recorder.total_frames;
+  return true;
+}
+
+bool ZeldaAstStartInputReplay(MemBlk log, uint32 frames) {
+  // Start only at a freshly attached fixture. The caller is responsible
+  // for recreating that fixture, not restoring it from a recording.
+  if (!g_zenv.ast_mode || !g_emu_runframe || state_recorder.total_frames ||
+      state_recorder.replay_mode || state_recorder.base_snapshot.size ||
+      !frames || frames > 0x7fffffff || log.size > 0x7fffffff ||
+      (log.size && !log.ptr)) return false;
+  // Preflight the existing StateRecorder input-command encoding. Exclude
+  // host RAM patch commands, incomplete VL delays and out-of-range events.
+  uint64_t frame = 0;
+  for (size_t i = 0; i < log.size;) {
+    uint8 cmd = log.ptr[i++];
+    if (cmd >= 0xc0) return false;
+    uint64_t delay = cmd & 15;
+    if (delay == 15) {
+      uint8 t;
+      do {
+        if (i == log.size) return false;
+        t = log.ptr[i++];
+        delay += t;
+        if (delay >= frames) return false;
+      } while (t == 255);
+    }
+    frame += delay;
+    if (frame >= frames) return false;
+  }
+  if (log.size) ByteArray_AppendData(&state_recorder.log, log.ptr, log.size);
+  state_recorder.total_frames = frames;
+  state_recorder.replay_mode = true;
+  return true;
 }
 
 void StateRecorder_StopReplay(StateRecorder *sr) {
@@ -1235,6 +1287,22 @@ bool ZeldaRunFrame(int inputs) {
   if ((inputs & 0xc0) == 0xc0) inputs ^= 0xc0;
 
   frame_ctr_dbg++;
+
+  if (g_zenv.ast_mode) {
+    // AST logical frames have no ALTTP polyhedral task or host feature/bug
+    // fix WRAM patches. Never skip an explicitly registered AST matcher.
+    // Only the input-only StateRecorder path is supported for AST.
+    if (inputs & ~0xfff) abort();
+    bool replay = state_recorder.replay_mode;
+    if (replay) inputs = StateRecorder_ReadNextReplayState(&state_recorder);
+    else StateRecorder_Record(&state_recorder, inputs);
+    if (g_emu_runframe)
+      g_emu_runframe(inputs, 1);
+    else
+      ZeldaRunFrameInternal(inputs, 1);
+    ZeldaPushApuState();
+    return replay;
+  }
 
   bool is_replay = state_recorder.replay_mode;
 
@@ -1336,6 +1404,10 @@ static const char *const kReferenceSaves[] = {
 };
 
 void SaveLoadSlot(int cmd, int which) {
+  if (g_zenv.ast_mode) {
+    fprintf(stderr, "AST save-state slots are not supported yet\n");
+    return;
+  }
   char name[128];
   if (which & 256) {
     if (cmd == kSaveLoad_Save)

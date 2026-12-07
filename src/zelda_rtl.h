@@ -63,6 +63,7 @@ void ZeldaAstPrepareSavePresentation(void);
 bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week);
 bool ZeldaAstFinalizeInitialState(void);
 bool ZeldaAstOriginalCampaign(void);
+unsigned ZeldaAstRestoredCampaignWeek(void);
 // Native code uses upstream module identities. Original AST keeps its wire
 // indices in WRAM. AST slot 0x10 is a no-op; slots 0x15-0x17 are unresolved.
 // 0xff means no correspondence; mapping does not imply handler parity.
@@ -76,6 +77,11 @@ void ZeldaReset(bool preserve_sram);
 void ZeldaDrawPpuFrame(uint8 *pixel_buffer, size_t pitch, uint32 render_flags);
 void ZeldaRunFrameInternal(uint16 input, int run_what);
 bool ZeldaRunFrame(int input_state);
+// Existing StateRecorder input-command stream, no AST save-state snapshot.
+// The returned view remains valid until the recorder changes.
+void ZeldaAstResetInputRecording(void);
+bool ZeldaAstGetInputRecording(MemBlk *log, uint32 *frames);
+bool ZeldaAstStartInputReplay(MemBlk log, uint32 frames);
 void LoadSongBank(const uint8 *p);
 void ZeldaApuLock();
 void ZeldaApuUnlock();

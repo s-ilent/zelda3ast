@@ -10,6 +10,7 @@ from reference_control import execute as execute_reference
 from lifetime_audit import prepare as prepare_lifetime, parse as parse_lifetime, summarize as summarize_lifetime, validate_discard_code
 from perturbation_audit import prepare as prepare_perturbation, execute as execute_perturbation
 from restored_controls import execute as execute_restored
+from restored_matching import execute as execute_restored_matching
 from controller_replay import prepare as prepare_replay, execute as execute_replay
 from replay_scenarios import SCENARIOS, ROOM_EXIT
 from matching_control import instrument as instrument_matching, prepare_legacy_probe, install_recordings, execute as execute_matching
@@ -22,7 +23,7 @@ if not __debug__:
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('corpus',type=Path,nargs='?')
 parser.add_argument('results',type=Path,nargs='?')
-parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay','audits','matching'),default='full')
+parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay','audits','matching','restored-matching'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
 parser.add_argument('--chapter',action='append',type=int,choices=range(1,14),help='select upstream reference chapter(s); matching suite')
@@ -149,7 +150,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with zipfile.ZipFile(corpus/'AST-PC-Corpus.zip') as z:
         us=z.read(next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc')))
         assert sha(us)==hashes['us'];report['validated_rom_sha256']['us']=sha(us);(src/'zelda3.sfc').write_bytes(us)
-        for w in (range(1,5) if args.suite not in ('base','reference','restored-controls','matching') else ()):
+        for w in (range(1,5) if args.suite not in ('base','reference','restored-controls','matching','restored-matching') else ()):
             orig=z.read(next(n for n in z.namelist() if f'Dai-{w}-wa' in n and n.endswith('.bs')))
             supp=z.read(next(n for n in z.namelist() if f'(Week {w})' in n and n.endswith('.sfc')))
             assert sha(orig)==hashes[f'original_w{w}'] and sha(supp)==hashes[f'supplement_w{w}']
@@ -216,6 +217,7 @@ with tempfile.TemporaryDirectory() as tmp:
     names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','compare_probe'),
            'base':('original_overworld_exit_probe','compare_probe'),
            'restored-controls':('compare_probe',),
+           'restored-matching':('restored_matching_probe',),
            'lifetime':('original_overworld_properties_probe',),
            'perturbation':('original_overworld_properties_probe',),
            'replay':(scenario.probe,)}
@@ -265,6 +267,11 @@ with tempfile.TemporaryDirectory() as tmp:
         if hud_summary:write_rows(out/'lifetime-hud-summary.csv',hud_summary)
         report['counts']=dict(frames=len(frame_rows),mismatch_observations=len(life),hud_returns=len(hud),boundary_snapshots=len(boundaries),discarded_high_byte_reads=len(discards),after_discard_access={a:sum(r['access']==a for r in discards) for a in 'RWU'})
         report['lifetime_by_stage']=stage;report['hud_by_caller']=hud_summary
+        report['status']='PASS';save_report();sys.exit(0)
+    if args.suite=='restored-matching':
+        rows=execute_restored_matching(t/'restored_matching_probe',t,assets,corpus,hashes,report,capture,save_report,out)
+        write_rows(out/'restored-matching-summary.csv',rows)
+        report['counts']=dict(fixtures=len(rows),matched_frames=sum(r['matched_frames'] for r in rows),negative_controls=2*len(rows),input_replay_frames=sum(r['input_replay_frames'] for r in rows))
         report['status']='PASS';save_report();sys.exit(0)
     if args.suite=='restored-controls':
         checks,rows=execute_restored(t/'compare_probe',t,assets,corpus,hashes,report,capture,save_report)

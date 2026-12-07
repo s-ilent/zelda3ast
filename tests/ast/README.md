@@ -653,8 +653,8 @@ python3 tests/ast/run_release_verify.py <private-corpus> <private-results> --pri
 ```
 
 The default runs the mandatory full gate with fresh pristine controls,
-then all 13 upstream matching chapter prefixes. Both must pass before
-the release report can pass. Add `--complete-chapters` for entire upstream
+then all 13 upstream matching chapter prefixes, then the restored AST host
+matching suite. All three must pass before the release report can pass. Add `--complete-chapters` for entire upstream
 chapter recordings (much longer). Add `--extended` to subsequently execute
 the complete historical registry, reference emulator, restored controls,
 data audits and both replay scenarios. Lifetime, perturbation and mutation
@@ -675,3 +675,77 @@ supplemental PSRAM provenance and logical scheduling with A/C/D, then route
 supported original frames through the existing CPU infrastructure and
 native dispatcher. Preserve independent advancement and use original
 reference behavior, not restored executable convenience changes.
+
+## Restored AST host matching and upstream input codec (E12)
+
+Original Japanese SoundLink ROMs are authoritative for original AST;
+the corresponding restoration ROM is authoritative for restoration
+behavior. Restoration is a separate supported game version, not just
+supplemental data. ALTTP, original AST and restored AST share the native
+engine and verification infrastructure. Intentional version differences
+must not be normalized into each other.
+
+```sh
+python3 tests/ast/run_overworld_compare.py <private-corpus> <private-results> --suite restored-matching
+```
+
+This verifies the four pinned restored ROMs through ZeldaRunFrame and
+the existing EmuRunFrameWithCompare callback. EmuStartAstFrameMatching
+checks an exact common initial WRAM/SRAM/VRAM/CGRAM/OAM snapshot at the
+normal restored wait PC $80:8088 with empty stack, matching configured
+restoration week, and no pending presentation. It copies no game state,
+registers no emulator-memory or whole-state sync callback, and refuses
+repeat attachment during a host matching session. The reference and
+native execution paths advance separately. The existing restored intro
+scratch policy is unchanged; all other compared bytes must match. A
+partial presentation boundary or mismatch aborts the host matcher
+without incrementing its matched-frame counter or retrying.
+
+The legacy explicit EmuAttachAstComparison development seed is retained.
+For the two current test fixtures (one pre-logo frame, four post-logo
+frames), each fresh process first runs the restored reference to the
+selected fixture boundary and explicitly seeds the native fixture once.
+No copies/reattachment occur after matching starts. These are two
+separate bounded segments, not continuous native boot through the logo.
+The post-logo reference-only preparation is reported as such.
+
+AST host dispatch now avoids ALTTP-only APUI00/feature/bug-fix WRAM
+patches and polyhedral scheduling. A registered matching callback is
+never bypassed by ALTTP feature flags; unregistered AST execution follows
+the native frame path, subject to its existing startup guards.
+The existing StateRecorder input-command codec is reused directly by
+ZeldaAstGetInputRecording and ZeldaAstStartInputReplay. The input stream
+is copied as data, not interpreted as a game snapshot. Replay starts
+only from a caller-recreated fresh fixture; host memory-patch commands,
+malformed variable-length delays and events beyond the declared frame
+count are rejected. AST snapshot save slots remain unsupported and are
+explicitly rejected. No new persistent save-state format is introduced.
+
+Nonzero input exposed an omitted joypad-byte store in the restoration
+handler at $80:8459, independently checked in all four pinned restoration
+ROMs. The native NMI handler now writes $7E:0000/$0001 from its own
+controller input for configured restoration campaigns only. Original
+AST and ALTTP input paths are unchanged. The pinned restored ROM debug
+second-controller flag is zero; this does not implement debug controller
+behavior or all possible restoration revisions.
+
+Coverage: all four weeks, pre-logo 1 frame and post-logo 4 frames per
+week, twice with zero input, once recording nonzero input and once
+replaying it in a new process. Each frame invokes the actual shared
+matcher and checks the known scratch count and five regions; record/replay
+also compares per-frame native region digests and controller bytes.
+The probe tests initial mismatch rejection without copying the differing
+byte, three malformed input-stream cases, and two fail-closed negative
+controls per fixture: high WRAM corruption and the next unsupported
+presentation boundary ($A8:8000 or $A4:8371). All 16 negative controls
+must abort at the expected matcher PC/status; the preceding matched
+frames are still required. The runner records eight unique fixtures,
+20 zero-input matched frames and 20 nonzero-input replay frames, with
+repeat/record runs additional. No expanded comparison masks.
+The release command runs this suite as its third required stage.
+
+The API is bounded restoration matching, not independent cold startup,
+full restoration gameplay, pixel/audio/timing parity or original
+broadcast attachment. Track D owns independent reset/presentation
+integration, Track C owns broadcast/audio; review shared host and NMI
+changes with them before integration.

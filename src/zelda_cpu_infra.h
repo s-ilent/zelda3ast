@@ -38,6 +38,12 @@ typedef struct EmuAstCompareResult {
   uint8 native_module, native_submodule, reference_module, reference_submodule;
 } EmuAstCompareResult;
 bool EmuAttachAstComparison(void);
+// Register the existing host frame matcher for a restored AST fixture at
+// an exact common wait boundary. No native/reference state copying.
+// Unsupported/partial boundaries and mismatches fail closed in ZeldaRunFrame.
+bool EmuStartAstFrameMatching(void);
+unsigned EmuAstMatchedFrames(void);
+EmuAstCompareResult EmuAstLastMatchedFrame(void);
 EmuAstCompareResult EmuCompareAstFrame(uint16 input_state);
 // Diagnostic opt-in, limited to the first intro dispatch at an empty CPU stack.
 // Raw byte counts are retained. No state is copied or normalized.
