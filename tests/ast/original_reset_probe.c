@@ -106,8 +106,10 @@ int main(int argc, char **argv) {
   bool save = argc >= 12;
   bool world = argc == 13;
   assert(!world || !strcmp(argv[12], "world"));
-  assert(ZeldaAstBootWorldNmi(0) == kAstBootInvalidPhase);
-  assert(ZeldaAstBootWorldMainPrefix() == kAstBootInvalidPhase);
+  assert(ZeldaAstBootGetPhase() == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootInvalidPhase, 0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsWorldNmi, 0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsWorldMain, 0) == kAstBootInvalidPhase);
   unsigned identity = save ? atoi(argv[8]) : 0, avatar = save ? atoi(argv[9]) : 0;
   uint8 initial_sram[0x4000] = {0};
   if (save && strcmp(argv[10], "fresh")) {
@@ -117,17 +119,17 @@ int main(int argc, char **argv) {
   bool first_nmi = argc >= 7;
   bool first_main = argc >= 8;
   assert(!first_main || !strcmp(argv[7], "main"));
-  assert(ZeldaAstBootSaveNmi(0) == kAstBootInvalidPhase);
-  assert(ZeldaAstBootSaveMain() == kAstBootInvalidPhase);
-  assert(ZeldaAstBootGraphicsNmi(0) == kAstBootInvalidPhase);
-  assert(ZeldaAstBootGraphicsMain() == kAstBootInvalidPhase);
-  assert(ZeldaAstBootSecondMain() == kAstBootInvalidPhase);
-  assert(ZeldaAstBootThirdNmi(0) == kAstBootInvalidPhase);
-  assert(ZeldaAstBootThirdMain() == kAstBootInvalidPhase);
-  assert(ZeldaAstBootFirstMain() == kAstBootInvalidPhase);
-  assert(ZeldaAstBootSecondNmi(0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsSaveNmi, 0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsSaveMain, 0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsGraphicsNmi, 0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsGraphicsMain, 0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsSecondMain, 0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsThirdNmi, 0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsThirdMain, 0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsFirstMain, 0) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsSecondNmi, 0) == kAstBootInvalidPhase);
   uint16 input = first_nmi ? strtoul(argv[6], NULL, 16) : 0;
-  assert(ZeldaAstBootFirstNmi(input) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsFirstNmi, input) == kAstBootInvalidPhase);
   assert(!extend || !strcmp(argv[5], "idle") || !strcmp(argv[5], "unavailable"));
   modem_available = extend && !strcmp(argv[5], "idle");
   assert(ZeldaAstContinueOriginalBoot(kAstBootModemIdle) == kAstBootInvalidPhase);
@@ -150,6 +152,9 @@ int main(int argc, char **argv) {
   supplement[0x1fffff] ^= 1;
   assert(!g_zenv.ram);
   assert(ZeldaAstBeginOriginalBoot(original, os, supplement, ss, week) == kAstBootNeedsBsxDetection);
+  assert(ZeldaAstBootGetPhase() == kAstBootNeedsBsxDetection);
+  assert(ZeldaAstBootAdvance(kAstBootNeedsBsxDetection, input) == kAstBootInvalidPhase);
+  assert(ZeldaAstBootGetPhase() == kAstBootNeedsBsxDetection);
   assert(ZeldaAstOriginalCampaign() && !g_zenv.ast_reference_seeded);
   assert(ZeldaAstBeginOriginalBoot(original, os, supplement, ss, week) == kAstBootAlreadyInitialized);
 
@@ -228,8 +233,8 @@ int main(int argc, char **argv) {
            week, steps, c->k, c->pc, c->sp, raw, outside_stack, argv[5],
            g_ram[0x1ffec], WORD(g_ram[0x1fffa]), g_ram[0x1fff9], g_ram[0x1ffff], WORD(g_ram[0x2b2]));
     if (first_nmi) {
-      assert(ZeldaAstBootFirstNmi(input) == kAstBootNeedsFirstMain);
-      assert(ZeldaAstBootFirstNmi(input) == kAstBootInvalidPhase);
+      assert(ZeldaAstBootAdvance(kAstBootNeedsFirstNmi, input) == kAstBootNeedsFirstMain);
+      assert(ZeldaAstBootAdvance(kAstBootNeedsFirstNmi, input) == kAstBootInvalidPhase);
       uint16 reversed = 0, bits = input;
       for (unsigned i = 0; i < 16; i++, bits >>= 1)
         reversed = (reversed << 1) | (bits & 1);
@@ -271,15 +276,15 @@ int main(int argc, char **argv) {
         memcpy(native_stack_dma, g_zenv.vram + 0xf8, sizeof(native_stack_dma));
         memcpy(reference_stack_dma, sn->ppu->vram + 0xf8, sizeof(reference_stack_dma));
         unsigned initial_vraw = vraw;
-        assert(ZeldaAstBootSecondNmi(0) == kAstBootInvalidPhase);
-        assert(ZeldaAstBootFirstMain() == kAstBootNeedsSecondNmi);
-        assert(ZeldaAstBootFirstMain() == kAstBootInvalidPhase);
+        assert(ZeldaAstBootAdvance(kAstBootNeedsSecondNmi, 0) == kAstBootInvalidPhase);
+        assert(ZeldaAstBootAdvance(kAstBootNeedsFirstMain, 0) == kAstBootNeedsSecondNmi);
+        assert(ZeldaAstBootAdvance(kAstBootNeedsFirstMain, 0) == kAstBootInvalidPhase);
         for (unsigned phase = 0; phase < 2; phase++) {
           if (phase) {
             // Change input for the second interrupt, exercising fresh edges.
             uint16 next = input ^ 0x0102, reversed = 0;
-            assert(ZeldaAstBootSecondNmi(next) == kAstBootNeedsSecondMain);
-            assert(ZeldaAstBootSecondNmi(next) == kAstBootInvalidPhase);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsSecondNmi, next) == kAstBootNeedsSecondMain);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsSecondNmi, next) == kAstBootInvalidPhase);
             for (unsigned j = 0; j < 16; j++, next >>= 1)
               reversed = (reversed << 1) | (next & 1);
             sn->portAutoRead[0] = reversed;
@@ -333,19 +338,19 @@ int main(int argc, char **argv) {
         }
         assert(!(scratch_read_early & 0x37));
         assert(!g_zenv.ast_intro_presentation_pending && !g_zenv.ast_intro_save_pending);
-        assert(ZeldaAstBootSecondMain() == kAstBootNeedsThirdNmi);
-        assert(ZeldaAstBootSecondMain() == kAstBootInvalidPhase);
+        assert(ZeldaAstBootAdvance(kAstBootNeedsSecondMain, 0) == kAstBootNeedsThirdNmi);
+        assert(ZeldaAstBootAdvance(kAstBootNeedsSecondMain, 0) == kAstBootInvalidPhase);
         for (unsigned stage = 0; stage < 3; stage++) {
           if (stage == 1) {
             scratch_written = scratch_read_early = 0;
-            assert(ZeldaAstBootThirdMain() == kAstBootInvalidPhase);
-            assert(ZeldaAstBootThirdNmi(input) == kAstBootNeedsThirdMain);
-            assert(ZeldaAstBootThirdNmi(input) == kAstBootInvalidPhase);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsThirdMain, 0) == kAstBootInvalidPhase);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsThirdNmi, input) == kAstBootNeedsThirdMain);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsThirdNmi, input) == kAstBootInvalidPhase);
             sn->portAutoRead[0] = reversed;
             c->nmiWanted = true;
           } else if (stage == 2) {
-            assert(ZeldaAstBootThirdMain() == kAstBootNeedsFourthNmi);
-            assert(ZeldaAstBootThirdMain() == kAstBootInvalidPhase);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsThirdMain, 0) == kAstBootNeedsFourthNmi);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsThirdMain, 0) == kAstBootInvalidPhase);
           }
           if (stage) { n = 0; minsp = c->sp; }
           do {
@@ -404,14 +409,14 @@ int main(int argc, char **argv) {
           bool irq = !(stage & 1);
           unsigned step = 3 + stage / 2;
           if (irq) {
-            assert(ZeldaAstBootGraphicsMain() == kAstBootInvalidPhase);
-            assert(ZeldaAstBootGraphicsNmi(input) == kAstBootNeedsGraphicsMain);
-            assert(ZeldaAstBootGraphicsNmi(input) == kAstBootInvalidPhase);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsGraphicsMain, 0) == kAstBootInvalidPhase);
+            assert(ZeldaAstBootAdvance(step == 3 ? kAstBootNeedsFourthNmi : kAstBootNeedsGraphicsNmi, input) == kAstBootNeedsGraphicsMain);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsGraphicsNmi, input) == kAstBootInvalidPhase);
             sn->portAutoRead[0] = reversed;
             c->nmiWanted = true;
           } else {
-            assert(ZeldaAstBootGraphicsMain() == (step == 5 ? kAstBootNeedsSaveNmi : kAstBootNeedsGraphicsNmi));
-            assert(ZeldaAstBootGraphicsMain() == kAstBootInvalidPhase);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsGraphicsMain, 0) == (step == 5 ? kAstBootNeedsSaveNmi : kAstBootNeedsGraphicsNmi));
+            assert(ZeldaAstBootAdvance(kAstBootNeedsGraphicsMain, 0) == kAstBootInvalidPhase);
           }
           n = 0; minsp = c->sp;
           do {
@@ -456,7 +461,7 @@ int main(int argc, char **argv) {
             for (unsigned j = 0; j < 0x2000; j++) assert(g_zenv.vram[j] == 0x1ec);
             for (unsigned j = 0x6000; j < 0x6800; j++) assert(g_zenv.vram[j] == 0x7f);
             assert(g_zenv.ppu->objTileAdr1 == sn->ppu->objTileAdr1 && g_zenv.ppu->objTileAdr2 == sn->ppu->objTileAdr2 && g_zenv.ppu->objSize == sn->ppu->objSize);
-            assert(ZeldaAstBootGraphicsNmi(input) == kAstBootInvalidPhase);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsGraphicsNmi, input) == kAstBootInvalidPhase);
           }
           assert(!memcmp(sn->cart->ram, g_zenv.sram, 0x4000));
           assert(!memcmp(sn->ppu->cgram, g_zenv.ppu->cgram, sizeof(sn->ppu->cgram)));
@@ -480,14 +485,14 @@ int main(int argc, char **argv) {
           for (unsigned phase = 0; phase < 2; phase++) {
             scratch_written = scratch_read_early = 0;
             if (!phase) {
-              assert(ZeldaAstBootSaveMain() == kAstBootInvalidPhase);
-              assert(ZeldaAstBootSaveNmi(input) == kAstBootNeedsSaveMain);
-              assert(ZeldaAstBootSaveNmi(input) == kAstBootInvalidPhase);
+              assert(ZeldaAstBootAdvance(kAstBootNeedsSaveMain, 0) == kAstBootInvalidPhase);
+              assert(ZeldaAstBootAdvance(kAstBootNeedsSaveNmi, input) == kAstBootNeedsSaveMain);
+              assert(ZeldaAstBootAdvance(kAstBootNeedsSaveNmi, input) == kAstBootInvalidPhase);
               sn->portAutoRead[0] = reversed;
               c->nmiWanted = true;
             } else {
-              assert(ZeldaAstBootSaveMain() == kAstBootNeedsWorldNmi);
-              assert(ZeldaAstBootSaveMain() == kAstBootInvalidPhase);
+              assert(ZeldaAstBootAdvance(kAstBootNeedsSaveMain, 0) == kAstBootNeedsWorldNmi);
+              assert(ZeldaAstBootAdvance(kAstBootNeedsSaveMain, 0) == kAstBootInvalidPhase);
             }
             n = 0; minsp = c->sp;
             do {
@@ -545,9 +550,9 @@ int main(int argc, char **argv) {
             uint8 native_dma[0x400], reference_dma[3][0x400];
             memcpy(native_dma, g_ram, sizeof(native_dma));
             unsigned captured = 0;
-            assert(ZeldaAstBootWorldMainPrefix() == kAstBootInvalidPhase);
-            assert(ZeldaAstBootWorldNmi(input) == kAstBootNeedsWorldMain);
-            assert(ZeldaAstBootWorldNmi(input) == kAstBootInvalidPhase);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsWorldMain, 0) == kAstBootInvalidPhase);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsWorldNmi, input) == kAstBootNeedsWorldMain);
+            assert(ZeldaAstBootAdvance(kAstBootNeedsWorldNmi, input) == kAstBootInvalidPhase);
             sn->portAutoRead[0] = reversed;
             c->nmiWanted = true;
             for (unsigned phase = 0; phase < 2; phase++) {
@@ -556,8 +561,11 @@ int main(int argc, char **argv) {
                 // Existing bounded PSRAM supplement mapping, not executable
                 // substitution. This is the same floor-data source as AST83.
                 world_supplement = supplement;
-                assert(ZeldaAstBootWorldMainPrefix() == kAstBootNeedsWorldAudio);
-                assert(ZeldaAstBootWorldMainPrefix() == kAstBootInvalidPhase);
+                assert(ZeldaAstBootAdvance(kAstBootNeedsWorldMain, 0) == kAstBootNeedsWorldAudio);
+                assert(ZeldaAstBootAdvance(kAstBootNeedsWorldMain, 0) == kAstBootInvalidPhase);
+                assert(ZeldaAstBootGetPhase() == kAstBootNeedsWorldAudio);
+                assert(ZeldaAstBootAdvance(kAstBootNeedsWorldAudio, input) == kAstBootInvalidPhase);
+                assert(ZeldaAstBootGetPhase() == kAstBootNeedsWorldAudio);
               }
               n = 0; minsp = c->sp;
               do {

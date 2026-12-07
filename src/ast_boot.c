@@ -10,11 +10,11 @@
 
 static unsigned boot_week;
 static unsigned graphics_step;
+static AstBootResult boot_phase = kAstBootInvalidPhase;
 // The original caller retains this entrance until the SPC call returns.
 static uint8 world_previous_entrance;
 static bool world_temporary_entrance;
-static bool graphics_needs_nmi, save_needs_main, persistent_input_ready, world_needs_nmi, world_needs_main;
-static bool needs_detection, needs_first_nmi, needs_first_main, needs_second_nmi, needs_second_main, needs_third_nmi, needs_third_main;
+static bool persistent_input_ready;
 
 AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_size,
                                        const uint8 *supplement, size_t supplement_size,
@@ -51,16 +51,14 @@ AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_s
   g_zenv.ram[0x1ffec] = 0;
   // Do not set ast_reference_seeded, initialize later state or enter a frame.
   boot_week = week;
-  needs_detection = true;
-  return kAstBootNeedsBsxDetection;
+  return boot_phase = kAstBootNeedsBsxDetection;
 }
 
 AstBootResult ZeldaAstContinueOriginalBoot(AstBootModem modem) {
-  if (!needs_detection || !ZeldaAstOriginalCampaign())
+  if (boot_phase != kAstBootNeedsBsxDetection || !ZeldaAstOriginalCampaign())
     return kAstBootInvalidPhase;
   if (modem != kAstBootModemIdle && modem != kAstBootModemUnavailable)
     return kAstBootInvalidInput;
-  needs_detection = false;
 
   // $80:8B6F–8BA0 checks modem readback, not the availability of a packet.
   // The host supplies that capability rather than emulating memory-mapped I/O.
@@ -87,103 +85,14 @@ AstBootResult ZeldaAstContinueOriginalBoot(AstBootModem modem) {
   // $80:8073–8088 enables FastROM, NMI and auto-joypad on the console. Native
   // scheduling still needs the first NMI port; do not enable frame dispatch.
   WORD(g_ram[0x2b2]) = (boot_week - 1) * 2;
-  needs_first_nmi = true;
-  return kAstBootNeedsFirstNmi;
-}
-
-AstBootResult ZeldaAstBootFirstNmi(uint16 input) {
-  if (!needs_first_nmi || !ZeldaAstOriginalCampaign())
-    return kAstBootInvalidPhase;
-  needs_first_nmi = false;
-  // The first interrupt occurs before the first main-loop dispatch. Its
-  // register and DMA paths are shared, with only the cold avatar source special.
-  Interrupt_NMI_OriginalCold(input);
-  needs_first_main = true;
-  return kAstBootNeedsFirstMain;
-}
-
-AstBootResult ZeldaAstBootFirstMain(void) {
-  if (!needs_first_main || !ZeldaAstOriginalCampaign())
-    return kAstBootInvalidPhase;
-  needs_first_main = false;
-  ZeldaAstBootRunFirstMain();
-  needs_second_nmi = true;
-  return kAstBootNeedsSecondNmi;
-}
-
-AstBootResult ZeldaAstBootSecondNmi(uint16 input) {
-  if (!needs_second_nmi || !ZeldaAstOriginalCampaign())
-    return kAstBootInvalidPhase;
-  needs_second_nmi = false;
-  // Intro_Init has disabled core uploads; ordinary NMI is now safe.
-  if (nmi_boolean || !nmi_disable_core_updates || submodule_index != 1 || subsubmodule_index != 1)
-    abort();
-  Interrupt_NMI(input);
-  // As in the first NMI, preserve the original controller scratch bytes.
-  g_ram[0] = joypad1L_last;
-  g_ram[1] = joypad1H_last;
-  needs_second_main = true;
-  return kAstBootNeedsSecondMain;
-}
-
-AstBootResult ZeldaAstBootSecondMain(void) {
-  if (!needs_second_main || !ZeldaAstOriginalCampaign())
-    return kAstBootInvalidPhase;
-  needs_second_main = false;
-  ZeldaAstBootRunSecondMain();
-  needs_third_nmi = true;
-  return kAstBootNeedsThirdNmi;
-}
-
-AstBootResult ZeldaAstBootThirdNmi(uint16 input) {
-  if (!needs_third_nmi || !ZeldaAstOriginalCampaign())
-    return kAstBootInvalidPhase;
-  needs_third_nmi = false;
-  if (nmi_boolean || !nmi_disable_core_updates || submodule_index != 1 || subsubmodule_index != 2)
-    abort();
-  Interrupt_NMI(input);
-  g_ram[0] = joypad1L_last;
-  g_ram[1] = joypad1H_last;
-  needs_third_main = true;
-  return kAstBootNeedsThirdMain;
-}
-
-AstBootResult ZeldaAstBootThirdMain(void) {
-  if (!needs_third_main || !ZeldaAstOriginalCampaign())
-    return kAstBootInvalidPhase;
-  needs_third_main = false;
-  ZeldaAstBootRunThirdMain();
-  graphics_step = 3;
-  graphics_needs_nmi = true;
-  return kAstBootNeedsFourthNmi;
-}
-
-// The item, follower and tilemap stages all share the same main/NMI loop.
-AstBootResult ZeldaAstBootGraphicsNmi(uint16 input) {
-  if (!ZeldaAstOriginalCampaign() || graphics_step < 3 || graphics_step > 5 || !graphics_needs_nmi)
-    return kAstBootInvalidPhase;
-  if (nmi_boolean || !nmi_disable_core_updates || main_module_index || submodule_index != 1 || subsubmodule_index != graphics_step)
-    abort();
-  Interrupt_NMI(input);
-  g_ram[0] = joypad1L_last;
-  g_ram[1] = joypad1H_last;
-  graphics_needs_nmi = false;
-  return kAstBootNeedsGraphicsMain;
-}
-
-AstBootResult ZeldaAstBootGraphicsMain(void) {
-  if (!ZeldaAstOriginalCampaign() || graphics_step < 3 || graphics_step > 5 || graphics_needs_nmi)
-    return kAstBootInvalidPhase;
-  ZeldaAstBootRunGraphicsMain(graphics_step++);
-  graphics_needs_nmi = true;
-  return graphics_step == 6 ? kAstBootNeedsSaveNmi : kAstBootNeedsGraphicsNmi;
+  return boot_phase = kAstBootNeedsFirstNmi;
 }
 
 // Persistent cartridge inputs are supplied before any startup frame. Do not
 // write the working WRAM save or fabricate broadcast identity/time bytes.
 AstBootResult ZeldaAstBootSetPersistentInput(const uint8 *sram, size_t size,
                                              unsigned identity, unsigned avatar) {
-  if (!needs_detection || persistent_input_ready || !ZeldaAstOriginalCampaign())
+  if (boot_phase != kAstBootNeedsBsxDetection || persistent_input_ready || !ZeldaAstOriginalCampaign())
     return kAstBootInvalidPhase;
   if (identity < 1 || identity > 7 || avatar > 1 ||
       (sram ? size != 0x4000 : size != 0))
@@ -196,45 +105,67 @@ AstBootResult ZeldaAstBootSetPersistentInput(const uint8 *sram, size_t size,
   return kAstBootNeedsBsxDetection;
 }
 
-AstBootResult ZeldaAstBootSaveNmi(uint16 input) {
-  if (!persistent_input_ready || graphics_step != 6 || !graphics_needs_nmi || !ZeldaAstOriginalCampaign())
-    return kAstBootInvalidPhase;
-  if (nmi_boolean || !nmi_disable_core_updates || main_module_index || submodule_index != 2 || subsubmodule_index != 6)
+// The original dispatcher and NMI remain shared with normal gameplay. The
+// startup phase records which operation may run next, not a second engine.
+AstBootResult ZeldaAstBootGetPhase(void) { return boot_phase; }
+
+static void BootOrdinaryNmi(uint16 input, unsigned module, unsigned submodule,
+                            unsigned subsubmodule, bool uploads_disabled) {
+  if (nmi_boolean || !!nmi_disable_core_updates != uploads_disabled ||
+      main_module_index != module || submodule_index != submodule ||
+      subsubmodule_index != subsubmodule)
     abort();
-  graphics_needs_nmi = false;
   Interrupt_NMI(input);
+  // The original controller scratch bytes survive until the next main step.
   g_ram[0] = joypad1L_last;
   g_ram[1] = joypad1H_last;
-  save_needs_main = true;
-  return kAstBootNeedsSaveMain;
 }
 
-AstBootResult ZeldaAstBootSaveMain(void) {
-  if (!save_needs_main || !ZeldaAstOriginalCampaign())
+AstBootResult ZeldaAstBootAdvance(AstBootResult expected, uint16 input) {
+  if (expected != boot_phase || !ZeldaAstOriginalCampaign())
     return kAstBootInvalidPhase;
-  save_needs_main = false;
-  ZeldaAstBootRunSaveMain();
-  world_needs_nmi = true;
-  return kAstBootNeedsWorldNmi;
-}
-
-AstBootResult ZeldaAstBootWorldNmi(uint16 input) {
-  if (!world_needs_nmi || !ZeldaAstOriginalCampaign())
+  switch (boot_phase) {
+  case kAstBootNeedsFirstNmi:
+    Interrupt_NMI_OriginalCold(input);
+    return boot_phase = kAstBootNeedsFirstMain;
+  case kAstBootNeedsFirstMain:
+    ZeldaAstBootRunFirstMain();
+    return boot_phase = kAstBootNeedsSecondNmi;
+  case kAstBootNeedsSecondNmi:
+    BootOrdinaryNmi(input, 0, 1, 1, true);
+    return boot_phase = kAstBootNeedsSecondMain;
+  case kAstBootNeedsSecondMain:
+    ZeldaAstBootRunSecondMain();
+    return boot_phase = kAstBootNeedsThirdNmi;
+  case kAstBootNeedsThirdNmi:
+    BootOrdinaryNmi(input, 0, 1, 2, true);
+    return boot_phase = kAstBootNeedsThirdMain;
+  case kAstBootNeedsThirdMain:
+    ZeldaAstBootRunThirdMain();
+    graphics_step = 3;
+    return boot_phase = kAstBootNeedsFourthNmi;
+  case kAstBootNeedsFourthNmi:
+  case kAstBootNeedsGraphicsNmi:
+    BootOrdinaryNmi(input, 0, 1, graphics_step, true);
+    return boot_phase = kAstBootNeedsGraphicsMain;
+  case kAstBootNeedsGraphicsMain:
+    ZeldaAstBootRunGraphicsMain(graphics_step++);
+    return boot_phase = graphics_step == 6 ? kAstBootNeedsSaveNmi : kAstBootNeedsGraphicsNmi;
+  case kAstBootNeedsSaveNmi:
+    if (!persistent_input_ready) return kAstBootInvalidPhase;
+    BootOrdinaryNmi(input, 0, 2, 6, true);
+    return boot_phase = kAstBootNeedsSaveMain;
+  case kAstBootNeedsSaveMain:
+    ZeldaAstBootRunSaveMain();
+    return boot_phase = kAstBootNeedsWorldNmi;
+  case kAstBootNeedsWorldNmi:
+    BootOrdinaryNmi(input, 1, 0, 6, false);
+    return boot_phase = kAstBootNeedsWorldMain;
+  case kAstBootNeedsWorldMain:
+    ZeldaAstBootRunWorldMainPrefix(&world_previous_entrance, &world_temporary_entrance);
+    return boot_phase = kAstBootNeedsWorldAudio;
+  default:
+    // Detection, errors and the pending audio transaction are not frames.
     return kAstBootInvalidPhase;
-  if (nmi_boolean || nmi_disable_core_updates || main_module_index != 1 || submodule_index || subsubmodule_index != 6)
-    abort();
-  world_needs_nmi = false;
-  Interrupt_NMI(input);
-  g_ram[0] = joypad1L_last;
-  g_ram[1] = joypad1H_last;
-  world_needs_main = true;
-  return kAstBootNeedsWorldMain;
-}
-
-AstBootResult ZeldaAstBootWorldMainPrefix(void) {
-  if (!world_needs_main || !ZeldaAstOriginalCampaign())
-    return kAstBootInvalidPhase;
-  world_needs_main = false;
-  ZeldaAstBootRunWorldMainPrefix(&world_previous_entrance, &world_temporary_entrance);
-  return kAstBootNeedsWorldAudio;
+  }
 }

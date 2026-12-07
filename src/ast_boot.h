@@ -42,24 +42,14 @@ typedef enum AstBootModem {
 } AstBootModem;
 // Continue exactly once after a successful Begin; do not dispatch frames yet.
 AstBootResult ZeldaAstContinueOriginalBoot(AstBootModem modem);
-// Deliver the first logical NMI; do not dispatch later frames yet.
-AstBootResult ZeldaAstBootFirstNmi(uint16 input);
-// Execute the first main iteration and its following NMI, each exactly once.
-AstBootResult ZeldaAstBootFirstMain(void);
-AstBootResult ZeldaAstBootSecondNmi(uint16 input);
-AstBootResult ZeldaAstBootSecondMain(void);
-AstBootResult ZeldaAstBootThirdNmi(uint16 input);
-AstBootResult ZeldaAstBootThirdMain(void);
-// Repeat NMI/main for the three remaining graphics initialization stages.
-AstBootResult ZeldaAstBootGraphicsNmi(uint16 input);
-AstBootResult ZeldaAstBootGraphicsMain(void);
 // Optional raw 16 KiB cartridge SRAM, plus explicit original platform inputs.
 // NULL/0 selects fresh SRAM. Call once before Continue; no WRAM seed.
 AstBootResult ZeldaAstBootSetPersistentInput(const uint8 *sram, size_t size,
                                              unsigned identity, unsigned avatar);
-AstBootResult ZeldaAstBootSaveNmi(uint16 input);
-AstBootResult ZeldaAstBootSaveMain(void);
-// Stops inside the first world main iteration, before SPC selection.
-AstBootResult ZeldaAstBootWorldNmi(uint16 input);
-AstBootResult ZeldaAstBootWorldMainPrefix(void);
+// Inspect the pending startup operation. Advance exactly one main/NMI
+// operation; input is consumed only by NMI. Wrong expected phases and the
+// pending world audio boundary reject without advancing. Never dispatch
+// production gameplay through this interface.
+AstBootResult ZeldaAstBootGetPhase(void);
+AstBootResult ZeldaAstBootAdvance(AstBootResult expected, uint16 input);
 #endif

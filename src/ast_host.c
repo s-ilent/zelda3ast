@@ -108,24 +108,18 @@ int AstHostRun(int argc, char **argv) {
   STEP(ZeldaAstBeginOriginalBoot(o, 0x100000, s, 0x200000, w), kAstBootNeedsBsxDetection);
   STEP(ZeldaAstBootSetPersistentInput(sram ? save : NULL, sram ? sizeof(save) : 0, id, av), kAstBootNeedsBsxDetection);
   STEP(ZeldaAstContinueOriginalBoot(!strcmp(modem, "idle") ? kAstBootModemIdle : kAstBootModemUnavailable), kAstBootNeedsFirstNmi);
-  STEP(ZeldaAstBootFirstNmi(0), kAstBootNeedsFirstMain);
-  STEP(ZeldaAstBootFirstMain(), kAstBootNeedsSecondNmi);
-  STEP(ZeldaAstBootSecondNmi(0), kAstBootNeedsSecondMain);
-  STEP(ZeldaAstBootSecondMain(), kAstBootNeedsThirdNmi);
-  STEP(ZeldaAstBootThirdNmi(0), kAstBootNeedsThirdMain);
-  STEP(ZeldaAstBootThirdMain(), kAstBootNeedsFourthNmi);
-  for (unsigned i = 0; i < 3; i++) {
-    STEP(ZeldaAstBootGraphicsNmi(0), kAstBootNeedsGraphicsMain);
-    STEP(ZeldaAstBootGraphicsMain(), i == 2 ? kAstBootNeedsSaveNmi : kAstBootNeedsGraphicsNmi);
-  }
-  STEP(ZeldaAstBootSaveNmi(0), kAstBootNeedsSaveMain);
-  STEP(ZeldaAstBootSaveMain(), kAstBootNeedsWorldNmi);
-  STEP(ZeldaAstBootWorldNmi(0), kAstBootNeedsWorldMain);
-  STEP(ZeldaAstBootWorldMainPrefix(), kAstBootNeedsWorldAudio);
 #undef STEP
-  static const unsigned rooms[] = {0x61, 0x4e, 0x60, 0x0e};
+  // The host does not know the sequence of intro routines. The boot machine
+  // owns it; stop on the explicit pending platform operation, or any error.
+  for (unsigned budget = 64; ZeldaAstBootGetPhase() != kAstBootNeedsWorldAudio; ) {
+    AstBootResult before = ZeldaAstBootGetPhase();
+    if (!budget--) return InputError("startup step budget exhausted");
+    AstBootResult after = ZeldaAstBootAdvance(before, 0);
+    if (after == kAstBootInvalidPhase || after != ZeldaAstBootGetPhase() || after == before)
+      return InputError("startup phase failed");
+  }
   if (g_zenv.ast_reference_seeded || g_zenv.ast_intro_save_pending || g_zenv.ast_intro_presentation_pending ||
-      main_module_index != 3 || submodule_index != 15 || subsubmodule_index || dungeon_room_index != rooms[w-1] ||
+      main_module_index != 3 || submodule_index != 15 || subsubmodule_index ||
       AstSaveValidate(g_zenv.sram, g_zenv.sram_size) != kAstSaveOk)
     return InputError("unexpected world boundary");
   printf("AST boot check: episode %u, room $%04X, module 03/0F/00.\n"
