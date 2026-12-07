@@ -10,6 +10,7 @@ from reference_control import execute as execute_reference
 from lifetime_audit import prepare as prepare_lifetime, parse as parse_lifetime, summarize as summarize_lifetime, validate_discard_code
 from perturbation_audit import prepare as prepare_perturbation, execute as execute_perturbation
 from restored_controls import execute as execute_restored
+from controller_replay import prepare as prepare_replay, execute as execute_replay
 from verification_integrity import read_csv, validate_exit_identities, validate_room_identities, validate_prefix_identities, failure_summary
 from pristine_control import export_upstream, install_headless_loader, extract_assets, first_trace_difference
 here=Path(__file__).resolve().parent
@@ -18,9 +19,10 @@ if not __debug__:
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('corpus',type=Path,nargs='?')
 parser.add_argument('results',type=Path,nargs='?')
-parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation'),default='full')
+parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
+parser.add_argument('--replay-from',type=Path,help='private controller recording directory; requires replay suite')
 parser.add_argument('--list-probes',action='store_true')
 parser.add_argument('--probe',action='append',choices=sorted(REGISTRY))
 args=parser.parse_args()
@@ -33,6 +35,7 @@ if (args.suite=='probes') != bool(args.probe):parser.error('--probe requires --s
 if args.probe and len(set(args.probe))!=len(args.probe):parser.error('duplicate --probe')
 if args.pristine_upstream and args.suite not in ('full','base','reference'):parser.error('--pristine-upstream requires full, base or reference')
 if args.suite=='reference' and not args.pristine_upstream:parser.error('reference suite requires --pristine-upstream')
+if args.replay_from and args.suite!='replay':parser.error('--replay-from requires replay suite')
 if args.jobs<1:parser.error('--jobs must be positive')
 corpus=args.corpus.resolve(); out=args.results.resolve();out.mkdir(parents=True,exist_ok=True)
 # Selected suites are diagnostic only; full remains the mandatory merge gate.
@@ -150,6 +153,9 @@ with tempfile.TemporaryDirectory() as tmp:
     perturbation_probe=t/'perturbation_probe.c'
     if args.suite=='perturbation':
         report['perturbation_instrumentation']=prepare_perturbation(perturbation_probe,here);save_report()
+    replay_probe=t/'replay_probe.c'
+    if args.suite=='replay':
+        report['replay_instrumentation']=prepare_replay(replay_probe,here);save_report()
     objs=build_objects(src,t/'candidate-objects',common)
     if args.pristine_upstream:
         base=t/'pristine'
@@ -166,13 +172,19 @@ with tempfile.TemporaryDirectory() as tmp:
            'base':('original_overworld_exit_probe','compare_probe'),
            'restored-controls':('compare_probe',),
            'lifetime':('original_overworld_properties_probe',),
-           'perturbation':('original_overworld_properties_probe',)}
+           'perturbation':('original_overworld_properties_probe',),
+           'replay':('original_overworld_properties_probe',)}
     selected=names[args.suite] if args.suite in names else tuple(p.name for p in registered)
     for name in selected:
-        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else [str(here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
+        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else ['-I'+str(here),str(replay_probe)] if args.suite=='replay' else [str(here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
     print('compiled',len(selected),'selected probes',flush=True)
     report['build_and_setup_seconds']=round(time.monotonic()-started,3)
     save_report()
+    if args.suite=='replay':
+        results=execute_replay(t/'original_overworld_properties_probe',t,assets,out,report,capture,save_report,here,args.replay_from.resolve() if args.replay_from else None)
+        passed=len(results)==4 and all(r['status']=='PASS' for r in results)
+        report['counts']=dict(episodes=len(results),inputs=sum(r['inputs'] for r in results),checkpoints=sum(r['checkpoints'] for r in results))
+        report['status']='PASS' if passed else 'FAIL';save_report();sys.exit(0 if passed else 1)
     if args.suite=='perturbation':
         results=execute_perturbation(t/'original_overworld_properties_probe',t,assets,out,report,capture,save_report,write_rows)
         report['counts']=dict(variants=len(results),influence_cases=sum(r['result']=='INFLUENCE' for r in results),snapshots=sum(r['counts']['snapshots'] for r in results),injections=sum(r['injections'] for r in results))

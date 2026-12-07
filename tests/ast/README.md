@@ -412,3 +412,74 @@ also passed. These are cumulative, finite-pattern perturbations, not
 single-byte causal isolation, exhaustive proof of all scratch values,
 native instruction-level access analysis, or verification past $82:852B.
 The current comparison masks are deliberately unchanged.
+
+## Controller recording and replay (E08)
+
+Record the existing original-ROM chained room-exit fixtures and independently
+replay them in fresh processes:
+
+```sh
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/record-results --suite replay --jobs 4
+```
+
+This creates `record-results/recording/` only in the private results area.
+A complete, passing recording includes a version-1 manifest and four files
+per episode: controller inputs, frame comparison trace, checkpoint trace
+and final outdoor-prefix comparison trace. Input files have no header:
+each line is `episode,identity,frame,input_hex` (1-based logical frames,
+four hexadecimal digits for the native controller bitfield). The same
+input is passed to native and to the original emulator's existing reversed
+controller-bit mapping. Replay overrides the original adaptive input choice
+but does not remove fixture state guards, frame limits or terminal assertions.
+
+Rebuild and replay a saved recording against another checkout:
+
+```sh
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/replay-results --suite replay --replay-from /path/to/private/record-results/recording --jobs 4
+```
+
+The versioned manifest records fixture/observer source hashes, original and
+supplemental ROM hashes, generated asset-pack hash, recording source
+fingerprint and SHA-256 of every recording file. Replay validates file hashes,
+fixture and input provenance, exact input/trace agreement, checkpoint order,
+and existing frame/prefix contracts. The recorded engine source fingerprint
+is reported but is deliberately not required to equal the candidate: that
+would preclude regression testing across engine changes. If fixture/observer
+code or input assets change, this version requires a new recording. File
+hashes detect accidental changes, not maliciously re-authored recordings.
+
+Every fixture has an initial checkpoint before the first controller input,
+one per logical frame, and five outdoor prefix checkpoints (exit, graphics,
+palette, actors, properties). Checkpoints compare exact native low 512 bytes
+(including scratch) and FNV64 digests of remaining native WRAM, SRAM, VRAM,
+CGRAM, OAM and reference memory regions, plus boundary identity, reference PC,
+stack minimum and route. This is strict **record/replay reproducibility**;
+the original native-versus-reference mask is not changed. The existing
+unmasked memory-region comparisons and historical assertions still execute
+during both record and replay. Checkpoints are observations, never restoration
+or seeding data. Missing/extra controller rows fail in both the Python
+validator and the temporary C consumer. The runner preserves raw output
+and reports the earliest observed differing checkpoint (including first
+differing low WRAM byte where available) and the first changed frame/prefix
+trace row. An observed mismatch is not an instruction-level cause.
+A successful recording is published with its manifest only after all four
+episodes pass.
+
+The initial E08 positive run replayed 13,723 input frames and 13,891
+checkpoints (28 initial + 13,723 frame + 140 prefix) in 28 independent
+synthetic-start fixtures. A separate rebuild using the saved recording
+passed. A negative control changed one movement input in episode 1,
+identity 1, frame 576 from $0040 to $0080, updated the input/trace file hashes
+but retained the original checkpoints. The native/reference probe itself
+completed successfully; replay rejected the change at frame 576, first
+low WRAM difference $00F0 (02 vs 01) and reference WRAM digest change.
+Frame 577 then differed in player X ($0277 vs $0279) on both engines.
+Thus identical native/reference behavior under changed input cannot hide
+a replay regression. Keep this private evidence out of Git.
+
+This is a first reusable format for the original synthetic room-exit
+fixtures, not a general save-state format, an arbitrary new gameplay
+scenario runner, independent reset verification, physical frame timing or
+audio/pixel parity. Further supported gameplay/reset paths need their own
+fixture implementations and provenance. The existing full gate remains
+mandatory; replay is an optional additional diagnostic.
