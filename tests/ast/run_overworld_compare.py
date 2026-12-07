@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from probe_registry import REGISTRY, validate, PREFIX_MARKERS, validate_prefix
 from reference_control import execute as execute_reference
+from lifetime_audit import prepare as prepare_lifetime, parse as parse_lifetime, summarize as summarize_lifetime, validate_discard_code
 from restored_controls import execute as execute_restored
 from verification_integrity import read_csv, validate_exit_identities, validate_room_identities, validate_prefix_identities, failure_summary
 from pristine_control import export_upstream, install_headless_loader, extract_assets, first_trace_difference
@@ -16,7 +17,7 @@ if not __debug__:
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('corpus',type=Path,nargs='?')
 parser.add_argument('results',type=Path,nargs='?')
-parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls'),default='full')
+parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
 parser.add_argument('--list-probes',action='store_true')
@@ -105,7 +106,7 @@ with tempfile.TemporaryDirectory() as tmp:
         target=src/name;target.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(p,target)
     report['source_head']=subprocess.check_output(['git','rev-parse','HEAD'],cwd=source,text=True).strip()
     report['source_files_sha256']=sha('\n'.join(f'{p.relative_to(src).as_posix()}:{sha(p.read_bytes())}' for p in sorted(src.rglob('*')) if p.is_file()).encode())
-    report['test_files_sha256']={p.name:sha(p.read_bytes()) for p in sorted(here.iterdir()) if p.is_file() and p.suffix in ('.py','.c','.json','.csv')}
+    report['test_files_sha256']={p.name:sha(p.read_bytes()) for p in sorted(here.iterdir()) if p.is_file() and p.suffix in ('.py','.c','.h','.json','.csv')}
     report['expected_rom_sha256']=hashes
     report['validated_rom_sha256']={}
     report['compiler']=subprocess.check_output(['cc','--version'],text=True).splitlines()[0]
@@ -141,6 +142,10 @@ with tempfile.TemporaryDirectory() as tmp:
             obj=objdir/f'unit{i}.o';run(flags+['-c',unit,'-o',str(obj)],cwd=root);return str(obj)
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             return list(pool.map(compile_unit,enumerate(units)))
+    lifetime_probe=t/'lifetime_probe.c'
+    if args.suite=='lifetime':
+        report['lifetime_instrumentation']=prepare_lifetime(src,lifetime_probe,here)
+        save_report()
     objs=build_objects(src,t/'candidate-objects',common)
     if args.pristine_upstream:
         base=t/'pristine'
@@ -155,13 +160,46 @@ with tempfile.TemporaryDirectory() as tmp:
         save_report()
     names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','compare_probe'),
            'base':('original_overworld_exit_probe','compare_probe'),
-           'restored-controls':('compare_probe',)}
+           'restored-controls':('compare_probe',),
+           'lifetime':('original_overworld_properties_probe',)}
     selected=names[args.suite] if args.suite in names else tuple(p.name for p in registered)
     for name in selected:
-        run(common+[str(here/(name+'.c'))]+objs+['-Wl,--gc-sections','-lm']+(REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
+        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else [str(here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
     print('compiled',len(selected),'selected probes',flush=True)
     report['build_and_setup_seconds']=round(time.monotonic()-started,3)
     save_report()
+    if args.suite=='lifetime':
+        life=[];hud=[];frame_rows=[];boundaries=[];discards=[];prefix_rows=[]
+        for w in range(1,5):
+            label=f'lifetime-w{w}'
+            validate_discard_code((t/f'original{w}.bs').read_bytes())
+            r=capture(label,[str(t/'original_overworld_properties_probe'),str(t/f'original{w}.bs'),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
+            rows=read_csv(r.stdout)
+            require_rows(rows,{1:4683,2:3920,3:3605,4:1515}[w],('wram_outside_scratch','sram','vram','cgram','oam'),label)
+            validate_room_identities(rows,w)
+            assert all(x['native_x']==x['reference_x'] and x['native_y']==x['reference_y'] and x['ref_pc']=='808088' for x in rows)
+            prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
+            pr=[dict(zip(prefix_keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_FINAL,')]
+            validate_prefix_identities(pr,w)
+            require_rows(pr,7,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+            for identity in range(1,8):
+                rr=[x for x in rows if int(x['identity'])==identity]
+                assert rr[-1]['module']=='4' and rr[-1]['submodule']=='0' and sum(x['module']=='11' for x in rr)==18
+            a,b,c,d=parse_lifetime(w,rows,r.stderr);life.extend(a);hud.extend(b);boundaries.extend(c);discards.extend(d);frame_rows.extend(rows);prefix_rows.extend(pr)
+            print(label,len(a),'mismatch observations',len(b),'HUD returns',flush=True)
+        write_rows(out/'lifetime-observations.csv',life)
+        write_rows(out/'lifetime-frame-comparison.csv',frame_rows)
+        write_rows(out/'lifetime-prefix-comparison.csv',prefix_rows)
+        write_rows(out/'lifetime-boundaries.csv',boundaries)
+        if discards:write_rows(out/'lifetime-discarded-reads.csv',discards)
+        if hud:write_rows(out/'lifetime-hud-returns.csv',hud)
+        address,stage,hud_summary=summarize_lifetime(life,hud)
+        write_rows(out/'lifetime-by-address.csv',address)
+        write_rows(out/'lifetime-by-stage.csv',stage)
+        if hud_summary:write_rows(out/'lifetime-hud-summary.csv',hud_summary)
+        report['counts']=dict(frames=len(frame_rows),mismatch_observations=len(life),hud_returns=len(hud),boundary_snapshots=len(boundaries),discarded_high_byte_reads=len(discards),after_discard_access={a:sum(r['access']==a for r in discards) for a in 'RWU'})
+        report['lifetime_by_stage']=stage;report['hud_by_caller']=hud_summary
+        report['status']='PASS';save_report();sys.exit(0)
     if args.suite=='restored-controls':
         checks,rows=execute_restored(t/'compare_probe',t,assets,corpus,hashes,report,capture,save_report)
         write_rows(out/'restored-control-summary.csv',checks)

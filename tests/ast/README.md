@@ -304,3 +304,63 @@ restored compare probe, not an independent audit of every historical fixture.
 Legacy ALTTP differential normalization is upstream behavior; fresh
 upstream trace matching remains an additional guard, not a raw unmasked
 ALTTP equality claim.
+
+## Reference scratch-memory lifetime observation (E06)
+
+```sh
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/results --suite lifetime
+```
+
+This opt-in audit uses the original chained room-exit/overworld-properties
+probe, with exact-anchor instrumentation in a temporary build copy only.
+The tracked engine and C probes are unchanged. It observes physical reference
+WRAM accesses at the actual memory-operation sites in `snes.c` (both WRAM
+banks, mirrors and the $2180 B-bus port, including DMA); it restricts the
+observer to the reference Snes instance. A bus self-test checks direct,
+mirrored, high-bank non-aliasing, and B-bus accesses before fixture reset.
+All original comparisons and assertions still execute. Missing anchors,
+incorrect snapshots, unexpected high-WRAM mismatches and missing discard
+proofs fail the audit. The run reports hashes of the original and generated
+instrumented sources and the observer header.
+
+Every frame boundary and each of the five chained outdoor prefixes is
+snapshotted. For each differing byte in $7E:0000–01FF, the next bounded
+interval records R (reference reads first), W (reference writes first),
+H (fixture host write first), or U (unobserved before the next boundary).
+U includes the last supported prefix, where there is no successor.
+H is not an original bus overwrite. The bus PC is the CPU's PC at access;
+the opcode PC is the most recent reference opcode entry, including when
+DMA is drained afterward. It is not a general instruction-causality trace.
+All raw differences at these boundaries were within the observed range
+on this corpus. Repeated observations are byte/boundary pairs, not unique
+addresses or independent executions.
+
+The audit also follows the genuine long-call return paths of the original
+floor-indicator routine, using its reference stack return address and
+restored SP, then observes the first access to $7E:0000. It does not create
+a successor to the isolated synthetic HUD fixtures.
+
+At the frame boundary, the only observed read-first discrepancy was
+$7E:0000 at $80:8A78. The original 16-bit long load at $7F:FFFF reads its
+high byte via $80:0000 (WRAM mirror), then immediately masks it with
+AND #$00FF. The audit validates the exact original instruction sequence
+in each ROM and the executed accumulator width, PC, accumulator and flags
+through both instructions. It separately records the next physical access
+after this discarded high-byte read. No comparison exclusion is changed.
+
+Fresh baseline: 13,723 frames, 140 outdoor boundary snapshots, 781,474
+differing-byte observations (594,081 write first; 13,695 read first;
+173,698 unobserved; zero host-write first). All 13,695 read-first cases
+satisfy the dynamic discard check and are followed by a write before
+another read. The 8,200 genuine HUD returns (8,172 to $80:80E6 and 28
+to $82:9A43) are all followed by a write to $0000 before a read.
+The OAM scratch bytes $0074/$0075 are overwritten first on every
+successive logical frame, but not accessed on the 28 final-frame-to-exit
+intervals or subsequent supported outdoor prefixes.
+
+This is a bounded reference-side lifetime observation, not a proof of
+native-side dead stores, all possible callers, interrupt timing, or
+liveness after $82:852B. Untouched values must remain unresolved rather
+than be treated as dead. A mutation surviving the isolated HUD mask is
+not thereby proven harmless in arbitrary game paths. No comparison masks
+or fixture semantics have changed. Keep the observation CSVs private.
