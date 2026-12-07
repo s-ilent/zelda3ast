@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Cold reset prefix, independently native and original, with private inputs."""
+import ctypes
 import hashlib
 import json
 import shutil
@@ -44,6 +45,44 @@ def main():
             for w in range(1, 5):
                 extract(f'original_w{w}', f'Dai-{w}-wa', t / f'original{w}.rom')
                 extract(f'supplement_w{w}', f'(Week {w})', t / f'supplement{w}.rom')
+        # Independently verify portable C SHA-256 against hashlib, including
+        # padding boundaries and every private ROM's manifest hash.
+        lib = t / 'ast_rom_test.so'
+        subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-O2',
+                        '-shared', '-fPIC', 'src/ast_rom.c', '-o', str(lib)], cwd=src, check=True)
+        auth = ctypes.CDLL(str(lib))
+        auth.AstSha256.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_void_p]
+        auth.AstSha256.restype = None
+        auth.AstAuthenticateRoms.argtypes = [ctypes.c_char_p, ctypes.c_size_t,
+                                             ctypes.c_char_p, ctypes.c_size_t, ctypes.c_uint]
+        auth.AstAuthenticateRoms.restype = ctypes.c_int
+        def digest(data):
+            result = ctypes.create_string_buffer(32)
+            auth.AstSha256(data, len(data), result)
+            return result.raw.hex()
+        for n in [*range(130), 255, 256, 257, 1024, 1000000]:
+            data = bytes((i * 73 + 29) & 255 for i in range(n))
+            assert digest(data) == hashlib.sha256(data).hexdigest()
+        originals = [(t / f'original{w}.rom').read_bytes() for w in range(1, 5)]
+        supplements = [(t / f'supplement{w}.rom').read_bytes() for w in range(1, 5)]
+        for w in range(1, 5):
+            assert digest(originals[w-1]) == hashes[f'original_w{w}']
+            assert digest(supplements[w-1]) == hashes[f'supplement_w{w}']
+            for i, original in enumerate(originals, 1):
+                for j, supplement in enumerate(supplements, 1):
+                    result = auth.AstAuthenticateRoms(original, len(original), supplement, len(supplement), w)
+                    assert result == (2 if i != w else 3 if j != w else 0)
+            original, supplement = originals[w-1], supplements[w-1]
+            # Unsupported restored ROMs are not original or supplemental inputs.
+            with zipfile.ZipFile(corpus / f'ast{w}.zip') as z:
+                restored = z.read(next(n for n in z.namelist() if n.endswith('.smc')))
+                restored = restored[len(restored) % 32768:]
+            assert digest(restored) == hashes[f'restored_w{w}']
+            assert auth.AstAuthenticateRoms(original, len(original), restored, len(restored), w) != 0
+            assert auth.AstAuthenticateRoms(restored, len(restored), supplement, len(supplement), w) != 0
+            assert auth.AstAuthenticateRoms(original, len(original), supplement, len(supplement), 0) == 1
+            assert auth.AstAuthenticateRoms(original, len(original), supplement, len(supplement), 5) == 1
+        print('135 SHA padding/length cases, 12 ROM digests, 64 revision/episode combinations and 16 invalid inputs passed', flush=True)
         subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'],
                        cwd=src, check=True, stdout=subprocess.DEVNULL)
         inc = t / 'include'

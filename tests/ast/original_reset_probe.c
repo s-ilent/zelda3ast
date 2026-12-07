@@ -129,11 +129,15 @@ int main(int argc, char **argv) {
   assert(original && supplement && assets && week >= 1 && week <= 4);
   assert(ZeldaInstallAssetPack(assets, as));
   assert(ZeldaAstBeginOriginalBoot(supplement, ss, original, os, week) == kAstBootInvalidInput);
-  assert(ZeldaAstBeginOriginalBoot(original, os, supplement, ss, week % 4 + 1) == kAstBootInvalidInput);
+  assert(ZeldaAstBeginOriginalBoot(original, os, supplement, ss, week % 4 + 1) == kAstBootOriginalMismatch);
   assert(ZeldaAstBeginOriginalBoot(original, os, NULL, 0, week) == kAstBootInvalidInput);
-  supplement[0xf800c] ^= 2;
-  assert(ZeldaAstBeginOriginalBoot(original, os, supplement, ss, week) == kAstBootInvalidInput);
-  supplement[0xf800c] ^= 2;
+  // Corrupt bytes outside the structural header, proving full-image checks.
+  original[0x12345] ^= 1;
+  assert(ZeldaAstBeginOriginalBoot(original, os, supplement, ss, week) == kAstBootOriginalMismatch);
+  original[0x12345] ^= 1;
+  supplement[0x1fffff] ^= 1;
+  assert(ZeldaAstBeginOriginalBoot(original, os, supplement, ss, week) == kAstBootSupplementMismatch);
+  supplement[0x1fffff] ^= 1;
   assert(!g_zenv.ram);
   assert(ZeldaAstBeginOriginalBoot(original, os, supplement, ss, week) == kAstBootNeedsBsxDetection);
   assert(ZeldaAstOriginalCampaign() && !g_zenv.ast_reference_seeded);

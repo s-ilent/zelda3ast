@@ -1,4 +1,5 @@
 #include "ast_boot.h"
+#include "ast_rom.h"
 #include "assets.h"
 #include "dungeon.h"
 #include "sprite.h"
@@ -23,6 +24,10 @@ AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_s
   if (!original || original_size != 0x100000 || !supplement ||
       supplement_size != 0x200000 || week < 1 || week > 4 || !g_asset_ptrs[0])
     return kAstBootInvalidInput;
+  AstRomResult auth = AstAuthenticateRoms(original, original_size, supplement, supplement_size, week);
+  if (auth == kAstRomOriginalMismatch) return kAstBootOriginalMismatch;
+  if (auth == kAstRomSupplementMismatch) return kAstBootSupplementMismatch;
+  if (auth != kAstRomOk) return kAstBootInvalidInput;
   // Original reset vector and handoff, plus explicit episode identity. The
   // supplemental image is used only for the previously audited floor data.
   if (memcmp(original + 0x7ffc, "\xa5\xff", 2) ||
