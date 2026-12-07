@@ -1,6 +1,9 @@
 #include "ast_broadcast.h"
 #include <assert.h>
 #include "sprite.h"
+#include "ancilla.h"
+#include "player.h"
+#include <string.h>
 #include "variables.h"
 
 static uint16_t ReadWord(const uint8_t *p) {
@@ -118,6 +121,12 @@ bool AstBroadcast_ExtractEventTables(const uint8_t *rom, size_t size, AstEventTa
   const uint8_t *directory = Bank8c(rom, ReadWord(root + 0x4d), 8);
   if (!directory) return false;
   AstEventTables result = {0};
+  // Shared Bombos constructor's indexed byte table is relocated in AST.
+  const uint8_t *operand = rom + 8 * 32768u + 0x3140;
+  if (operand[0] != 0xb9) return false;
+  unsigned bombos = ReadWord(operand + 1);
+  if (bombos < 0x8000 || bombos > 0xff00) return false;
+  memcpy(result.bombos, rom + 8 * 32768u + bombos - 0x8000, 256);
   for (unsigned ep = 0; ep < 4; ep++) {
     const uint8_t *table = Bank8c(rom, ReadWord(directory + 2 * ep), 64);
     if (!table) return false;
@@ -235,6 +244,37 @@ bool AstBroadcast_NativeEvent(uint8_t *ram, unsigned bit, bool activation, void 
       count[0] = 0; // preserve the original high countdown byte
       WriteWord(active, 0);
     }
+    return true;
+  }
+  if (bit == 5) {
+    if (ReadWord(count)) return true;
+    unsigned state = ram[0x5d];
+    if (state == 4 ? !ram[0xf356] :
+        (state != 0 && state != 0x11 && state != 0x17 && state != 0x12)) return true;
+    if (ram[0x301] & 0xd3) return true;
+    unsigned module = ReadWord(ram + 0x10);
+    if (module != 7 && !(module == 5 && ram[0x8a] != 0x18) &&
+        !(module == 3 && ram[0x40c] != 0xff)) return true;
+    bool found = false;
+    for (unsigned i = 0; i < 16; i++)
+      if (ram[0xdd0+i] && ram[0xe20+i] != 0x6c) { found = true; break; }
+    if (!found) return true;
+    if (!tables || ram != g_ram) return false;
+    ram[0x3a] &= 0x80;
+    ram[0x37a] = ram[0x300] = ram[0x30d] = ram[0x5e] = 0;
+    // The original cancellation uses an 8-bit STZ at $032B, while
+    // the shared native helper clears the full ALTTP word.
+    uint8_t swim_high = ram[0x32c];
+    Link_CancelDash();
+    ram[0x32c] = swim_high;
+    ram[0x1e85] = 0;
+    if (state == 4) { ram[0x1e85] = 4; ram[0x2e] = 0; }
+    bool ether = ram[0x1a] & 1;
+    if (ether) ram[0x31d] = 1;
+    Ancilla_AstBroadcastSpell(ether, tables->bombos);
+    ram[0x5d] = ether ? 8 : 9;
+    ram[0x4d] = ram[0x46] = 0;
+    WriteWord(active, 0);
     return true;
   }
   if (bit == 7) {

@@ -9,6 +9,7 @@ static uint8_t ram[0x20000], rom[0x100000];
 uint8 g_ram[0x20000];
 #define native_ram g_ram
 static unsigned stubpc, pc, minsp;
+static unsigned mul_a, mul_product;
 static bool supported[4][2][16];
 static AstEventTables tables;
 static unsigned act_root, update_root, handlers[4][2][16], masks[4][60], delays[4][60], jumps[4];
@@ -26,11 +27,15 @@ uint8_t snes_cpuRead(Snes *s, uint32_t a) {
   if (stubpc && a == stubpc) return 0x60;
   if (b == 0x7e || b == 0x7f) return ram[a - 0x7e0000];
   if ((b & 127) < 0x40 && o < 0x2000) return ram[o];
+  if ((b & 127) < 0x40 && o == 0x4216) return mul_product;
+  if ((b & 127) < 0x40 && o == 0x4217) return mul_product >> 8;
   assert(o >= 0x8000 && Offset(a) < sizeof(rom)); return rom[Offset(a)];
 }
 void snes_cpuWrite(Snes *s, uint32_t a, uint8_t v) {
   (void)s; unsigned b = a >> 16, o = a & 65535;
   if (b == 0x7e || b == 0x7f) { ram[a - 0x7e0000] = v; return; }
+  if ((b & 127) < 0x40 && o == 0x4202) { mul_a = v; return; }
+  if ((b & 127) < 0x40 && o == 0x4203) { mul_product = mul_a * v; return; }
   assert((b & 127) < 0x40 && o < 0x2000); ram[o] = v;
 }
 static Trace Record(uint8_t *p, unsigned bit) {
@@ -65,7 +70,7 @@ static bool TestHandler(uint8_t *p, unsigned bit, bool activation, void *context
 static void Compare(bool full) {
   assert(rn == nn && !memcmp(rt, nt, rn * sizeof(Trace)));
   assert(!memcmp(ram + 0x4d7, native_ram + 0x4d7, 10));
-  assert(!memcmp(ram, native_ram, 2));
+  if (memcmp(ram, native_ram, 2)) { fprintf(stderr,"DP0 %04x != %04x\n", Get(ram,0), Get(native_ram,0)); abort(); }
   assert(!memcmp(ram + 0x10, native_ram + 0x10, 3));
   assert(ram[0x12d] == native_ram[0x12d]);
   assert(!memcmp(ram + 0x1e00, native_ram + 0x1e00, 0x60));
@@ -206,6 +211,55 @@ int main(int argc, char **argv) {
     }
   }
   printf("fairy_sequence,%u,%llu\n", cases, steps);
+  // The two real spell constructors are exercised with legal pool/rotation state.
+  cases = 0; steps = 0; unsigned spells = 0;
+  static const unsigned states[] = {0,4,0x11,0x17,0x12,1,8,9};
+  for (unsigned e = 0; e < 4; e++) for (unsigned frame = 0; frame < 256; frame++)
+    for (unsigned pool = 0; pool < 10; pool++) {
+      Init(e, 25, 0);
+      ram[0x10] = 7; ram[0x5d] = states[frame % 5]; ram[0xf356] = 1;
+      ram[0x1a] = frame; ram[0xdd0+15] = 9; ram[0xe20+15] = 0x6b;
+      Put(ram, 0x1e34, 0); Put(ram, 0x1e54, 1);
+      for (unsigned i = 0x15800; i < 0x15a60; i++) ram[i] = 0x55;
+      Put(ram, 0x20, frame & 2 ? 0xfff8 : 0x2350); Put(ram, 0x22, frame & 4 ? 8 : 0x1280);
+      Put(ram, 0xe2, 0x1200); Put(ram, 0xe8, frame & 8 ? 0 : 0x2300);
+      ram[0xee] = frame & 1; ram[0x476] = frame >> 1 & 1;
+      ram[0x3a] = 0xff; ram[0x37a] = ram[0x300] = ram[0x30d] = ram[0x5e] = 0x77;
+      ram[0x4d] = ram[0x46] = ram[0x2e] = 0x55;
+      ram[0x3c4] = frame % 5; ram[0x372] = frame >> 2 & 1;
+      ram[0x32b] = 0x55; ram[0x32c] = 0x6e;
+      for (unsigned i = 0; i < 5; i++) ram[0x746+i] = 0xa5;
+      for (unsigned i = 0; i < 5; i++) ram[0xc4a+i] = pool == i ? 0 : 1;
+      if (pool == 5) ram[0xc4a+4] = frame & 1 ? 0x18 : 0x19;
+      if (pool == 6) ram[0xc4a+3] = 0x3c;
+      if (pool == 7) ram[0xc4a+1] = 0x13;
+      if (pool == 8) ram[0xc4a+2] = 0x1e;
+      if (pool == 9) ram[0xc4a] = 0x0a;
+      memcpy(native_ram, ram, sizeof(ram));
+      assert(AstBroadcast_NativeEvent(native_ram, 5, false, &tables));
+      steps += Run(handlers[e][0][5], 20, true, 0, e); nn = 0; if (memcmp(ram,native_ram,16)) fprintf(stderr,"magic case %u\n",cases); Compare(true);
+      assert(!memcmp(ram, native_ram, 16));
+      assert(!Get(native_ram, 0x1e54) && native_ram[0x5d] == (frame & 1 ? 8 : 9));
+      if (native_ram[0x112]) spells++;
+      cases++;
+    }
+  printf("magic_cast,%u,%llu,spells=%u\n", cases, steps, spells);
+  cases = 0; steps = 0;
+  for (unsigned e = 0; e < 4; e++) for (unsigned state = 0; state < 8; state++)
+    for (unsigned module = 0; module < 8; module++) for (unsigned variant = 0; variant < 32; variant++) {
+      Init(e, 25, 0); ram[0x5d] = states[state]; ram[0x10] = module;
+      ram[0x11] = variant & 1; ram[0xf356] = variant >> 1 & 1;
+      ram[0x301] = variant & 4 ? 0xd3 : 0;
+      ram[0x40c] = variant & 8 ? 0xff : 1; ram[0x8a] = variant & 8 ? 0x18 : 1;
+      if (variant & 16) { ram[0xdd0] = 9; ram[0xe20] = variant & 2 ? 0x6c : 0x6b; }
+      Put(ram, 0x1e34, 0); Put(ram, 0x1e54, 1);
+      memcpy(native_ram, ram, sizeof(ram));
+      assert(AstBroadcast_NativeEvent(native_ram, 5, false, &tables));
+      steps += Run(handlers[e][0][5], 20, true, 0, e); nn = 0; if (memcmp(ram,native_ram,16)) fprintf(stderr,"magic case %u\n",cases); Compare(true);
+      assert(!memcmp(ram, native_ram, 16)); cases++;
+    }
+  printf("magic_guards,%u,%llu\n", cases, steps);
+
 
   cases = 0; steps = 0;
   for (unsigned e = 0; e < 4; e++) for (unsigned m = 0; m < 60; m++) for (unsigned p = 0; p < 8; p++) {
