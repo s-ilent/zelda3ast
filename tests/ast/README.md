@@ -99,3 +99,68 @@ ROM-free comparator tests:
 ```sh
 python3 -m unittest discover -s tests/ast -p test_pristine_control.py
 ```
+
+## Expanded historical probe registry
+
+`probe_registry.py` transcribes the original-ROM execution contracts from the
+private AST83 `run_compare.py`. Each probe records expected row counts for
+all episodes (and US ALTTP where applicable), required supplemental or
+restoration configuration inputs, linker wrapping, compared memory fields,
+reference PC constraints where historically checked, timeout and semantic
+assertions. A zero-row fixture is executed and must emit no data rows;
+`-1` indicates not applicable. All probes share one compiled engine.
+
+| Selection | Probes | Expected comparison rows | Fixture executions |
+| --- | ---: | ---: | ---: |
+| `--suite historical-A` | 22 | 28,704 | 88 |
+| `--suite historical-B` | 25 | 102,407 | 100 |
+| `--suite historical-C` | 2 | 9,472 | 8 |
+| `--suite historical-D` | 10 | 11,288 | 42 |
+| `--suite historical` | 59 | 151,871 | 238 |
+
+Counts are CSV comparison rows, not necessarily full frames; suites are
+diagnostic, never a replacement for the mandatory full gate. The short
+`A`–`D` selections retain their existing probe coverage, with additional
+historical semantic checks now enforced (including the empty movement
+fixture). All C probe files remain unchanged.
+
+```sh
+# Discover names without a ROM corpus.
+python3 tests/ast/run_overworld_compare.py --list-probes
+# Run a larger track-specific regression suite.
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/results --suite historical-B
+# Select any registered probes; compile the engine only once.
+python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/private/results --suite probes --probe original_movement_probe --probe original_nmi_channel_probe
+# ROM-free validation and pristine-control comparator tests.
+python3 -m unittest discover -s tests/ast -p 'test_*.py'
+```
+
+Each command requires a new private results directory except discovery and
+unit tests. A failing fixture leaves its private stdout/stderr and failure
+description; successful fixture rows are aggregated by probe. The runner
+continues collecting other fixture results after a comparison or process
+failure, but the selected suite exits nonzero if any fixture failed.
+The aggregate CSV includes only validated fixtures, so consult the overall
+report and case counts before interpreting it. Missing fields, incorrect
+weeks, invalid reference PCs, and incorrect row counts fail validation.
+The existing historical state/coordinate/sequence/terminal checks are retained.
+Track D includes two extra US routine fixture groups (module identity and NMI
+entrance); these do not replace the 304 direct exit checks in the base/full gate.
+
+The finalization probe uses the original executable reference with separately
+identified original/restored native configuration fixtures. Original code,
+reconstructed supplemental data and restoration configuration remain distinct.
+Neither the HUD nor the dispatch suites verifies SoundLink audio, broadcast
+packet processing or independent reset. These are the historical probe
+contracts as written, not an independent audit of every fixture's setup.
+
+Of the 68 retained C probes, 59 are registered here and three are run by the
+mandatory full gate (`compare_probe`, `original_overworld_exit_probe`,
+`original_overworld_properties_probe`). The six remaining sources
+(`reference_probe`, `original_world_player_probe`, `original_room_exit_probe`,
+`original_overworld_graphics_probe`, `original_overworld_palette_probe`,
+`original_overworld_actor_probe`) are retained but not separately exercised
+by this registry. Earlier chained prefixes overlap the current gate, but
+are not claimed equivalent without separate verification. The old Python
+audit tools and additional restored-stage recipes are likewise not included
+in this historical selection. Keep their original evidence and contracts.

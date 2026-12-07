@@ -5,28 +5,37 @@ No source ROMs or generated assets are included in this checkpoint.
 import argparse, csv, hashlib, os, shutil, subprocess, sys, tempfile, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from probe_registry import REGISTRY, validate
 from pristine_control import export_upstream, install_headless_loader, extract_assets, first_trace_difference
 here=Path(__file__).resolve().parent
 if not __debug__:
     raise SystemExit('Verification requires Python assertions; do not use -O.')
 parser=argparse.ArgumentParser(description=__doc__)
-parser.add_argument('corpus',type=Path)
-parser.add_argument('results',type=Path)
-parser.add_argument('--suite',choices=('full','base','A','B','C','D'),default='full')
+parser.add_argument('corpus',type=Path,nargs='?')
+parser.add_argument('results',type=Path,nargs='?')
+parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
+parser.add_argument('--list-probes',action='store_true')
+parser.add_argument('--probe',action='append',choices=sorted(REGISTRY))
 args=parser.parse_args()
+if args.list_probes:
+    for p in REGISTRY.values():print(p.name,p.track,'US/W1-W4:',p.us,*p.counts,'regions:',','.join(p.fields),'PC:',','.join(p.pcs) or 'see source')
+    sys.exit(0)
+if args.corpus is None or args.results is None:parser.error('corpus and results required')
+if (args.suite=='probes') != bool(args.probe):parser.error('--probe requires --suite probes and vice versa')
+if args.probe and len(set(args.probe))!=len(args.probe):parser.error('duplicate --probe')
 if args.pristine_upstream and args.suite not in ('full','base'):parser.error('--pristine-upstream requires full or base')
 if args.jobs<1:parser.error('--jobs must be positive')
 corpus=args.corpus.resolve(); out=args.results.resolve();out.mkdir(parents=True,exist_ok=True)
 # Selected suites are diagnostic only; full remains the mandatory merge gate.
 # probe, expected rows per week, supplementary image required, compared fields
-historical={
-    'A':('original_world_route_probe',(144,144,144,144),False,('nonstack_wram_differences',)),
-    'B':('original_movement_probe',(0,280,280,560),True,('wram_outside_scratch','sram','vram','cgram','oam')),
-    'C':('original_live_hud_probe',(1536,1536,1536,1536),False,('wram_outside_scratch',)),
-    'D':('original_logical_frame_probe',(7,14,14,14),True,('wram_outside_scratch','sram','vram','cgram','oam')),
-}
+historical={'A':'original_world_route_probe','B':'original_movement_probe','C':'original_live_hud_probe','D':'original_logical_frame_probe'}
+if args.suite in historical:registered=[REGISTRY[historical[args.suite]]]
+elif args.suite=='probes':registered=[REGISTRY[n] for n in args.probe]
+elif args.suite.startswith('historical'):registered=[p for p in REGISTRY.values() if args.suite=='historical' or p.track==args.suite[-1]]
+else:registered=[]
+
 if any(out.iterdir()):
     raise SystemExit('Use a fresh results directory for each run.')
 source=here.parents[1]
@@ -132,34 +141,50 @@ with tempfile.TemporaryDirectory() as tmp:
         save_report()
     names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','compare_probe'),
            'base':('original_overworld_exit_probe','compare_probe')}
-    selected=names[args.suite] if args.suite in names else (historical[args.suite][0],)
+    selected=names[args.suite] if args.suite in names else tuple(p.name for p in registered)
     for name in selected:
-        run(common+[str(here/(name+'.c'))]+objs+['-Wl,--gc-sections','-lm']+(['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_movement_probe','original_logical_frame_probe') else [])+['-o',str(t/name)],cwd=src)
+        run(common+[str(here/(name+'.c'))]+objs+['-Wl,--gc-sections','-lm']+(REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
     print('compiled',len(selected),'selected probes',flush=True)
     report['build_and_setup_seconds']=round(time.monotonic()-started,3)
     save_report()
-    if args.suite in historical:
-        name,counts,supp,fields=historical[args.suite]
-        all_rows=[]
-        for w,count in enumerate(counts,1):
-            if not count:continue
-            label=f'{name}-w{w}'
-            cmd=[str(t/name),str(t/f'original{w}.bs'),str(assets),str(w)]
-            if supp:cmd.append(str(t/f'supplement{w}.sfc'))
-            r=capture(label,cmd,capture_output=True,text=True,timeout=480)
-            rows=list(csv.DictReader(r.stdout.splitlines()))
-            require_rows(rows,count,fields,label)
-            assert all(row['week']==str(w) for row in rows),(label,'week mismatch')
-            if name in ('original_movement_probe','original_logical_frame_probe'):
-                assert all(row['ref_pc']=='808088' for row in rows),(label,'PC mismatch')
-            if name=='original_movement_probe':
-                assert all(row['native_x']==row['reference_x'] and row['native_y']==row['reference_y'] for row in rows),(label,'coordinate mismatch')
-            all_rows.extend(rows)
-        write_rows(out/(name+'.csv'),all_rows)
-        report['counts']=dict(historical_rows=len(all_rows))
-        report['status']='PASS';save_report()
-        print('selected historical suite passed',args.suite,len(all_rows),flush=True)
-        sys.exit(0)
+    if registered:
+        env=dict(os.environ)
+        for key in ('AST_ROOM_START','AST67_TRACE'):env.pop(key,None)
+        failures=[];total=0;passed=0
+        for p in registered:
+            all_rows=[]
+            for w,count in enumerate((p.us,*p.counts)):
+                if count<0:continue
+                label=f'{p.name}-w{w}'
+                rom=t/f'original{w}.bs' if w else src/'zelda3.sfc'
+                cmd=[str(t/p.name),str(rom)]
+                if p.restored:
+                    with zipfile.ZipFile(corpus/f'ast{w}.zip') as z:
+                        data=z.read(next(n for n in z.namelist() if n.endswith('.smc')));data=data[len(data)%32768:]
+                    assert sha(data)==hashes[f'restored_w{w}']
+                    report['validated_rom_sha256'][f'restored_w{w}']=sha(data)
+                    restored=t/f'restored{w}.sfc';restored.write_bytes(data);cmd.append(str(restored))
+                cmd.extend([str(assets),str(w)])
+                if p.supplemental:cmd.append(str(t/f'supplement{w}.sfc'))
+                try:
+                    r=capture(label,cmd,capture_output=True,text=True,timeout=p.timeout,env=env)
+                    reader=csv.DictReader(r.stdout.splitlines());rows=list(reader)
+                    assert reader.fieldnames and 'week' in reader.fieldnames,(label,'missing header')
+                    assert all(None not in row and None not in row.values() for row in rows),(label,'malformed row')
+                    validate(p,w,rows)
+                except (AssertionError,subprocess.SubprocessError,ValueError,KeyError) as exc:
+                    failures.append(dict(test=label,error=str(exc)));report['historical_failures']=failures
+                    print('FAIL',label,str(exc)[:240],flush=True)
+                else:
+                    all_rows.extend(rows);total+=len(rows);passed+=1
+                    report['cases'][-1].update(validation='PASS',rows=len(rows),expected_rows=count)
+                save_report()
+            if all_rows:write_rows(out/(p.name+'.csv'),all_rows)
+            print(p.name,'validated rows',len(all_rows),flush=True)
+        report['counts']=dict(historical_rows=total,historical_cases_passed=passed,historical_cases_failed=len(failures))
+        report['status']='FAIL' if failures else 'PASS';save_report()
+        print('historical suite',report['status'],total,'rows',passed,'cases passed',len(failures),'failed',flush=True)
+        sys.exit(1 if failures else 0)
     rooms=[];routine=[];prefix=[]
     prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
     for w in (range(5) if args.suite=='full' else (0,)):
