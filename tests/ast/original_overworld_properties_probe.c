@@ -218,7 +218,11 @@ int main(int argc, char **argv) {
     assert(week <= 2);
 #ifdef AST91_WALKOUT
 #ifdef AST92_MOVEMENT
+#ifdef AST97_MOVEMENT
+    const unsigned load_frames = 199;
+#else
     const unsigned load_frames = week == 1 ? 199 : 161;
+#endif
 #else
     const unsigned load_frames = 37;
 #endif
@@ -362,7 +366,11 @@ int main(int argc, char **argv) {
     OverworldHandleTransitions();
     if(!CheckOpening(sn,minsp,week,id,"edge",ss))return 1;
     assert(submodule_index==1&&overworld_screen_index==0x16);
+#ifdef AST97_TRANSITION
+    for(unsigned n=0;n<23;n++){
+#else
     for(unsigned n=0;n<18;n++){
+#endif
       c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
       sn->portAutoRead[0]=0;unsigned fs=0;
       while(!(c->k==0x80&&c->pc==0x8088&&c->sp==0x1ff)){assert(++fs<5000000);cpu_runOpcode(c);for(unsigned k=0;k<3;k++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
