@@ -1,4 +1,5 @@
 #include "misc.h"
+#include "ast_item_receipt.h"
 #include "variables.h"
 #include "hud.h"
 #include "dungeon.h"
@@ -1037,10 +1038,11 @@ void AncillaAdd_ItemReceipt(uint8 ain, uint8 yin, int chest_pos) {  // 8985e8
 
 static uint8 ast_receipt_bottles[8], ast_receipt_potions[7];
 static bool ast_receipt_ready;
+static AstReceiptTables ast_receipt_tables;
 
 bool ZeldaConfigureAstItemReceipt(const uint8 *rom, size_t size) {
   ast_receipt_ready = false;
-  if (!rom || size != 0x100000) return false;
+  if (!AstReceiptTables_Init(&ast_receipt_tables, rom, size)) return false;
   const uint8 *bank = rom + 9*0x8000;
   // Original receipt scans these lists backwards; retain sentinel entries
   // and their indices rather than normalizing the item/content mapping.
@@ -1054,6 +1056,13 @@ bool ZeldaConfigureAstItemReceipt(const uint8 *rom, size_t size) {
   memcpy(ast_receipt_potions,bank+pa-0x8000,sizeof(ast_receipt_potions));
   ast_receipt_ready=true;
   return true;
+}
+
+// Available for the original receipt caller once its preceding score, item
+// effects and graphics operations are connected and verified.
+bool ZeldaAstInitItemReceiptVisual(unsigned slot, uint16 chest) {
+  return ZeldaAstOriginalCampaign() && ast_receipt_ready &&
+         AstReceiptInitVisual(&ast_receipt_tables, g_ram, slot, chest);
 }
 
 void ItemReceipt_GiveBottledItem(uint8 item) {  // 89893e
