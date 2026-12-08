@@ -6,6 +6,8 @@ static struct {
   uint8 (*counter_sample)(void *);
   void *counter_context;
   uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
+  uint8 event_actor_home[4], event_actor_mask[4], event_actor_location[32], event_actor_indoors[32];
+  uint8 event_actor_prep_gfx, event_actor_active_gfx, event_actor_active_delay;
   uint16 dungeon[144], overworld[3][80];
 } ast_sprites;
 static unsigned AstRead16(const uint8 *p) { return p[0] | p[1] << 8; }
@@ -68,6 +70,40 @@ void Sprite_ClearAstConfig(void) {
   ast_sprites.counter_sample = NULL;
   ast_sprites.counter_context = NULL;
 }
+// Type $11 is the original broadcast event actor, not ALTTP's Hinox.
+// The relocated wrapper supplies the table addresses; no event records are
+// embedded in the executable. Type $36 likewise has an original prep body.
+static bool AstConfigureCustomActors(const uint8 *rom) {
+  const uint8 *p = rom + AstRomOffset(0x8688a1);
+  const uint8 *a = rom + AstRomOffset(0x869e47);
+  const uint8 *q = rom + AstRomOffset(0x868af3);
+  unsigned prep = AstRead24(p+1), active = AstRead24(a+1), other = AstRead24(q+1);
+  if (p[0]!=0x22 || a[0]!=0x22 || q[0]!=0x22 || p[4]!=0x60 || a[4]!=0x60 || q[4]!=0x60 ||
+      (prep>>16)!=0x9f || (active>>16)!=0x9f || (other>>16)!=0x9f ||
+      (prep&65535)<0x8050 || (prep&65535)>0xff00 || (active&65535)<0x8000 || (active&65535)>0xff00 ||
+      (other&65535)<0x8000 || (other&65535)>0xffc0) return false;
+  p=rom+AstRomOffset(prep); a=rom+AstRomOffset(active); q=rom+AstRomOffset(other);
+  if (memcmp(p,"\x8b\x4b\xab\xfe\xa0\x0b\xad\xb2\x02\x4a\xa8\xb9",12) ||
+      p[0x13]!=0xd9 || p[0x4f]!=0xb9 || p[0x6a]!=0xd9 || p[0x87]!=0xad ||
+      AstRead16(p+0xc)!=(prep&65535)-12 || AstRead16(p+0x14)!=(prep&65535)-16 ||
+      AstRead16(p+0x50)!=(prep&65535)-48 || AstRead16(p+0x6b)!=(prep&65535)-80 ||
+      memcmp(a+8,"\xbd\x10\x0d\x8d\x6c\x1e",6) ||
+      memcmp(a+0x28,"\xae\xa0\x0f\xaf\xdb\xf2\x7e\x3d\xb0\x0d",10) ||
+      a[0x63]!=0xad || a[0x69]!=0xad ||
+      AstRead16(a+0x64)!=(active&65535)+0xa4 || AstRead16(a+0x6a)!=(active&65535)+0xb2 ||
+      AstRead16(p+0x88)<0x8000) return false;
+  if (memcmp(q,"\x8b\x4b\xab\x20",4) || AstRead16(q+4)!=(other&65535)+8 ||
+      memcmp(q+6,"\xab\x6b\xfe\xa0\x0b\x9e\x80\x0d\xad\xdb\x04\xc9\x02\xd0\x05\xa9\x04\x9d\x80\x0d\xa5\x1b",21)) return false;
+  memcpy(ast_sprites.event_actor_home,p-16,4);
+  memcpy(ast_sprites.event_actor_mask,p-12,4);
+  memcpy(ast_sprites.event_actor_location,p-80,32);
+  memcpy(ast_sprites.event_actor_indoors,p-48,32);
+  for(unsigned i=0;i<32;i++) if(ast_sprites.event_actor_indoors[i]>1) return false;
+  ast_sprites.event_actor_prep_gfx=rom[AstRomOffset(0x9f0000|AstRead16(p+0x88))];
+  ast_sprites.event_actor_active_gfx=a[0xa4];
+  ast_sprites.event_actor_active_delay=a[0xb2];
+  return true;
+}
 bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool restored) {
   Sprite_ClearAstConfig();
   if (!rom || week < 1 || week > 4 || len != (restored ? 0x400000u : 0x100000u)) return false;
@@ -109,6 +145,7 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    if (!AstConfigureCustomActors(rom)) return false;
     // Original Buzzblob draw reads its tile table via $86:CAC8.
     const uint8 *op = rom + AstRomOffset(0x86cac8);
     if (op[0] != 0xbd || AstRead16(op+1) != 0xca5f || op[3] != 0x91 || op[4] != 0x90) return false;

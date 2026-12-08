@@ -80,6 +80,8 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
 void Sprite_ClearAstConfig(void);
 bool Sprite_IsAstConfigured(void);
 const uint8 *Sprite_GetAstBuzzblobChars(void);
+void Sprite_AstPrepareCustomActor(int k);
+void Sprite_AstRunEventActor(int k);
 void Sprite_LoadAstDamageData(void);
 void Sprite_SetAstCounterSource(uint8 (*sample)(void *), void *context);
 bool Sprite_AstHasCounterSource(void);
