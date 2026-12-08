@@ -1015,3 +1015,7 @@ ROM-free controls:
 ```sh
 python3 -m unittest discover -s tests/ast -p 'test_export_gate.py'
 ```
+
+### Player OAM parity after #86
+
+The mandatory full gate now requires zero `player_oam_scratch` differences at all 13,723 original room-exit logical frames and 28 property prefixes, in addition to every existing comparison. The original probe still emits the separate diagnostic count for WRAM $74/$75; it is no longer an allowed discrepancy in the full gate. Other historical probes and their masks remain unchanged until individually revalidated. This is not a claim of complete player rendering parity or physical video output.
