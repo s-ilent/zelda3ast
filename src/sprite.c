@@ -1123,9 +1123,9 @@ static void Sprite_PrepareFrame() {
   Oam_ResetRegionBases();
   Garnish_ExecuteUpperSlots();
   if (ZeldaAstOriginalCampaign()) {
-    // Dynamic original follower and the additional bee/inventory hook are
-    // not yet ported. Only execute the observed no-follower/no-hook path.
-    if (g_ram[0xf3ce]) abort();
+    // Original follower dispatch owns its mechanic-specific guards.
+    Follower_Main();
+    // The inventory bee hook remains separate.
     unsigned ep = g_ram[0x2b2];
     bool bee_hook = main_module_index != 0x17 &&
         ((!ep && !g_ram[0xf359] && g_ram[0xf35c] == 8) ||

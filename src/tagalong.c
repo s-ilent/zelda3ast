@@ -132,6 +132,182 @@ static const uint8 kTagalongDraw_SprInfo0[24] = {
 };
 static const uint16 kTagalongDraw_SprOffs0[2] = {0x170, 0xc0};
 static const uint16 kTagalongDraw_SprOffs1[2] = {0x1c0, 0x110};
+// Original follower fields are shifted, and 27 history entries are reserved
+// for scripted actors. The ordinary follower itself retains a 20-entry ring.
+static uint8 ast_follower_draw[0x23e], ast_follower_triggers[50];
+static bool ast_follower_ready;
+
+bool ZeldaConfigureAstFollower(const uint8 *rom, size_t size) {
+  ast_follower_ready = false;
+  if (!rom || size != 0x100000) return false;
+  const uint8 *bank = rom + 9 * 0x8000;
+  if (memcmp(bank + 0x228c, "\xaf\xce\xf3\x7e\xd0\x01\x60", 7) ||
+      memcmp(bank + 0x2492, "\x7c\x70\xa2", 3) ||
+      memcmp(bank + 0x2cf5, "\x98\x18\x7d\x9a\xaa", 5) ||
+      memcmp(bank + 0x2aee, "\xda\x5a\xae\xcf\x02", 5)) return false;
+  memcpy(ast_follower_draw, bank + 0x28aa, sizeof(ast_follower_draw));
+  memcpy(ast_follower_triggers, bank + 0x278f, sizeof(ast_follower_triggers));
+  // Validate the table entries used by the basic follower before use.
+  if (bank[0x2a9c] || bank[0x2a9d] || bank[0x2adb] > 7) return false;
+  for (unsigned a = 0x2ace; a < 0x2ada; a += 2) {
+    unsigned off = bank[a] | bank[a+1] << 8;
+    if (off > 0x1f0 || (off & 3)) return false;
+  }
+  ast_follower_ready = true;
+  return true;
+}
+
+static unsigned AstFollowerWord(const uint8 *p) { return p[0] | p[1] << 8; }
+static uint8 AstFollowerDrawByte(unsigned a) { return ast_follower_draw[a - 0xa8aa]; }
+static unsigned AstFollowerDrawWord(unsigned a) { return AstFollowerWord(ast_follower_draw + a - 0xa8aa); }
+static uint16 AstFollowerX(unsigned k) { return g_ram[0x1a36+k] | g_ram[0x1a51+k] << 8; }
+static uint16 AstFollowerY(unsigned k) { return g_ram[0x1a00+k] | g_ram[0x1a1b+k] << 8; }
+static void AstFollowerSetXY(unsigned k, uint16 x, uint16 y) {
+  g_ram[0x1a36+k] = x; g_ram[0x1a51+k] = x >> 8;
+  g_ram[0x1a00+k] = y; g_ram[0x1a1b+k] = y >> 8;
+}
+static bool AstFollowerCanMove(void) {
+  unsigned sub = submodule_index, main = main_module_index;
+  return !flag_is_link_immobilized &&
+      (sub != 10 || overworld_screen_index == 0x13 || overworld_screen_index == 0x1b) &&
+      !(main == 5 && sub == 0x23) && !(main == 10 && (sub == 1 || sub == 2));
+}
+
+// Original $89:A7C1 selects triggers using original ROM tables. The last
+// two entries convert the follower to a sprite; guard at that operation.
+static void AstFollowerTrigger(void) {
+  if (submodule_index) return;
+  unsigned room = player_is_indoors ? dungeon_room_index : overworld_screen_index;
+  int i = 4;
+  while (i >= 0 && room != AstFollowerWord(ast_follower_triggers + i * 2)) i--;
+  if (i < 0) return;
+  if (room == 0x1b && link_x_coord < 0x9a8) return;
+  if (room == 3 && (link_x_coord < 0x694 || link_x_coord >= 0x6cc || link_y_coord < 0x58 || link_y_coord >= 0x7a)) return;
+  if (g_ram[0xf3ce] != AstFollowerWord(ast_follower_triggers + 10 + i * 2) ||
+      g_ram[0x2b2] != AstFollowerWord(ast_follower_triggers + 40 + i * 2)) return;
+  unsigned bits = AstFollowerWord(ast_follower_triggers + 20 + i * 2);
+  unsigned addr = player_is_indoors ? 0x2f2 : 0xf2c0 + overworld_screen_index;
+  if (WORD(g_ram[addr]) & bits) return;
+  if (i >= 3) Die("AST: original follower-to-actor trigger is not implemented");
+  WORD(g_ram[addr]) |= bits;
+  dialogue_message_index = AstFollowerWord(ast_follower_triggers + 30 + i * 2);
+  Main_ShowTextMessage();
+}
+
+// The original OAM helper updates the high-X scratch only for in-range X.
+static void AstFollowerOam(unsigned slot, uint16 x, uint16 y, uint8 chr, uint8 flags, uint8 big) {
+  OamEnt *o = (OamEnt *)(g_ram + oam_cur_ptr) + slot;
+  o->x = x;
+  if ((uint16)(x + 0x80) < 0x180) {
+    scratch_1 = x & 0x100;
+    o->y = (uint16)(y + 0x10) < 0x100 ? y : 0xf0;
+  } else o->y = 0xf0;
+  o->charnum = chr; o->flags = flags;
+  g_ram[oam_ext_cur_ptr + slot] = big | HIBYTE(scratch_1);
+}
+
+static void AstFollowerDraw(void) {
+  if (tagalong_var5) return;
+  unsigned k = tagalong_var2, sub = submodule_index, type = g_ram[0xf3ce];
+  uint8 layer = g_ram[0x1a87+k];
+  uint16 x = AstFollowerX(k), y = AstFollowerY(k);
+  unsigned priority = g_ram[0x1a6c+k] && !player_is_indoors ? 0x20 :
+      sub == 14 ? kTagalongFlags[link_is_on_lower_level] : (layer & 12) << 2;
+  if (WORD(g_ram[0x2b2]) == 6 && BYTE(dungeon_room_index) == 0x0e) priority = 0x20;
+  oam_priority_value = priority << 8;
+  unsigned frame = layer & 3, swim = 0, av, stopped = 0;
+  if ((layer & 0x20) && (type == 1 || type == 6 || type == 9)) {
+    swim = 8;
+    av = (swimcoll_var7[0] | swimcoll_var7[1]) ? frame_counter >> 1 & 4 : frame_counter >> 2 & 4;
+  } else if (sub == 8 || sub == 14 || sub == 16) {
+    av = link_is_running ? frame_counter & 4 : frame_counter >> 1 & 4;
+  } else if (type == 11) av = frame_counter >> 1 & 4;
+  else if (((type == 12 || type == 13) && g_ram[0xf3d5]) || flag_is_link_immobilized || sub == 10 ||
+      (main_module_index == 5 && sub == 0x23) || (main_module_index == 10 && (sub == 1 || sub == 2)) || !(link_x_vel | link_y_vel)) av = stopped = 4;
+  else av = link_is_running ? frame_counter & 4 : frame_counter >> 1 & 4;
+  frame += av + swim;
+  unsigned table = link_y_coord < y || (link_y_coord == y && !(layer & 3)) ?
+      (WORD(g_ram[0x2b2]) == 6 && dungeon_room_index == 0x25 ? 0xaad2 : 0xaace) : 0xaad6;
+  unsigned off = AstFollowerDrawWord(table + sort_sprites_setting * 2);
+  oam_cur_ptr = 0x800 + off; oam_ext_cur_ptr = 0xa20 + off / 4;
+  uint16 rx = x - BG2HOFS_copy2, ry = y - BG2VOFS_copy2;
+  unsigned slot = 0, ripple = 16, ripple_index = 0;
+  if ((layer & 0x20) && (type == 1 || type == 6 || type == 9 || type == 8)) ripple = type == 8 ? 17 : 12;
+  else if (layer & 0xc0) ripple_index = (layer & 0x80) ? 0 : 12;
+  else ripple = 0;
+  WORD(g_ram[0x1e62]) = ripple ? ripple : 16;
+  if (ripple) {
+    if (ripple_index && stopped) byte_7E02D7 = 0;
+    else if (!(frame_counter & 7) && ++byte_7E02D7 == 3) byte_7E02D7 = 0;
+    unsigned a = 0xaab6 + ripple_index + byte_7E02D7 * 4;
+    scratch_1 = 0;
+    AstFollowerOam(slot++, rx, ry + ripple, AstFollowerDrawByte(a), AstFollowerDrawByte(a+1), 0);
+    scratch_1 = 0;
+    AstFollowerOam(slot++, rx+8, ry+ripple, AstFollowerDrawByte(a+2), AstFollowerDrawByte(a+3), 0);
+  }
+  unsigned pal = AstFollowerDrawByte(0xaada+type);
+  if (pal == 7 && palette_swap_flag) pal = 0;
+  if (type == 13 && super_bomb_indicator_unk2 == 1) pal = frame_counter & 7;
+  g_ram[0x72] = pal << 1;
+  unsigned a = 0xa8da + AstFollowerDrawWord(0xaa9a+type*2) + frame*8;
+  unsigned d = 0xa8aa + frame*3;
+  uint8 f = AstFollowerDrawByte(d+2);
+  if (type != 12 && type != 13) {
+    AstFollowerOam(slot++, rx+AstFollowerDrawWord(a+2), ry+AstFollowerDrawWord(a), 0x20, (f & 0xf0) | (pal<<1) | priority, 2);
+    BYTE(dma_var6) = AstFollowerDrawByte(d);
+  }
+  AstFollowerOam(slot, rx+AstFollowerDrawWord(a+6), ry+AstFollowerDrawWord(a+4)+8, 0x22, (f<<4) | (pal<<1) | priority, 2);
+  BYTE(dma_var7) = AstFollowerDrawByte(d+1);
+}
+
+// Original basic follower: Zelda's ordinary follow operation, not the
+// old-man, dropped-bomb or scripted actor variants.
+static void Follower_AstMain(void) {
+  if (!g_ram[0xf3ce]) return;
+  if (!ast_follower_ready || g_ram[0xf3ce] != 1 || g_ram[0xf3d5] ||
+      tagalong_var1 >= 20 || tagalong_var2 >= 20 || link_is_on_lower_level >= 4 ||
+      sort_sprites_setting >= 2 || byte_7E02D7 >= 3) Die("AST: unsupported follower operation");
+  bool moving = AstFollowerCanMove();
+  if (moving && (g_ram[0x2b8] == 2 || link_x_vel || link_y_vel)) {
+    if (g_ram[0x2b8] == 2) g_ram[0x2b8]--;
+    unsigned k = tagalong_var1 = (tagalong_var1 + 1) % 20;
+    uint8 z = link_z_coord >= 0xf0 ? 0 : link_z_coord;
+    g_ram[0x1a6c+k] = z;
+    AstFollowerSetXY(k, link_x_coord, link_y_coord-z);
+    uint8 bits = (link_direction_facing >> 1) | (kTagalongFlags[link_is_on_lower_level] >> 2);
+    if (link_player_handler_state == 4 || ((link_player_handler_state == 8 || link_player_handler_state == 9) && g_ram[0x1e85] == 4)) bits |= 0x20;
+    else {
+      if (link_player_handler_state == 19 && related_to_hookshot) bits |= 0x10;
+      if (draw_water_ripples_or_grass) bits |= draw_water_ripples_or_grass == 1 ? 0x80 : 0x40;
+    }
+    g_ram[0x1a87+k] = bits;
+  }
+  if (moving) {
+    AstFollowerTrigger();
+    bool advance = false, delay = false;
+    if (!tagalong_var3 && link_player_handler_state == 19 && related_to_hookshot) { tagalong_var3 = 1; delay = true; }
+    else if (tagalong_var3) {
+      if (link_player_handler_state == 19) delay = true;
+      else if (tagalong_var7 != tagalong_var2) advance = true;
+      else tagalong_var3 = 0;
+    }
+    if (!advance && !delay) {
+      unsigned k = tagalong_var2;
+      if ((int8)g_ram[0x1a6c+k] > 0) {
+        if (tagalong_var1 != k) advance = true;
+        else { g_ram[0x1a6c+k] = 0; AstFollowerSetXY(k, link_x_coord, link_y_coord); }
+      } else if (g_ram[0x2b8]) {
+        if (tagalong_var1 != k) advance = true;
+        else g_ram[0x2b8] = 0;
+      }
+      delay = link_x_vel || link_y_vel;
+    }
+    if (delay && (tagalong_var1+5)%20 == tagalong_var2) advance = true;
+    if (advance) tagalong_var2 = (tagalong_var2+1)%20;
+  }
+  AstFollowerDraw();
+}
+
 bool Tagalong_IsFollowing() {
   uint8 main = ZeldaGetMainModule();
   uint8 sub = submodule_index;
@@ -238,6 +414,10 @@ void Sprite_BecomeFollower(int k) {  // 899f39
 }
 
 void Follower_Main() {  // 899fc4
+  if (ZeldaAstOriginalCampaign()) {
+    Follower_AstMain();
+    return;
+  }
   if (!follower_indicator)
     return;
   if (follower_indicator == 0xe) {
