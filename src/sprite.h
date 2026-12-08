@@ -313,6 +313,8 @@ void ExecuteCachedSprites();
 void UncacheAndExecuteSprite(int k);
 uint8 Sprite_ConvertVelocityToAngle(uint8 x, uint8 y);
 int Sprite_AstSpawnScripted(unsigned source_slot, uint8 what);
+bool Sprite_AstMoveToTarget(int k, uint16 x, uint16 y, uint8 speed);
+bool Sprite_AstRunZeldaOpening(int k);
 int Sprite_SpawnDynamically(int k, uint8 what, SpriteSpawnInfo *info);
 int Sprite_SpawnDynamicallyEx(int k, uint8 what, SpriteSpawnInfo *info, int j);
 void SpriteFall_Draw(int k, PrepOamCoordsRet *info);

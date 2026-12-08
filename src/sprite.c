@@ -2144,6 +2144,31 @@ ProjectSpeedRet Sprite_ProjectSpeedTowardsLink(int k, uint8 vel) {  // 86e991
   return rv;
 }
 
+// Original scripted movement: project 4.4 fixed-point velocity, move, then
+// snap each axis only when its signed distance is strictly below the threshold.
+// The threshold and destination are shared original script scratch words.
+bool Sprite_AstMoveToTarget(int k, uint16 x, uint16 y, uint8 speed) {
+  WORD(g_ram[0x1e62]) = x;
+  WORD(g_ram[0x1e64]) = y;
+  unsigned threshold = (uint8)(speed + ((speed & 15) ? 16 : 0)) >> 4;
+  WORD(g_ram[0x1e6a]) = threshold;
+  ProjectSpeedRet vel = Sprite_ProjectSpeedTowardsLocation(k, x, y, speed);
+  sprite_x_vel[k] = vel.x;
+  sprite_y_vel[k] = vel.y;
+  Sprite_MoveXY(k);
+  uint16 sx = Sprite_GetX(k), sy = Sprite_GetY(k);
+  uint16 dx = sx - x, dy = sy - y;
+  unsigned count = 0;
+  if ((uint16)(sign16(dx) ? -dx : dx) < threshold) sx = x, count++;
+  if ((uint16)(sign16(dy) ? -dy : dy) < threshold) sy = y, count++;
+  Sprite_SetX(k, sx);
+  Sprite_SetY(k, sy);
+  g_ram[0] = count;
+  WORD(g_ram[2]) = sx;
+  WORD(g_ram[4]) = sy;
+  return count == 2;
+}
+
 void Sprite_ApplySpeedTowardsLink(int k, uint8 vel) {  // 86ea04
   ProjectSpeedRet pt = Sprite_ProjectSpeedTowardsLink(k, vel);
   sprite_x_vel[k] = pt.x;
