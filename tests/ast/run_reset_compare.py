@@ -154,6 +154,25 @@ def main():
         host_check(replace_arg(base, '--assets', bad_assets) + ['--fresh'], 1, 'base asset pack revision mismatch')
         bad_assets.write_bytes(b[:-1])
         host_check(replace_arg(base, '--assets', bad_assets) + ['--fresh'], 1, 'base asset pack unreadable')
+        # Fresh offline service input is explicit. Exercise every episode,
+        # identity and avatar through the actual host parser/indoor SPC path.
+        offline_count = 0
+        for w in range(1, 5):
+            for identity in range(1, 8):
+                for avatar in range(2):
+                    args = host_args(w, "offline", identity, avatar) + ["--fresh"]
+                    host_check(args, 0, f"episode {w}, room $" + ["0061", "004E", "0060", "000E"][w-1] + ", indoor SPC transferred.")
+                    if not desktop:
+                        preview = args.copy()
+                        preview[preview.index("--boot-check")] = "--opening-preview"
+                        host_check(preview, 0, f"AST opening adapter: episode {w}, {6 if w == 3 else 32 if w == 4 else 22} movement frames.")
+                    offline_count += 1
+        invalid_preview = base.copy()
+        invalid_preview[invalid_preview.index("--boot-check")] = "--opening-preview"
+        host_check(invalid_preview + ["--fresh"], 2, "diagnostic only")
+        host_check(base + ["--fresh", "--opening-preview"], 2, "diagnostic only")
+        assert not (t / "saves").exists()
+        print(f"{offline_count} offline CLI boots; " + ("no interactive SDL preview test" if desktop else f"{offline_count} headless opening-adapter checks"), flush=True)
         host_count = 0
         # Actual original operation selection; stop before any unported bee spawn.
         bee_rows = []

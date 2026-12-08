@@ -29,6 +29,7 @@
 #include "ast_host.h"
 
 static bool g_run_without_emu = 0;
+static bool g_ast_preview;
 
 // Forwards
 static bool LoadRom(const char *filename);
@@ -281,26 +282,40 @@ void OpenGLRenderer_Create(struct RendererFuncs *funcs, bool use_opengl_es);
 int main(int argc, char** argv) {
   argc--, argv++;
   if (AstHostRequested(argc, argv)) {
-    // Terminal diagnostic, before config/chdir and the default ALTTP path.
-    // No audio device is opened; retain the existing lock contract.
+    // Explicit AST input, before config/chdir and the default ALTTP path.
+    // Keep the real shared audio lock even for a muted preview.
     g_audio_mutex = SDL_CreateMutex();
     if (!g_audio_mutex) Die("No mutex");
-    int status = AstHostRun(argc, argv);
-    SDL_DestroyMutex(g_audio_mutex);
-    return status;
+    int status = AstHostPrepare(argc, argv, &g_ast_preview);
+    if (status || !g_ast_preview) {
+      SDL_DestroyMutex(g_audio_mutex);
+      return status;
+    }
+    argc = 0; // Never interpret an AST argument as an ALTTP ROM.
   }
   const char *config_file = NULL;
-  if (argc >= 2 && strcmp(argv[0], "--config") == 0) {
+  if (!g_ast_preview && argc >= 2 && strcmp(argv[0], "--config") == 0) {
     config_file = argv[1];
     argc -= 2, argv += 2;
-  } else {
+  } else if (!g_ast_preview) {
     SwitchDirectory();
   }
   ParseConfigFile(config_file);
-  LoadAssets();
-  LoadLinkGraphics();
-
-  ZeldaInitialize();
+  if (g_ast_preview) {
+    // Preserve original game inputs and ordinary SNES geometry. Only host
+    // display/input settings apply; no ALTTP assets, MSU, language or saves.
+    g_config.enable_audio = false;
+    g_config.autosave = false;
+    g_config.features0 = 0;
+    g_config.extended_aspect_ratio = 0;
+    g_config.extend_y = false;
+    g_config.enhanced_mode7 = false;
+    g_config.no_sprite_limits = false;
+  } else {
+    LoadAssets();
+    LoadLinkGraphics();
+    ZeldaInitialize();
+  }
   g_zenv.ppu->extraLeftRight = UintMin(g_config.extended_aspect_ratio, kPpuExtraLeftRight);
   g_snes_width = (g_config.extended_aspect_ratio * 2 + 256);
   g_snes_height = (g_config.extend_y ? 240 : 224);
@@ -313,8 +328,10 @@ int main(int argc, char** argv) {
                        g_config.enhanced_mode7 * kPpuRenderFlags_4x4Mode7 |
                        g_config.extend_y * kPpuRenderFlags_Height240 |
                        g_config.no_sprite_limits * kPpuRenderFlags_NoSpriteLimits;
-  ZeldaEnableMsu(g_config.enable_msu);
-  ZeldaSetLanguage(g_config.language);
+  if (!g_ast_preview) {
+    ZeldaEnableMsu(g_config.enable_msu);
+    ZeldaSetLanguage(g_config.language);
+  }
 
   if (g_config.fullscreen == 1)
     g_win_flags ^= SDL_WINDOW_FULLSCREEN_DESKTOP;
@@ -337,7 +354,7 @@ int main(int argc, char** argv) {
     g_config.audio_samples = kDefaultSamples;
 
   // set up SDL
-  if(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER) != 0) {
+  if(SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | (g_ast_preview ? 0 : SDL_INIT_AUDIO)) != 0) {
     printf("Failed to init SDL: %s\n", SDL_GetError());
     return 1;
   }
@@ -354,7 +371,8 @@ int main(int argc, char** argv) {
     g_renderer_funcs = kSdlRendererFuncs;
   }
 
-  SDL_Window* window = SDL_CreateWindow(kWindowTitle, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, window_width, window_height, g_win_flags);
+  const char *window_title = g_ast_preview ? "Ancient Stone Tablets (muted opening preview)" : kWindowTitle;
+  SDL_Window* window = SDL_CreateWindow(window_title, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, window_width, window_height, g_win_flags);
   if(window == NULL) {
     printf("Failed to create window: %s\n", SDL_GetError());
     return 1;
@@ -367,8 +385,10 @@ int main(int argc, char** argv) {
 
   SDL_AudioDeviceID device = 0;
   SDL_AudioSpec want = { 0 }, have;
-  g_audio_mutex = SDL_CreateMutex();
-  if (!g_audio_mutex) Die("No mutex");
+  if (!g_ast_preview) {
+    g_audio_mutex = SDL_CreateMutex();
+    if (!g_audio_mutex) Die("No mutex");
+  }
 
   if (g_config.enable_audio) {
     want.freq = g_config.audio_freq;
@@ -386,21 +406,22 @@ int main(int argc, char** argv) {
     g_audiobuffer = malloc(g_frames_per_block * have.channels * sizeof(int16));
   }
 
-  if (argc >= 1 && !g_run_without_emu)
-    LoadRom(argv[0]);
-
+  if (!g_ast_preview) {
+    if (argc >= 1 && !g_run_without_emu)
+      LoadRom(argv[0]);
 #if defined(_WIN32)
-  _mkdir("saves");
+    _mkdir("saves");
 #else
-  mkdir("saves", 0755);
+    mkdir("saves", 0755);
 #endif
-
-  ZeldaReadSram();
+    ZeldaReadSram();
+  }
 
   for (int i = 0; i < SDL_NumJoysticks(); i++)
     OpenOneGamepad(i);
 
   bool running = true;
+  int exit_status = 0;
   SDL_Event event;
   uint32 lastTick = SDL_GetTicks();
   uint32 curTick = 0;
@@ -467,9 +488,20 @@ int main(int argc, char** argv) {
       g_gamepad_buttons = 0;
     inputs |= g_gamepad_buttons;
 
+    if (g_ast_preview && !running) break;
     SDL_LockMutex(g_audio_mutex);
-    bool is_replay = ZeldaRunFrame(inputs);
+    bool is_replay = false;
+    bool frame_ok = true;
+    if (g_ast_preview)
+      frame_ok = AstHostAdvanceOpeningFrame(inputs);
+    else
+      is_replay = ZeldaRunFrame(inputs);
     SDL_UnlockMutex(g_audio_mutex);
+    if (!frame_ok) {
+      fprintf(stderr, "AST opening preview: unsupported frame boundary.\n");
+      exit_status = 1;
+      break;
+    }
 
     frameCtr++;
 
@@ -481,7 +513,7 @@ int main(int argc, char** argv) {
 
     if (g_config.display_perf_title) {
       char title[60];
-      snprintf(title, sizeof(title), "%s | FPS: %d", kWindowTitle, g_curr_fps);
+      snprintf(title, sizeof(title), "%s | FPS: %d", window_title, g_curr_fps);
       SDL_SetWindowTitle(g_window, title);
     }
 
@@ -522,7 +554,7 @@ int main(int argc, char** argv) {
   SDL_DestroyWindow(window);
   SDL_Quit();
   //SaveConfigFile();
-  return 0;
+  return exit_status;
 }
 
 static void RenderDigit(uint8 *dst, size_t pitch, int digit, uint32 color, bool big) {
@@ -581,6 +613,12 @@ static void HandleCommand(uint32 j, bool pressed) {
       g_input1_state &= ~(1 << kKbdRemap[j]);
     return;
   }
+
+  // The opening preview is read-only. Do not dispatch legacy save/load,
+  // cheats, reset, turbo or replay commands into the AST boot runtime.
+  if (g_ast_preview && j != kKeys_Fullscreen && j != kKeys_Pause &&
+      j != kKeys_WindowBigger && j != kKeys_WindowSmaller &&
+      j != kKeys_DisplayPerf && j != kKeys_ToggleRenderer) return;
 
   if (j == kKeys_Turbo) {
     g_turbo = pressed;

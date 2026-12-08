@@ -69,3 +69,33 @@ rule #32 `a637eda`. Inspect live heads again before reconciliation.
 These are actual overlapping changed paths, not a claim that every path
 has a textual merge conflict. Do not merge to master until the resulting
 source, not each component in isolation, passes the private combined gate.
+
+## Experimental desktop opening (D25; proposed, not verified)
+
+The D24 integration candidate (#73) already compares fresh offline native reset
+through ordinary controller-driven opening control in all four episodes. The
+host previously stopped at the pre-SPC boundary even on that candidate. The
+explicit offline service profile can now be selected with `--boot-check
+--modem offline` (same required ROM, supplement, asset, identity, avatar and
+fresh/read-only SRAM arguments). It stops at the first landing NMI after the
+real native indoor SPC transfer. The existing idle and unavailable diagnostics
+retain their pre-SPC contract.
+
+For an experimental desktop session, replace `--boot-check` with
+`--opening-preview` and explicitly select `--modem offline`. This enters the
+existing SDL window, renderer, event loop and controller mappings, using one
+independent NMI/main pair per host iteration. It starts at the first landing
+NMI, not the reset presentation. It is muted, read-only and uses ordinary
+256x224 geometry; ALTTP asset overrides, features, reset, replay, cheats and
+save-state commands are disabled. No SRAM write or save-directory creation.
+Existing unsupported-mechanic guards remain; this is not a general playable
+campaign. No independent engine or emulator fallback.
+
+`run_reset_compare.py` adds 56 offline CLI boots, two invalid preview argument
+checks and (headless only) 56 controller-only opening adapter checks. These
+new checks complement, not replace, the full offline original-ROM comparison
+and the legacy/full merge gate. In `--desktop` mode the offline diagnostics
+use the real executable, but the interactive preview is not automated. SDL
+rendered pixels, HDMA effects, actual window/device initialization, timing and
+continuous SPC/PCM remain unverified. Run the actual desktop build and private
+combined gates before merging; do not advertise this draft as playable.
