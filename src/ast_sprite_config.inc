@@ -6,6 +6,7 @@ static struct {
   uint8 (*counter_sample)(void *);
   void *counter_context;
   uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
+  uint8 secret[5][23];
   uint16 dungeon[144], overworld[3][80];
   uint16 ending_elder_x[3], ending_elder_y[3];
   uint16 ending_zelda_x[3], ending_zelda_y[3];
@@ -159,6 +160,18 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
     const uint8 *op = rom + AstRomOffset(0x86cac8);
     if (op[0] != 0xbd || AstRead16(op+1) != 0xca5f || op[3] != 0x91 || op[4] != 0x90) return false;
     memcpy(ast_sprites.buzzblob_chars, rom + AstRomOffset(0x86ca5f), sizeof(ast_sprites.buzzblob_chars));
+    // Original secret spawn uses Y=secret code and five indexed tables.
+    // The final random choice (23) aliases a zero item and never spawns.
+    static const unsigned operands[] = {0x8296, 0x82a4, 0x82b9, 0x82aa, 0x82b0};
+    const uint8 *bank = rom + AstRomOffset(0x868000);
+    for (unsigned i = 0; i < 5; i++) {
+      const uint8 *op = bank + (operands[i] & 0x7fff);
+      if (op[0] != (i == 0 ? 0xb9 : i == 2 ? 0x7d : 0xbd)) return false;
+      unsigned addr = AstRead16(op+1);
+      if (addr < 0x8000 || addr > 0xffff-23) return false;
+      for (unsigned j=0;j<23;j++) ast_sprites.secret[i][j] = bank[addr-0x8000+j+1];
+    }
+    if (ast_sprites.secret[0][22]) return false;
   }
   memcpy(ast_sprites.bank9,b,32768);
   ast_sprites.week=week; ast_sprites.weather_hook=hook; ast_sprites.enabled=true;

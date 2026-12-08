@@ -1425,7 +1425,7 @@ bool Hud_RefillMagicPower() {  // 8df1b3
 }
 
 void Hud_RestoreTorchBackground() {  // 8dfa33
-  if (!link_item_torch || !dung_want_lights_out || hdr_dungeon_dark_with_lantern ||
+  if (!(ZeldaAstOriginalCampaign() ? g_ram[0xf345] : link_item_torch) || !dung_want_lights_out || hdr_dungeon_dark_with_lantern ||
       dung_num_lit_torches)
     return;
   hdr_dungeon_dark_with_lantern = 1;
