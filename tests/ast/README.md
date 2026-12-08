@@ -1019,3 +1019,27 @@ python3 -m unittest discover -s tests/ast -p 'test_export_gate.py'
 ### Player OAM parity after #86
 
 The mandatory full gate now requires zero `player_oam_scratch` differences at all 13,723 original room-exit logical frames and 28 property prefixes, in addition to every existing comparison. The original probe still emits the separate diagnostic count for WRAM $74/$75; it is no longer an allowed discrepancy in the full gate. Other historical probes and their masks remain unchanged until individually revalidated. This is not a claim of complete player rendering parity or physical video output.
+
+### Historical AST89–98 coverage reconciliation
+
+The current mandatory gate retains the original world route, movement, transition,
+entrance and room round-trip comparisons from the earlier stacked reviews, using
+the reconciled shared probes. Historical notes, source and review records remain
+available in PRs [#23](https://github.com/s-ilent/zelda3ast/pull/23),
+[#26](https://github.com/s-ilent/zelda3ast/pull/26),
+[#29](https://github.com/s-ilent/zelda3ast/pull/29),
+[#31](https://github.com/s-ilent/zelda3ast/pull/31),
+[#36](https://github.com/s-ilent/zelda3ast/pull/36),
+[#41](https://github.com/s-ilent/zelda3ast/pull/41),
+[#47](https://github.com/s-ilent/zelda3ast/pull/47),
+and [#49](https://github.com/s-ilent/zelda3ast/pull/49).
+The direct AST89 opening-stage checks are separately required, not inferred
+from successful full loading frames: five boundaries per seven identities
+per four original episodes, 140 total. The existing loading-reconcile probe
+has a `direct-opening` mode; after an independently advanced natural room exit,
+it compares original SPC transfer, overlay construction, overlay upload,
+screen setup and screen upload boundaries, including the exact 45-byte
+SPC payload. No reference-state copy or new exclusions. All existing mandatory
+checks remain required, including zero player OAM scratch differences.
+Both full entrypoints execute the new four processes through `track_a_gate.py`;
+the aggregate report is `original-overworld-opening-stages.csv`.
