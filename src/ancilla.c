@@ -709,6 +709,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     if (type == 0x45) { AstAncilla45_OpeningAnnouncement(k); return; }
     if (player_is_indoors && ZeldaGetMainModule() == 7) {
       switch (type) {
+      case 5: case 6: case 7: case 9: case 10: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
       case 0x20: case 0x21: case 0x26: case 0x2f: break;
       default: Die("Unsupported original AST auxiliary object handler");
       }
@@ -1323,7 +1324,9 @@ void Ancilla05_Boomerang(int k) {  // 8890fc
     ancilla_aux_timer[k]++;
   }
   // endif_2
-  if (ancilla_G[k] && !(frame_counter & 1))
+  // Original AST $88:9183: sparkles and piercing only during the boomerang event.
+  bool ast_piercing = ZeldaAstOriginalCampaign() && g_ram[0x2b2] && g_ram[0x2b2] != 4 && g_ram[0x1e0c];
+  if (ancilla_G[k] && !(frame_counter & 1) && (!ZeldaAstOriginalCampaign() || ast_piercing))
     AncillaAdd_SwordChargeSparkle(k);
 
   if (ancilla_item_to_link[k]) {
@@ -1348,7 +1351,7 @@ void Ancilla05_Boomerang(int k) {  // 8890fc
   hit_spr = Ancilla_CheckSpriteCollision(k);
 
   if (!ancilla_item_to_link[k]) {
-    if (hit_spr >= 0) {
+    if (hit_spr >= 0 && !ast_piercing) {
       ancilla_item_to_link[k] ^= 1;
     } else if (Ancilla_CheckTileCollision(k)) {
       AncillaAdd_BoomerangWallClink(k);
@@ -1429,8 +1432,10 @@ void Boomerang_Draw(int k) {  // 889338
   }
 
   int j = ancilla_arr1[k];
+  if (ZeldaAstOriginalCampaign()) { scratch_b = ancilla_G[k] * 4; scratch_1 = 0; }
   uint16 x = info.x + kBoomerang_Draw_XY[j * 2 + 1];
   uint16 y = info.y + kBoomerang_Draw_XY[j * 2 + 0];
+  if (ZeldaAstOriginalCampaign() && (uint16)(x + 0x80) < 0x180) g_ram[0x75] = (x >> 8) & 1;
   if (!ancilla_aux_timer[k]) {
     int i = kBoomerang_Draw_OamIdx[sort_sprites_setting];
     oam_ext_cur_ptr = (i >> 2) + 0xa20;
@@ -1520,6 +1525,7 @@ void Ancilla07_Bomb(int k) {  // 88955a
   uint16 old_y = Ancilla_LatchYCoordToZ(k);
   uint8 s1a = ancilla_dir[k];
   uint8 s1b = ancilla_objprio[k];
+  if (ZeldaAstOriginalCampaign()) scratch_1 = s1a | (s1b << 8);
   ancilla_objprio[k] = 0;
   bool flag = Ancilla_CheckTileCollision_Class2(k);
 
@@ -1739,6 +1745,7 @@ clear_pickup_item:
     }
     if (!(link_state_bits & 0x80))
       goto clear_pickup_item;
+    if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST auxiliary object lift/carry");
     int j = ancilla_K[k];
     if (link_picking_throw_state != 2 && flag_is_ancilla_to_pick_up != 0 && j != 3) {
       if (j == 0 && ancilla_aux_timer[k] == 16)
@@ -1852,6 +1859,7 @@ void Ancilla_LatchCarriedPosition(int k) {  // 889bef
 }
 
 uint16 Ancilla_LatchYCoordToZ(int k) {  // 889c7f
+  if (ZeldaAstOriginalCampaign()) scratch_0 = Ancilla_GetY(k);
   uint16 y = Ancilla_GetY(k);
   int8 z = ancilla_z[k];
   if (ancilla_dir[k] == 1 && z != -1)
@@ -2046,8 +2054,10 @@ void Arrow_Draw(int k) {  // 88a36e
 
   OamEnt *oam = GetOamCurPtr(), *oam_org = oam;
   uint8 flags = (link_item_bow & 4) ? 2 : 4;
+  if (ZeldaAstOriginalCampaign()) g_ram[0x74] = flags;
   for (int i = 0; i != 2; i++, j++) {
     if (kArrow_Draw_Char[j] != 0xff) {
+      if (ZeldaAstOriginalCampaign()) scratch_b = kArrow_Draw_Char[j];
       Ancilla_SetOam(oam, x + kArrow_Draw_X[j], y + kArrow_Draw_Y[j],
                      kArrow_Draw_Char[j], kArrow_Draw_Flags[j] & ~0x3E | flags | HIBYTE(oam_priority_value), 0);
       oam++;
@@ -2074,7 +2084,7 @@ void Ancilla0A_ArrowInTheWall(int k) {  // 88a45b
       ancilla_type[k] = 0;
       return;
     } else if (ancilla_item_to_link[k] & 8) {
-      ancilla_aux_timer[k] = 0x80;
+      ancilla_aux_timer[k] = ZeldaAstOriginalCampaign() ? 0xa0 : 0x80;
     }
   }
   Arrow_Draw(k);
@@ -2235,6 +2245,12 @@ OamEnt *AncillaDraw_Explosion(OamEnt *oam, int frame, int idx, int idx_end, uint
   do {
     if (kBomb_DrawExplosion_CharFlags[frame * 2] != 0xff) {
       int i = idx + base_frame;
+      if (ZeldaAstOriginalCampaign()) {
+        scratch_0 = (frame * 2 << 8) | ((uint8 *)oam - (g_ram + oam_cur_ptr) + 4);
+        scratch_1 = 0;
+        uint16 sx = x + kBomb_DrawExplosion_XY[i * 2 + 1];
+        if ((uint16)(sx + 0x80) < 0x180) g_ram[0x75] = (sx >> 8) & 1;
+      }
       Ancilla_SetOam_Safe(oam, x + kBomb_DrawExplosion_XY[i * 2 + 1], y + kBomb_DrawExplosion_XY[i * 2 + 0],
                           kBomb_DrawExplosion_CharFlags[frame * 2],
                           kBomb_DrawExplosion_CharFlags[frame * 2 + 1] & ~0x3E | HIBYTE(oam_priority_value) | r11,
@@ -5828,13 +5844,16 @@ void AncillaAdd_Bomb(uint8 a, uint8 y) {  // 89811f
   int k = Ancilla_AddAncilla(a, y);
   if (k < 0)
     return;
-  if (link_item_bombs == 0) {
-    ancilla_type[k] = 0;
-    return;
+  uint8 *bombs = ZeldaAstOriginalCampaign() ? &g_ram[0xf342] : &link_item_bombs;
+  // Original AST $89:812E skips ammunition accounting during the bomb event.
+  if (!ZeldaAstOriginalCampaign() || !g_ram[0x1e08]) {
+    if (*bombs == 0) {
+      ancilla_type[k] = 0;
+      return;
+    }
+    if (--*bombs == 0)
+      Hud_RefreshIcon();
   }
-
-  if (--link_item_bombs == 0)
-    Hud_RefreshIcon();
 
   ancilla_R[k] = 0;
   ancilla_step[k] = 0;
@@ -5843,16 +5862,24 @@ void AncillaAdd_Bomb(uint8 a, uint8 y) {  // 89811f
   ancilla_arr3[k] = kBomb_Tab0[0];
 
   // These are not used directly by bombs, but used by door debris
-  ancilla_arr25[k] = 0;
-  ancilla_arr26[k] = 7;
+  if (ZeldaAstOriginalCampaign()) {
+    g_ram[0x3c2 + k] = 0;
+    g_ram[0x3c0 + k] = 7;
+  } else {
+    ancilla_arr25[k] = 0;
+    ancilla_arr26[k] = 7;
+  }
 
   ancilla_z[k] = 0;
   ancilla_timer[k] = 8;
   ancilla_dir[k] = link_direction_facing >> 1;
   ancilla_T[k] = 0;
-  ancilla_arr23[k] = 0;
-  ancilla_arr22[k] = 0;
-  if (Ancilla_CheckInitialTileCollision_Class2(k)) {
+  if (!ZeldaAstOriginalCampaign()) {
+    ancilla_arr23[k] = 0;
+    ancilla_arr22[k] = 0;
+  }
+  bool blocked = Ancilla_CheckInitialTileCollision_Class2(k);
+  if (blocked) {
     int j = link_direction_facing >> 1;
     Ancilla_SetXY(k, link_x_coord + kBomb_Place_X0[j], link_y_coord + kBomb_Place_Y0[j]);
   } else {
@@ -5883,7 +5910,7 @@ uint8 AncillaAdd_Boomerang(uint8 a, uint8 y) {  // 89820f
   ancilla_z[k] = 0;
   ancilla_L[k] = ancilla_numspr[k];
   flag_for_boomerang_in_place = 1;
-  int j = link_item_boomerang - 1;
+  int j = ZeldaAstOriginalCampaign() ? 1 : link_item_boomerang - 1;
   ancilla_G[k] = j;
   ancilla_step[k] = kBoomerang_Tab1[j];
   ancilla_arr3[k] = kBoomerang_Tab2[j];
@@ -5924,6 +5951,7 @@ uint8 AncillaAdd_Boomerang(uint8 a, uint8 y) {  // 89820f
       j = link_direction_facing >> 1;
   }
   s = Ancilla_CheckInitialTile_A(k);
+  if (ZeldaAstOriginalCampaign()) scratch_b = s;
   if (s < 0) {
     if (ancilla_aux_timer[k]) {
       Ancilla_SetXY(k, link_x_coord + kBoomerang_Tab9[j], link_y_coord + 8 + kBoomerang_Tab8[j]);
@@ -6634,7 +6662,9 @@ void AncillaAdd_SwordChargeSparkle(int k) {  // 899757
   ancilla_item_to_link[j] = 0;
   ancilla_timer[j] = 4;
 
-  uint8 rand = GetRandomNumber();
+  if (ZeldaAstOriginalCampaign() && ancilla_type[k] != 5) Die("Unsupported original AST non-boomerang charge sparkle RNG");
+  bool carry = g_ram[0x2b2] >= 4; // original CMP #4 preceding the event sparkle call
+  uint8 rand = ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber();
 
   uint8 z = ancilla_z[k];
   if (z >= 0xF8)
@@ -6651,7 +6681,11 @@ void AncillaAdd_SilverArrowSparkle(int kin) {  // 8997de
     ancilla_item_to_link[k] = 0;
     ancilla_timer[k] = 4;
     ancilla_floor[k] = link_is_on_lower_level;
-    int m = GetRandomNumber();
+    // Original MoveX leaves carry from the 24-bit signed fixed-point addition.
+    uint32 moved = ((uint32)Ancilla_GetX(kin) << 8) | ancilla_x_subpixel[kin];
+    uint32 delta = ((uint32)((int8)ancilla_x_vel[kin] * 16)) & 0xffffff;
+    bool carry = moved < delta;
+    int m = ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber();
     int j = ancilla_dir[kin] & 3;
     Ancilla_SetXY(k,
       Ancilla_GetX(kin) + kSilverArrowSparkle_X[j] + (m >> 4 & 7),
@@ -6964,11 +6998,13 @@ bool Ancilla_CheckInitialTileCollision_Class2(int k) {  // 899e44
   static const int16 kAncilla_InitialTileColl_X[9] = {8, 8, 8, 8, -1, 0, 17, 16, 0x4b8b}; // wtf
   int j = ancilla_dir[k] * 2;
   for (int n = 2; n >= 0; n--, j++) {
+    if (ZeldaAstOriginalCampaign()) scratch_b = n;
     Ancilla_SetXY(k, link_x_coord + kAncilla_InitialTileColl_X[j],
                      link_y_coord + kAncilla_InitialTileColl_Y[j]);
     if (Ancilla_CheckTileCollision_Class2(k))
       return true;
   }
+  if (ZeldaAstOriginalCampaign()) scratch_b = 0xff;
   return false;
 }
 
@@ -7242,6 +7278,7 @@ bool Bomb_CheckUndersideSpriteStatus(int k, Point16U *out_pt, uint8 *out_r10) { 
 }
 
 void Sprite_CreateDeflectedArrow(int k) {  // 9d8040
+  if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST deflected arrow sprite lifecycle");
   ancilla_type[k] = 0;
   SpriteSpawnInfo info;
   int j = Sprite_SpawnDynamically(k, 0x1b, &info);

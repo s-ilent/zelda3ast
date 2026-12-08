@@ -5533,6 +5533,7 @@ not_openable:
 
 void Bomb_CheckForDestructibles(uint16 x, uint16 y, uint8 r14) {  // 81d1f4
   if (ZeldaGetMainModule() != 7) {
+    if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST outdoor bomb destruction");
     Overworld_BombTiles32x32(x, y);
     return;
   }
@@ -5542,6 +5543,7 @@ void Bomb_CheckForDestructibles(uint16 x, uint16 y, uint8 r14) {  // 81d1f4
     a = dung_bg2_attr_table[k];
     if (a == 0x62) {
 handle_62:
+      if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST bombable floor");
       if (dungeon_room_index == 0x65)
         dung_savegame_state_bits |= 0x1000;
       Point16U pt;
@@ -5557,6 +5559,7 @@ handle_f0:
       a = door_type_and_slot[j] & 0xfe;
       if (a != kDoorType_BreakableWall && a != 0x2A && a != 0x2E)
         return;
+      if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST bombable wall debris");
       dung_cur_door_pos = k;
       door_debris_x[r14] = ((dung_door_tilemap_address[j] & 0x7e) << 2) + dung_loade_bgoffs_h_copy;
       door_debris_y[r14] = ((dung_door_tilemap_address[j] & 0x1f80) >> 4) + dung_loade_bgoffs_v_copy;

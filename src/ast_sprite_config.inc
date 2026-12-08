@@ -160,6 +160,8 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
     const uint8 *op = rom + AstRomOffset(0x86cac8);
     if (op[0] != 0xbd || AstRead16(op+1) != 0xca5f || op[3] != 0x91 || op[4] != 0x90) return false;
     memcpy(ast_sprites.buzzblob_chars, rom + AstRomOffset(0x86ca5f), sizeof(ast_sprites.buzzblob_chars));
+  }
+  if (!restored) {
     // Original secret spawn uses Y=secret code and five indexed tables.
     // The final random choice (23) aliases a zero item and never spawns.
     static const unsigned operands[] = {0x8296, 0x82a4, 0x82b9, 0x82aa, 0x82b0};
