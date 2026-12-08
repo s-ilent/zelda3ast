@@ -1874,7 +1874,7 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   // Original $86:D560 branches on X before loading Z into $04. Its
   // off-screen path uses the existing dispatcher scratch word instead.
   // Preserve the original off-screen coordinates for the audited actors.
-  if (ZeldaAstOriginalCampaign() && (sprite_type[k] == 0x6c || sprite_type[k] == 0x1d || sprite_type[k] == 0x0d) &&
+  if (ZeldaAstOriginalCampaign() && (sprite_type[k] == 0x6c || sprite_type[k] == 0x1d || sprite_type[k] == 0x0d || sprite_type[k] == 0x36) &&
       (uint16)(x + 0x40) >= 0x170)
     R2 = y - WORD(g_ram[4]);
   ret->flags = sprite_oam_flags[k] ^ sprite_obj_prio[k];
@@ -4103,6 +4103,62 @@ void Sprite_AstRunEventActor(int k) {
   sprite_graphics[k] = ast_sprites.event_actor_active_gfx;
   sprite_delay_main[k] = ast_sprites.event_actor_active_delay;
   AstEventActorBounds(k);
+}
+
+// Original weather NPC six-piece renderer ($9F:9E52 in episode 1).
+static void AstWeatherNpcDraw(int k) {
+  PrepOamCoordsRet info;
+  if (Sprite_PrepOamCoordOrDoubleRet(k, &info)) {
+    WORD(g_ram[4]) = info.flags << 8;
+    return;
+  }
+  WORD(g_ram[4]) = info.flags << 8;
+  Oam_AllocateDeferToPlayer(k);
+  unsigned g = sprite_graphics[k], dir = sprite_D[k];
+  if (g >= 8) Die("AST invalid weather NPC graphics index");
+  const uint8 *body=ast_sprites.weather_npc_body + g*8 + (dir ? 0 : 64);
+  const uint8 *extra=ast_sprites.weather_npc_extra + (dir ? 0 : 12);
+  const uint8 *accessory=ast_sprites.weather_npc_accessory + (dir ? 0 : 8) + (g<4 ? 4 : 0);
+  if (oam_cur_ptr < 0x800 || oam_cur_ptr > 0x9e8 || (oam_cur_ptr & 3) ||
+      oam_ext_cur_ptr < 0xa20 || oam_ext_cur_ptr > 0xa9a)
+    Die("AST invalid weather NPC OAM allocation");
+  OamEnt *oam=GetOamCurPtr();
+  for (unsigned i=0;i<6;i++) {
+    const uint8 *p=i<2 ? body+4*i : i<5 ? extra+4*(i-2) : accessory;
+    // Original writes overlapping words to OAM, then corrects X-high and
+    // offscreen Y in a separate shared routine.
+    oam[i].x=(uint8)(dungmap_var7+p[0]);
+    oam[i].y=(uint8)((dungmap_var7>>8)+p[1]);
+    oam[i].charnum=p[2];
+    oam[i].flags=(i>=2 && i<5) ? p[3]^info.flags : p[3]|info.flags;
+  }
+  uint8 *ext=g_ram+oam_ext_cur_ptr;
+  ext[0]=ext[1]=0; ext[2]=ext[3]=ext[4]=ext[5]=2;
+  // The original OAM correction leaves the last reconstructed X in $04.
+  // Subsequent off-screen actors consume this word.
+  WORD(g_ram[4])=Sprite_GetX(k)+(int8)(oam[5].x-(uint8)info.x);
+  Sprite_CorrectOamEntries(k,5,0xff);
+}
+void Sprite_AstRunWeatherNpc(int k) {
+  if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign() || sprite_type[k]!=0x36)
+    Die("AST weather NPC configuration unavailable");
+  // Original weather transition runs even when gameplay is paused.
+  unsigned ai=sprite_ai_state[k];
+  if (((ai==0 && g_ram[0x4db]==2) || (ai==4 && g_ram[0x4db]==1)) && main_module_index!=0x0a)
+    ai=++sprite_ai_state[k];
+  bool draw=player_is_indoors ? (ai==4 || ai==5) : (ai==0 || ai==1);
+  bool no_draw=player_is_indoors ? ai==0 : ai==4;
+  if (draw) AstWeatherNpcDraw(k);
+  else if (!no_draw) Die("AST weather NPC alternate draw not ported");
+  if (main_module_index==0x17) Die("AST weather NPC ending behavior not ported");
+  if (Sprite_ReturnIfInactive(k)) return;
+  if (no_draw) {
+    unsigned i=player_is_indoors!=0;
+    Sprite_SetX(k,ast_sprites.weather_npc_hidden_x[i]);
+    Sprite_SetY(k,ast_sprites.weather_npc_hidden_y[i]);
+    return;
+  }
+  Die("AST weather NPC active interaction not ported");
 }
 
 // One sample represents the low byte read after latching the H counter.

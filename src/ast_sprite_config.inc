@@ -8,6 +8,8 @@ static struct {
   uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
   uint8 event_actor_home[4], event_actor_mask[4], event_actor_location[32], event_actor_indoors[32];
   uint8 event_actor_prep_gfx, event_actor_active_gfx, event_actor_active_delay;
+  uint8 weather_npc_body[128], weather_npc_extra[24], weather_npc_accessory[16];
+  uint16 weather_npc_hidden_x[2], weather_npc_hidden_y[2];
   uint16 dungeon[144], overworld[3][80];
 } ast_sprites;
 static unsigned AstRead16(const uint8 *p) { return p[0] | p[1] << 8; }
@@ -102,6 +104,31 @@ static bool AstConfigureCustomActors(const uint8 *rom) {
   ast_sprites.event_actor_prep_gfx=rom[AstRomOffset(0x9f0000|AstRead16(p+0x88))];
   ast_sprites.event_actor_active_gfx=a[0xa4];
   ast_sprites.event_actor_active_delay=a[0xb2];
+  // Type $36 active wrapper uses a relocated, six-piece NPC draw. Validate
+  // the actual operands and copy the three packed OAM tables.
+  const uint8 *w=rom+AstRomOffset(0x86b576);
+  unsigned npc=AstRead24(w+1);
+  if (w[0]!=0x22 || w[4]!=0x60 || (npc>>16)!=0x9f ||
+      (npc&65535)<0x8000 || (npc&65535)>0xf500) return false;
+  w=rom+AstRomOffset(npc);
+  unsigned draw=0x9f0000|AstRead16(w+0x25);
+  if (w[0x24]!=0x20 || draw!=npc+0x242) return false;
+  const uint8 *d=rom+AstRomOffset(draw);
+  if (memcmp(d+3,"\x22\x9a\xea\x86\xbd\xc0\x0d",7) ||
+      d[0x43]!=0xbd || AstRead16(d+0x44)!=(draw&65535)-0xa8 ||
+      d[0x82]!=0xbd || AstRead16(d+0x83)!=(draw&65535)-0x28) return false;
+  memcpy(ast_sprites.weather_npc_body,d-0xa8,128);
+  memcpy(ast_sprites.weather_npc_extra,d-0x28,24);
+  memcpy(ast_sprites.weather_npc_accessory,d-0x10,16);
+  for (unsigned i=0;i<2;i++) {
+    const uint8 *p=w+(i?0x946:0x87);
+    if (p[20]!=0x60) return false;
+    static const uint8 dest[]={0x00,0x20,0x10,0x30};
+    for(unsigned j=0;j<4;j++)
+      if(p[j*5]!=0xa9 || p[j*5+2]!=0x9d || p[j*5+3]!=dest[j] || p[j*5+4]!=0x0d) return false;
+    ast_sprites.weather_npc_hidden_y[i]=p[1]|p[6]<<8;
+    ast_sprites.weather_npc_hidden_x[i]=p[11]|p[16]<<8;
+  }
   return true;
 }
 bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool restored) {

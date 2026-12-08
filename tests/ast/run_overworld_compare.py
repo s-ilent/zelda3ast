@@ -42,10 +42,10 @@ with tempfile.TemporaryDirectory() as tmp:
     objs=[]
     for i,unit in enumerate(units):
         obj=t/f'unit{i}.o';run(common+['-c',unit,'-o',str(obj)],cwd=src);objs.append(str(obj))
-    for name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','original_overworld_opening_probe','original_overworld_opening_chain_probe','original_overworld_iris_probe','original_overworld_walkout_probe','original_overworld_movement_probe','original_overworld_transition_probe','original_overworld_scroll_transition_probe','original_overworld_screen_transition_frames_probe','original_overworld_entrance_probe','original_overworld_reentry_probe','original_overworld_roundtrip_probe','original_overworld_actor_probe','original_overworld_extended_movement_probe','original_overworld_extended_transition_probe','original_overworld_apple_idle_probe','original_overworld_week4_probe','original_custom_actor_probe','compare_probe'):
+    for name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','original_overworld_opening_probe','original_overworld_opening_chain_probe','original_overworld_iris_probe','original_overworld_walkout_probe','original_overworld_movement_probe','original_overworld_transition_probe','original_overworld_scroll_transition_probe','original_overworld_screen_transition_frames_probe','original_overworld_entrance_probe','original_overworld_reentry_probe','original_overworld_roundtrip_probe','original_overworld_actor_probe','original_overworld_extended_movement_probe','original_overworld_extended_transition_probe','original_overworld_apple_idle_probe','original_overworld_week4_probe','original_custom_actor_probe','original_weather_npc_probe','compare_probe'):
         run(common+[str(here/(name+'.c'))]+objs+['-Wl,--gc-sections','-lm']+(['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_opening_probe','original_overworld_opening_chain_probe','original_overworld_iris_probe','original_overworld_walkout_probe','original_overworld_movement_probe','original_overworld_screen_transition_frames_probe','original_overworld_reentry_probe','original_overworld_roundtrip_probe','original_overworld_extended_movement_probe','original_overworld_extended_transition_probe','original_overworld_week4_probe') else [])+['-o',str(t/name)],cwd=src)
-    print('compiled twenty-three focused probes',flush=True)
-    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[];opening=[];opening_chain=[];iris=[];walkout=[];movement=[];movement_positions=[];transitions=[];entrance=[];scroll_transition=[];transition_frames=[];entrance_activation=[];reentry=[];roundtrip=[];indoor_positions=[];actors=[];extra_movement=[];extra_positions=[];extra_transition=[];apple_idle=[];week4_frames=[];week4_positions=[];custom_actors=[]
+    print('compiled twenty-four focused probes',flush=True)
+    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[];opening=[];opening_chain=[];iris=[];walkout=[];movement=[];movement_positions=[];transitions=[];entrance=[];scroll_transition=[];transition_frames=[];entrance_activation=[];reentry=[];roundtrip=[];indoor_positions=[];actors=[];extra_movement=[];extra_positions=[];extra_transition=[];apple_idle=[];week4_frames=[];week4_positions=[];custom_actors=[];weather_npc=[]
     prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
     opening_keys='week identity stage steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam module submodule'.split()
     move_keys='week identity frame queued_input applied_dpad previous_x previous_y x y previous_scroll_x previous_scroll_y scroll_x scroll_y stripe_request'.split()
@@ -88,6 +88,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assert len(ca)==4 and {x['stage']:int(x['cases']) for x in ca}==expected_ca
         assert all(int(x['week'])==w and int(x['steps'])>0 for x in ca)
         custom_actors.extend(ca)
+        r=run([str(t/'original_weather_npc_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
+        wn=[dict(zip(('week','stage','cases','steps'),x,strict=True)) for x in csv.reader(r.stdout.splitlines())]
+        assert len(wn)==2 and {x['stage']:int(x['cases']) for x in wn}=={'weather36':98304,'hidden36':8192}
+        assert all(int(x['week'])==w and int(x['steps'])>0 for x in wn)
+        weather_npc.extend(wn)
         r=run([str(t/'original_overworld_entrance_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=120)
         ea=list(csv.DictReader(r.stdout.splitlines()))
         expected_ea={'activate':22272,'terrain':300,'terrain_entrance':300,'door':96,'door_upload':32,'animation':816,'animation_upload':144}
@@ -272,6 +277,7 @@ with tempfile.TemporaryDirectory() as tmp:
     write_rows(out/'original-overworld-week4-frames.csv',week4_frames)
     write_rows(out/'original-overworld-week4-positions.csv',week4_positions)
     write_rows(out/'original-custom-actor-comparison.csv',custom_actors)
+    write_rows(out/'original-weather-npc-comparison.csv',weather_npc)
     control={r['test']:r['control_sha256'] for r in csv.DictReader((here/'ast81-regression.csv').open())}
     reg=[];env=dict(os.environ);env.pop('AST53_US_COMPARE',None);env.pop('AST61_FIXTURE',None);env.pop('AST53_DETAIL',None)
     def check(name,data):
@@ -291,4 +297,4 @@ with tempfile.TemporaryDirectory() as tmp:
             data=run([str(t/'compare_probe'),str(p),str(assets),'post-logo'],capture_output=True,env=e,timeout=90).stdout
             check(f'smoke-{w}-{f}.csv',data)
     write_rows(out/'ast83-regression.csv',reg)
-    print('all focused tests passed',len(rooms),len(routine),len(prefix),len(reg),len(maps),sum(int(x['cases']) for x in collision),len(scroll),len(opening),len(opening_chain),len(iris),len(walkout),len(movement),len(transitions),sum(int(x['cases']) for x in entrance),len(scroll_transition),len(transition_frames),len(entrance_activation),len(reentry),len(roundtrip),len(actors),len(extra_movement),len(extra_transition),len(apple_idle),len(week4_frames),sum(int(x['cases']) for x in custom_actors),flush=True)
+    print('all focused tests passed',len(rooms),len(routine),len(prefix),len(reg),len(maps),sum(int(x['cases']) for x in collision),len(scroll),len(opening),len(opening_chain),len(iris),len(walkout),len(movement),len(transitions),sum(int(x['cases']) for x in entrance),len(scroll_transition),len(transition_frames),len(entrance_activation),len(reentry),len(roundtrip),len(actors),len(extra_movement),len(extra_transition),len(apple_idle),len(week4_frames),sum(int(x['cases']) for x in custom_actors),sum(int(x['cases']) for x in weather_npc),flush=True)
