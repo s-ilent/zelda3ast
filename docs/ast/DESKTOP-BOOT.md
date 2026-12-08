@@ -99,3 +99,17 @@ use the real executable, but the interactive preview is not automated. SDL
 rendered pixels, HDMA effects, actual window/device initialization, timing and
 continuous SPC/PCM remain unverified. Run the actual desktop build and private
 combined gates before merging; do not advertise this draft as playable.
+
+ROM-free host adapter contract (GNU-compatible linker; mock phase API only):
+
+```sh
+cc -std=c11 -Wall -Wextra -Wno-unused-parameter -Werror \\
+  -ffunction-sections -fdata-sections -I. -iquote src \\
+  tests/ast/ast_host_frame_test.c src/ast_host.c \\
+  -Wl,--gc-sections -o /tmp/ast-host-frame-test
+/tmp/ast-host-frame-test
+```
+
+This checks all 4,096 ordinary controller bit patterns, opposite-direction
+filtering, wrong phases, seeded-runtime rejection and both failed phase calls.
+It is deliberately not a ROM comparison or SDL build.
