@@ -10,6 +10,8 @@ typedef struct AstReceiptTables {
   uint16_t address[kAstReceiptItems];
   uint8_t value[kAstReceiptItems], alternate[kAstReceiptItems];
   uint8_t x[kAstReceiptItems], y[kAstReceiptItems], size[kAstReceiptItems], pan[3];
+  uint8_t tablet_mask[9], graphics[kAstReceiptItems];
+  uint16_t dungeon_mask[14], tablet_progress[4][5];
 } AstReceiptTables;
 
 static inline unsigned AstReceiptWord(const uint8_t *p) {
@@ -38,9 +40,30 @@ static inline bool AstReceiptTables_Init(AstReceiptTables *out, const uint8_t *r
   unsigned y = AstReceiptWord(yo + 1), x = AstReceiptWord(xo + 1), sz = AstReceiptWord(so + 1), pan = AstReceiptWord(po + 1);
   if (y < 0x8000 || y > 0x10000 - kAstReceiptItems || x < 0x8000 || x > 0x10000 - kAstReceiptItems ||
       sz < 0x8000 || sz > 0x10000 - kAstReceiptItems || pan < 0x8000 || pan > 0xfffd) return false;
+  // Original tablet progress and dungeon-item bit masks, indexed by palace.
+  const uint8_t *tm = b9 + 0x6bc, *dm = b9 + 0x6e9;
+  if (tm[0] != 0xbf || tm[3] != 0x81 || dm[0] != 0xbd) return false;
+  unsigned tablet = AstReceiptWord(tm + 1), dungeon = AstReceiptWord(dm + 1);
+  if (tablet < 0x8000 || tablet > 0xfff7 || dungeon < 0x8000 || dungeon > 0xffe4) return false;
   AstReceiptTables t = {0};
+  for (unsigned i = 0; i < 9; ++i) t.tablet_mask[i] = rom[0x8000 + tablet - 0x8000 + i];
+  for (unsigned i = 0; i < 14; ++i) t.dungeon_mask[i] = AstReceiptWord(b9 + dungeon - 0x8000 + i * 2);
+  static const unsigned progress_ops[] = {0x9cf, 0x9d9, 0x9e0, 0x9e6, 0x9ed};
+  for (unsigned j = 0; j < 5; ++j) {
+    const uint8_t *op = b9 + progress_ops[j];
+    unsigned addr = AstReceiptWord(op + 1), stride = j ? 4 : 2;
+    if (op[0] != (j == 2 ? 0xbd : 0xbf) || (j != 2 && op[3] != 0x89) ||
+        addr < 0x8000 || addr > 0x10000 - (3 * stride + 2)) return false;
+    for (unsigned i = 0; i < 4; ++i) t.tablet_progress[i][j] = AstReceiptWord(b9 + addr - 0x8000 + i * stride);
+  }
   for (unsigned i = 0; i < 3; ++i) t.pan[i] = rom[13 * 0x8000 + pan - 0x8000 + i];
+  const uint8_t *go = b9 + 0x7a8;
+  unsigned gfx = AstReceiptWord(go + 1);
+  if (go[0] != 0xb9 || go[3] != 0x85 || go[4] != 0x72 ||
+      gfx < 0x8000 || gfx > 0x10000 - kAstReceiptItems) return false;
   for (unsigned i = 0; i < kAstReceiptItems; ++i) {
+    t.graphics[i] = b9[gfx - 0x8000 + i];
+    if (t.graphics[i] >= 57 && t.graphics[i] != 0xff) return false;
     t.address[i] = AstReceiptWord(b9 + addr - 0x8000 + 2 * i);
     t.value[i] = b9[value - 0x8000 + i];
     t.alternate[i] = b7[alt - 0x8000 + i];

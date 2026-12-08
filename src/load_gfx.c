@@ -435,6 +435,13 @@ bool ZeldaConfigureAstTilesets(const uint8 *rom, size_t size) {
   unsigned item_addr = item_op[1] | item_op[2]<<8;
   if (item_addr < 0x8000 || item_addr > 0x10000-sizeof(kDecodeAnimatedSpriteTile_Tab) ||
       memcmp(rom + AstGfxRomOffset(0x8e0000 | item_addr), kDecodeAnimatedSpriteTile_Tab, sizeof(kDecodeAnimatedSpriteTile_Tab))) return false;
+  // Original weapon expansion indexes the same offsets as the shared loader.
+  const uint8 *sw = rom + AstGfxRomOffset(0x8e8362), *sh = rom + AstGfxRomOffset(0x8e839f);
+  unsigned swa = sw[1] | sw[2]<<8, sha = sh[1] | sh[2]<<8;
+  if (sw[0] != 0x79 || sh[0] != 0x79 || swa < 0x8000 || sha < 0x8000 ||
+      swa > 0x10000-sizeof(kSwordTypeToGfxOffs) || sha > 0x10000-sizeof(kShieldTypeToGfxOffs) ||
+      memcmp(rom + AstGfxRomOffset(0x8e0000 | swa), kSwordTypeToGfxOffs, sizeof(kSwordTypeToGfxOffs)) ||
+      memcmp(rom + AstGfxRomOffset(0x8e0000 | sha), kShieldTypeToGfxOffs, sizeof(kShieldTypeToGfxOffs))) return false;
   ast_tilesets.ready = true;
   return true;
 }
@@ -609,6 +616,7 @@ void DecompressSwordGraphics() {  // 80d2c8
   const uint8 *src = &g_ram[0x14000] + kSwordTypeToGfxOffs[link_sword_type];
   Expand3To4High(&g_ram[0x9000 + 0], src, g_ram, 12);
   Expand3To4High(&g_ram[0x9000 + 0x180], src + 0x180, g_ram, 12);
+  if (ZeldaAstOriginalCampaign()) WORD(g_ram[0xbd]) = g_ram[0x92fe];
 }
 
 void DecompressShieldGraphics() {  // 80d308
@@ -617,6 +625,7 @@ void DecompressShieldGraphics() {  // 80d308
   const uint8 *src = &g_ram[0x14000] + kShieldTypeToGfxOffs[link_shield_type];
   Expand3To4High(&g_ram[0x9000 + 0x300], src, g_ram, 6);
   Expand3To4High(&g_ram[0x9000 + 0x3c0], src + 0x180, g_ram,6);
+  if (ZeldaAstOriginalCampaign()) WORD(g_ram[0xbd]) = g_ram[0x947e];
 }
 
 void DecompressAnimatedDungeonTiles(uint8 a) {  // 80d337
@@ -1923,10 +1932,8 @@ static void AstPaletteSpriteAux(void) {
   Palette_Load_Sp6L();
 }
 static void AstPaletteWeapons(void) {
-  Palette_LoadMultiple_Arbitrary(AstPaletteWords(0xcda2 + AstPaletteByte(0xe3bc + link_sword_type),3),0x1b2,2);
-  flag_update_cgram_in_nmi++;
-  Palette_LoadMultiple_Arbitrary(AstPaletteWords(0xcdba + AstPaletteByte(0xe3c9 + link_shield_type),4),0x1b8,3);
-  flag_update_cgram_in_nmi++;
+  Palette_Load_Sword();
+  Palette_Load_Shield();
 }
 static void AstPaletteSpriteEnvironment(void) {
   if (player_is_indoors) {
@@ -2292,12 +2299,22 @@ void Palette_Load_Sp6L() {  // 9bece4
 }
 
 void Palette_Load_Sword() {  // 9bed03
+  if (ZeldaAstOriginalCampaign()) {
+    Palette_LoadMultiple_Arbitrary(AstPaletteWords(0xcda2 + AstPaletteByte(0xe3bc + link_sword_type),3),0x1b2,2);
+    flag_update_cgram_in_nmi++;
+    return;
+  }
   const uint16 *src = kPalette_Sword + ((int8)link_sword_type > 0 ? link_sword_type - 1 : 0) * 3;  // wtf: zelda reads offset 0xff
   Palette_LoadMultiple_Arbitrary(src, kPal_Sword, 2);
   flag_update_cgram_in_nmi += 1;
 }
 
 void Palette_Load_Shield() {  // 9bed29
+  if (ZeldaAstOriginalCampaign()) {
+    Palette_LoadMultiple_Arbitrary(AstPaletteWords(0xcdba + AstPaletteByte(0xe3c9 + link_shield_type),4),0x1b8,3);
+    flag_update_cgram_in_nmi++;
+    return;
+  }
   const uint16 *src = kPalette_Shield + (link_shield_type ? link_shield_type - 1 : 0) * 4;
   Palette_LoadMultiple_Arbitrary(src, kPal_Shield, 3);
   flag_update_cgram_in_nmi += 1;
@@ -2336,6 +2353,12 @@ void Palette_Load_LinkArmorAndGloves() {  // 9bedf9
 }
 
 void Palette_UpdateGlovesColor() {  // 9bee1b
+  if (ZeldaAstOriginalCampaign()) {
+    if (link_item_gloves > 3) Die("Invalid AST glove palette");
+    if (link_item_gloves) main_palette_buffer[0xfd] = aux_palette_buffer[0xfd] = AstPaletteWord(0xe5ff + 2*(link_item_gloves-1));
+    flag_update_cgram_in_nmi++;
+    return;
+  }
   if (link_item_gloves)
     main_palette_buffer[0xfd] = aux_palette_buffer[0xfd] = kGlovesColor[link_item_gloves - 1];
   flag_update_cgram_in_nmi += 1;

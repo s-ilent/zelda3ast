@@ -1065,6 +1065,103 @@ bool ZeldaAstInitItemReceiptVisual(unsigned slot, uint16 chest) {
          AstReceiptInitVisual(&ast_receipt_tables, g_ram, slot, chest);
 }
 
+// Original $89:868A (or $8690 for the original score-exempt equipment
+// rooms) through $87A5. The initial ownership store and scoring precede it.
+// The caller must preserve the original long inventory pointer at $00-$02.
+bool ZeldaAstApplyReceiptEffects(uint8 item) {
+  if (!ZeldaAstOriginalCampaign() || !ast_receipt_ready || item >= kAstReceiptItems ||
+      WORD(g_ram[0]) != ast_receipt_tables.address[item] || g_ram[2] != 0x7e) return false;
+  uint8 *p = g_ram + ast_receipt_tables.address[item];
+  unsigned palace = BYTE(cur_palace_index_x2);
+  unsigned episode = WORD(g_ram[0x2b2]);
+  if (item == 0x37 && (palace / 2 >= countof(ast_receipt_tables.tablet_mask) || episode > 6 || (episode & 1))) return false;
+  if ((item == 0x25 || item == 0x32 || item == 0x33) && (palace & 1 || palace / 2 >= countof(ast_receipt_tables.dungeon_mask))) return false;
+  if (item == 0x1f) link_is_bunny = 0;
+  if (item == 0x4b || item == 0x1e) g_ram[0xf37b] |= item == 0x4b ? 4 : 2;
+  if (item == 0x1b || item == 0x1c) {
+    Palette_UpdateGlovesColor();
+    return true;
+  }
+  if (item == 0x37) {
+    *p |= ast_receipt_tables.tablet_mask[palace / 2];
+    overworld_map_state++;
+    // Original $89:89CA writes these five words before updating progress.
+    const uint16 *t = ast_receipt_tables.tablet_progress[episode / 2];
+    for (unsigned i = 0; i < 5; ++i) WORD(g_ram[0x1e62 + i * 2]) = t[i];
+    if (WORD(g_ram[0xf37c]) & t[3]) {
+      WORD(g_ram[0xf404]) = (WORD(g_ram[0xf404]) & t[1]) | t[0];
+      if (WORD(g_ram[0xf37c]) & t[4]) WORD(g_ram[0xf404]) &= t[2];
+    }
+  }
+  if (item == 0x22) {
+    if (!*p) *p = 1;
+    return true;
+  }
+  if (item == 0x25 || item == 0x32 || item == 0x33) {
+    WORD(*p) |= ast_receipt_tables.dungeon_mask[palace / 2];
+    return true;
+  }
+  if (item == 0x3e && (link_state_bits & 0x80)) link_picking_throw_state = 2;
+  if (item == 0x20) {
+    overworld_map_state++;
+    for (int i = 4; i >= 0; --i) {
+      if (ancilla_type[i] == 7 || ancilla_type[i] == 0x2c) {
+        ancilla_type[i] = 0;
+        link_state_bits = link_picking_throw_state = 0;
+      }
+    }
+    if (link_cape_mode) {
+      link_bunny_transform_timer = 32;
+      link_disable_sprite_damage = link_cape_mode = 0;
+      AncillaAdd_CapePoof(0x23, 4);
+      sound_effect_1 = 0x15 | Link_CalculateSfxPan();
+      return true;
+    }
+  }
+  if (item == 0x29 && g_ram[0xf347] != 2) {
+    *p = 1;
+    Hud_RefreshIcon();
+    return true;
+  }
+  unsigned amount = item == 0x24 ? 1 : item_receipt_method != 2 ?
+      item == 0x27 ? 1 : item == 0x28 ? 3 : item == 0x31 ? 10 : 0 : 0;
+  if (amount) {
+    *p += amount;
+    if (*p > 99) *p = 99;
+    Hud_RefreshIcon();
+    return true;
+  }
+  if (item == 0x17) {
+    *p = (*p + 1) & 3;
+    sound_effect_2 = 0x2d | Link_CalculateSfxPan();
+  }
+  ItemReceipt_GiveBottledItem(item);
+  return true;
+}
+
+// Original $89:87A5 through $87F2. The actual graphics and palette
+// loaders are shared; only selection and original event scratch differ.
+bool ZeldaAstPrepareReceiptGraphics(void) {
+  unsigned item = link_receiveitem_index;
+  if (!ZeldaAstOriginalCampaign() || !ast_receipt_ready || item >= kAstReceiptItems) return false;
+  uint8 gfx = ast_receipt_tables.graphics[item];
+  bool shield = gfx == 0x20 || gfx == 0x2d || gfx == 0x2e;
+  bool sword = item && (gfx == 6 || gfx == 0x18);
+  if ((shield && link_shield_type > 3) || (sword && link_sword_type > 4)) return false;
+  BYTE(scratch_0) = gfx;
+  if (shield) {
+    DecompressShieldGraphics();
+    Palette_Load_Shield();
+  }
+  DecodeAnimatedSpriteTile_variable(gfx == 0xff ? 0 : gfx);
+  if (sword) {
+    DecompressSwordGraphics();
+    Palette_Load_Sword();
+    if (BYTE(dungeon_room_index) < 0x60) WORD(g_ram[0x1e74]) = 0;
+  }
+  return true;
+}
+
 void ItemReceipt_GiveBottledItem(uint8 item) {  // 89893e
   static const uint8 kBottleList[7] = { 0x16, 0x2b, 0x2c, 0x2d, 0x3d, 0x3c, 0x48 };
   static const uint8 kPotionList[5] = { 0x2e, 0x2f, 0x30, 0xff, 0xe };
