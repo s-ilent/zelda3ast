@@ -10,6 +10,7 @@ static struct {
   uint16 ending_elder_x[3], ending_elder_y[3];
   uint16 ending_zelda_x[3], ending_zelda_y[3];
   uint8 ending_zelda_direction[4];
+  uint8 witch_stir[128], witch_body[24], witch_face[16];
 } ast_sprites;
 static unsigned AstRead16(const uint8 *p) { return p[0] | p[1] << 8; }
 static unsigned AstRead24(const uint8 *p) { return AstRead16(p) | p[2] << 16; }
@@ -144,6 +145,16 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
       if (d >= 4) return false;
       ast_sprites.ending_zelda_direction[i] = d;
     }
+    // Original $9F:9E52 uses three separate packed OAM tables.
+    static const unsigned witch_draw[] = {0x9f9e52, 0x9fa400, 0x9fab44, 0x9fa5f8};
+    const uint8 *draw = rom + AstRomOffset(witch_draw[week-1]) + 0x43;
+    if (draw[0] != 0xbd || draw[0x3f] != 0xbd || draw[0x7b] != 0xbd) return false;
+    unsigned stir = AstRead16(draw + 1), body = AstRead16(draw + 0x40), face = AstRead16(draw + 0x7c);
+    if (stir < 0x8000 || stir > 0xff80 || body < 0x8000 || body > 0xffe8 ||
+        face < 0x8000 || face > 0xfff0) return false;
+    memcpy(ast_sprites.witch_stir, rom + AstRomOffset(0x9f0000 | stir), 128);
+    memcpy(ast_sprites.witch_body, rom + AstRomOffset(0x9f0000 | body), 24);
+    memcpy(ast_sprites.witch_face, rom + AstRomOffset(0x9f0000 | face), 16);
   }
   memcpy(ast_sprites.bank9,b,32768);
   ast_sprites.week=week; ast_sprites.weather_hook=hook; ast_sprites.enabled=true;

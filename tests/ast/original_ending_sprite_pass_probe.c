@@ -14,13 +14,14 @@ uint8_t __wrap_cart_read(Cart *c, uint8_t b, uint16_t a) {
     return c->ram[(b - 0x10) * 0x1000 + a - 0x5000];
   return __real_cart_read(c, b, a);
 }
-static unsigned minsp, cases, variant, pose, tick;
+static unsigned minsp, cases, variant, pose, tick, witch_entry, witch_slot;
 static bool dialogue_scratch;
 static unsigned long long steps;
 static void Run(Snes *sn, unsigned entry, unsigned end, bool local) {
   Cpu *c = sn->cpu;
   c->k = c->db = entry >> 16; c->pc = entry; c->dp = 0; c->e = false;
   c->sp = local ? 0x1fd : 0x1ff; cpu_setFlags(c, 0x30); c->a = c->x = c->y = 0;
+  if(entry==witch_entry)c->x=witch_slot;
   if (local) WORD(sn->ram[0x1fe]) = 0x7fff;
   unsigned n = 0;
   while (!(c->k == (entry >> 16) && c->sp == 0x1ff &&
@@ -57,6 +58,8 @@ int main(int argc, char **argv) {
   assert(argc == 4); size_t os, as;
   uint8 *rom = ReadWholeFile(argv[1], &os), *assets = ReadWholeFile(argv[2], &as);
   unsigned week = atoi(argv[3]);
+  static const unsigned witch_entries[]={0x9f9e52,0x9fa400,0x9fab44,0x9fa5f8};
+  witch_entry=witch_entries[week-1];
   assert(ZeldaInstallAssetPack(assets, as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
   assert(Sprite_ConfigureAst(rom, os, week, false)); assert(ZeldaConfigureAstCampaign(rom, os, week));
   AstEndingPoseTables poses; assert(ZeldaAstExtractEndingPoseTables(rom, os, &poses));
@@ -156,6 +159,28 @@ int main(int argc, char **argv) {
     assert(Sprite_GetX(j)==0x70&&Sprite_GetY(j)==0x140);
   }
   printf("zelda movement sequences=16 frames=%u\n",cases-zelda_start);
+  // Original witch stirring renderer: all graphics, both orientations,
+  // floor/OAM order, and edge positions. Call the actual local RTS routine.
+  unsigned witch_start=cases;
+  for (unsigned dir=0;dir<4;dir++)for(unsigned g=0;g<8;g++)for(variant=0;variant<48;variant++) {
+    Init(sn,1,variant&1,variant%3,0,variant);
+    witch_slot=variant%16;
+    for(unsigned i=witch_slot+1;i<16;i++)sprite_state[i]=9;
+    int j=Sprite_AstSpawnScripted(0,0x36);assert(j==(int)witch_slot);
+    sprite_D[j]=dir;sprite_graphics[j]=g;sprite_floor[j]=(variant>>1)&1;
+    static const int dx[]={0x70,0,0xff,0x100,-1,-32,0x110,0x130};
+    static const int dy[]={0x78,0,0xff,-8,0xf0,0x100};
+    Sprite_SetX(j,BG2HOFS_copy2+dx[variant%8]);Sprite_SetY(j,BG2VOFS_copy2+dy[variant/8]);
+    cur_sprite_x=Sprite_GetX(j);cur_sprite_y=Sprite_GetY(j);
+    sprite_z[j]=variant%7;sprite_oam_flags[j]=variant&15;sprite_obj_prio[j]=0x20;
+    oam_cur_ptr=0x840;oam_ext_cur_ptr=0xa30;
+    oam_region_base[1]=0x80;oam_region_base[2]=0x100;
+    WORD(g_ram[4])=variant*0x101;
+    Seed(sn);assert(Sprite_AstDrawWitch(j));
+    // Reference local call requires sprite slot X, unlike the main wrapper.
+    Run(sn,witch_entry,0x8000,true);
+  }
+  printf("witch renderer cases=%u\n",cases-witch_start);
   // Unimplemented loader/terminal entries are rejected without mutation.
   Init(sn,1,0,0,0,0);submodule_index=4;Seed(sn);
   assert(!ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));assert(!memcmp(g_ram,sn->ram,0x20000));
