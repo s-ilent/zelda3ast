@@ -30,6 +30,10 @@ static const ReferenceRomProfile kAstReference = {
 };
 static const ReferenceRomProfile *g_reference = &kAlttpReference;
 static bool g_ast_compare_attached;
+static bool g_ast_host_matching;
+static unsigned g_ast_reference_week;
+static unsigned g_ast_host_matched_frames;
+static EmuAstCompareResult g_ast_host_last_result;
 static uint32 g_ast_stop_intro_pc, g_ast_intro_save_pc;
 static uint32 CpuAddress(Cpu *cpu) { return (uint32)cpu->k << 16 | cpu->pc; }
 static void SetCpuAddress(Cpu *cpu, uint32 addr) { cpu->k = addr >> 16; cpu->pc = addr; }
@@ -397,7 +401,20 @@ static void EmuSynchronizeWholeState() {
 
 void EmuRunFrameWithCompare(uint16 input_state, int run_what) {
   if (g_reference->full_nmi) {
-    if (EmuCompareAstFrame(input_state).status != kAstCompare_Equal) abort();
+    // Restored AST uses the same host callback as ALTTP, but retains its
+    // own exact snapshots and existing audited intro scratch policy.
+    if (!g_ast_host_matching || run_what != 1) abort();
+    g_ast_host_last_result = EmuCompareAstFrameWithIntroScratch(input_state);
+    if (g_ast_host_last_result.status != kAstCompare_Equal &&
+        g_ast_host_last_result.status != kAstCompare_IntroScratchOnly) {
+      fprintf(stderr, "AST_MATCH_FAIL,%u,%u,%06x", g_ast_host_matched_frames + 1,
+              g_ast_host_last_result.status, CpuAddress(g_cpu));
+      for (unsigned i = 0; i < 5; i++)
+        fprintf(stderr, ",%u,%08x", g_ast_host_last_result.count[i], g_ast_host_last_result.first[i]);
+      fputc('\n', stderr);
+      abort();
+    }
+    ++g_ast_host_matched_frames;
     return;
   }
   MakeSnapshot(&g_snapshot_before);
@@ -447,7 +464,7 @@ again_mine:
 // Only development attachment, never an automatic fallback or a way to hide
 // startup mismatches. Both sides start from one explicitly chosen boundary.
 bool EmuAttachAstComparison(void) {
-  if (!g_snes || !g_reference->full_nmi || g_ast_compare_attached ||
+  if (!g_snes || !g_reference->full_nmi || g_ast_compare_attached || g_ast_host_matching ||
       CpuAddress(g_cpu) != g_reference->wait || !g_snes->ram[0x12] ||
       !g_zenv.ram || !g_zenv.sram || !g_zenv.ppu || !g_zenv.dma ||
       !g_zenv.ast_mode || g_zenv.sram_size != g_reference->sram_size) return false;
@@ -541,6 +558,37 @@ static bool AstCompareIntroScratchOnly(const EmuAstCompareResult *r) {
   }
   return r->count[0] != 0;
 }
+
+// Start the host matcher at a common, already initialized fixture. Do not
+// seed, normalize, or copy either engine's state here. This deliberately
+// accepts only an exact initial snapshot, not the per-frame scratch policy.
+// The old explicit copied development seed remains a separate operation.
+bool EmuStartAstFrameMatching(void) {
+  if (!g_snes || g_reference != &kAstReference || g_ast_host_matching ||
+      !g_zenv.ast_mode || !g_ast_reference_week || ZeldaAstRestoredCampaignWeek() != g_ast_reference_week ||
+      !g_zenv.ram || !g_zenv.sram || !g_zenv.ppu || !g_zenv.dma ||
+      g_zenv.sram_size != g_reference->sram_size ||
+      g_zenv.ast_intro_presentation_pending || g_zenv.ast_intro_save_pending ||
+      CpuAddress(g_cpu) != g_reference->wait || g_cpu->sp != 0x1ff ||
+      !g_snes->ram[0x12]) return false;
+  EmuAstCompareResult result = {0};
+  MakeMySnapshot(&g_snapshot_mine);
+  MakeSnapshot(&g_snapshot_theirs);
+  if (!AstCompareSnapshots(&result)) return false;
+  g_ast_compare_attached = true;
+  g_zenv.ast_reference_seeded = true;
+  g_ast_host_matching = true;
+  g_ast_host_matched_frames = 0;
+  memset(&g_ast_host_last_result, 0, sizeof(g_ast_host_last_result));
+  // Deliberately no memory-sync or whole-state-sync callbacks. This is
+  // independent advancement, not ALTTP host patch/snapshot synchronization.
+  ZeldaAstResetInputRecording();
+  ZeldaSetupEmuCallbacks(NULL, &EmuRunFrameWithCompare, NULL);
+  return true;
+}
+
+unsigned EmuAstMatchedFrames(void) { return g_ast_host_matched_frames; }
+EmuAstCompareResult EmuAstLastMatchedFrame(void) { return g_ast_host_last_result; }
 
 static EmuAstCompareResult EmuCompareAstFrameImpl(uint16 input_state, bool allow_intro_scratch) {
   EmuAstCompareResult r = {0};
@@ -837,6 +885,7 @@ bool EmuInitializeAstReference(const uint8 *data, size_t size) {
   if (memcmp(data + save_off, "\xc2\x30\xaf\x16\x24\x70", 6) ||
       memcmp(data + save_off + 0xff, "\x5c\x00\x80\xa4", 4)) return false;
   g_reference = &kAstReference;
+  g_ast_reference_week = data[0x7fd2] - '0';
   g_snes = snes_init(g_emulated_ram);
   g_cpu = g_snes->cpu;
   g_snes->astReference = true;
@@ -844,6 +893,46 @@ bool EmuInitializeAstReference(const uint8 *data, size_t size) {
   cart_load(g_snes->cart, 1, (uint8 *)data, (int)size, g_reference->sram_size);
   snes_reset(g_snes, true);
   return true;
+}
+
+// Explicit reference-only counterpart to the bounded native logo steps.
+// Use the same CPU/DMA/APU loop as the existing matcher, stopping at
+// semantic poll boundaries rather than counting them as gameplay frames.
+bool EmuRunRestoredLogoReferenceStep(unsigned step, uint16 input_state) {
+  if (!g_snes || g_reference != &kAstReference || g_ast_host_matching ||
+      step >= 194) return false;
+  uint32 before = step == 0 ? 0xa88000 : step == 1 ? 0xa88117 : step == 2 ? 0xa88125 : 0xa88134;
+  uint32 after = step == 0 ? 0xa88117 : step == 1 ? 0xa88125 : step == 193 ? 0xa88138 : 0xa88134;
+  if (CpuAddress(g_cpu) != before || (step >= 2 && (g_cpu->x & 255) != step - 2)) return false;
+  g_snes->input1->currentState = input_state;
+  g_ast_stop_intro_pc = after;
+  bool ran = RunReferenceLoop(g_snes, true, false);
+  g_ast_stop_intro_pc = 0;
+  return ran && CpuAddress(g_cpu) == after && (step < 2 || (g_cpu->x & 255) == step - 1);
+}
+
+bool EmuRunRestoredTitleGraphicsReferenceStep(unsigned step) {
+  static const uint32 boundaries[] = {0xa88138, 0xc1f125, 0xc1f16b, 0xc1f190};
+  if (!g_snes || g_reference != &kAstReference || g_ast_host_matching ||
+      step >= 3 || CpuAddress(g_cpu) != boundaries[step]) return false;
+  g_snes->input1->currentState = 0;
+  g_ast_stop_intro_pc = boundaries[step + 1];
+  bool ran = RunReferenceLoop(g_snes, true, false);
+  g_ast_stop_intro_pc = 0;
+  return ran && CpuAddress(g_cpu) == boundaries[step + 1];
+}
+
+bool EmuRunRestoredSaveFadeReferenceStep(unsigned step, uint16 input_state) {
+  if (!g_snes || g_reference != &kAstReference || g_ast_host_matching ||
+      step >= 16) return false;
+  uint32 before = step == 0 ? 0xa48371 : step == 1 ? 0xa48382 : 0xa48394;
+  uint32 after = step == 0 ? 0xa48382 : step == 15 ? 0xa48398 : 0xa48394;
+  if (CpuAddress(g_cpu) != before || (step && (g_cpu->x & 255) != step - 1)) return false;
+  g_snes->input1->currentState = input_state;
+  g_ast_stop_intro_pc = after;
+  bool ran = RunReferenceLoop(g_snes, true, false);
+  g_ast_stop_intro_pc = 0;
+  return ran && CpuAddress(g_cpu) == after && (g_cpu->x & 255) == step;
 }
 
 bool EmuRunReferenceFrame(uint16 input_state, int run_what) {
@@ -874,11 +963,15 @@ bool EmuRunReferenceFrame(uint16 input_state, int run_what) {
 
 void EmuShutdownReference(void) {
   if (g_snes) {
-    if (!g_reference->full_nmi) ZeldaSetupEmuCallbacks(NULL, NULL, NULL);
-    else g_zenv.ast_reference_seeded = false;
+    if (g_ast_host_matching) ZeldaAstResetInputRecording();
+    if (!g_reference->full_nmi || g_ast_host_matching) ZeldaSetupEmuCallbacks(NULL, NULL, NULL);
+    if (g_reference->full_nmi) g_zenv.ast_reference_seeded = false;
     snes_free(g_snes);
   }
   g_ast_compare_attached = false;
+  g_ast_host_matching = false;
+  g_ast_reference_week = 0;
+  g_ast_host_matched_frames = 0;
   g_snes = NULL;
   g_cpu = NULL;
   g_reference = &kAlttpReference;

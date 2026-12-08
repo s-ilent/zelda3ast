@@ -10,6 +10,7 @@ from reference_control import execute as execute_reference
 from lifetime_audit import prepare as prepare_lifetime, parse as parse_lifetime, summarize as summarize_lifetime, validate_discard_code
 from perturbation_audit import prepare as prepare_perturbation, execute as execute_perturbation
 from restored_controls import execute as execute_restored
+from restored_matching import execute as execute_restored_matching
 from controller_replay import prepare as prepare_replay, execute as execute_replay
 from replay_scenarios import SCENARIOS, ROOM_EXIT
 from matching_control import instrument as instrument_matching, prepare_legacy_probe, install_recordings, execute as execute_matching
@@ -22,7 +23,7 @@ if not __debug__:
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('corpus',type=Path,nargs='?')
 parser.add_argument('results',type=Path,nargs='?')
-parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay','audits','matching'),default='full')
+parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay','audits','matching','restored-matching','restored-presentation','restored-title-pages'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
 parser.add_argument('--chapter',action='append',type=int,choices=range(1,14),help='select upstream reference chapter(s); matching suite')
@@ -149,7 +150,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with zipfile.ZipFile(corpus/'AST-PC-Corpus.zip') as z:
         us=z.read(next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc')))
         assert sha(us)==hashes['us'];report['validated_rom_sha256']['us']=sha(us);(src/'zelda3.sfc').write_bytes(us)
-        for w in (range(1,5) if args.suite not in ('base','reference','restored-controls','matching') else ()):
+        for w in (range(1,5) if args.suite not in ('base','reference','restored-controls','matching','restored-matching','restored-presentation','restored-title-pages') else ()):
             orig=z.read(next(n for n in z.namelist() if f'Dai-{w}-wa' in n and n.endswith('.bs')))
             supp=z.read(next(n for n in z.namelist() if f'(Week {w})' in n and n.endswith('.sfc')))
             assert sha(orig)==hashes[f'original_w{w}'] and sha(supp)==hashes[f'supplement_w{w}']
@@ -213,18 +214,29 @@ with tempfile.TemporaryDirectory() as tmp:
         results=execute_matching(t/'matching-candidate',t/'matching-upstream',src,base,assets,base_assets,chapters,args.matching_frames,args.chapter or list(range(1,14)),report,capture,save_report)
         report['counts']=dict(chapters=len(results),matched_frames=sum(r['frames'] for r in results),complete_chapters=sum(r['complete'] for r in results))
         report['status']='PASS';save_report();sys.exit(0)
-    names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','compare_probe'),
-           'base':('original_overworld_exit_probe','compare_probe'),
+    names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','compare_probe'),
+           'base':('original_overworld_exit_probe','original_overworld_collision_probe','compare_probe'),
            'restored-controls':('compare_probe',),
+           'restored-matching':('restored_matching_probe',),
+           'restored-presentation':('restored_presentation_probe',),
+           'restored-title-pages':('restored_title_pages_probe',),
            'lifetime':('original_overworld_properties_probe',),
            'perturbation':('original_overworld_properties_probe',),
            'replay':(scenario.probe,)}
     selected=names[args.suite] if args.suite in names else tuple(p.name for p in registered)
     for name in selected:
-        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else ['-I'+str(here),str(replay_probe)] if args.suite=='replay' else [str(legacy_probe if name=='compare_probe' else here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(list(scenario.link_flags) if args.suite=='replay' else REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
+        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else ['-I'+str(here),str(replay_probe)] if args.suite=='replay' else [str(legacy_probe if name=='compare_probe' else here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(list(scenario.link_flags) if args.suite=='replay' else REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else ['-Wl,--wrap=zelda_apu_write'] if name=='restored_presentation_probe' else ['-Wl,--wrap=cpu_runOpcode'] if name=='restored_title_pages_probe' else [])+['-o',str(t/name)],cwd=src)
     print('compiled',len(selected),'selected probes',flush=True)
     report['build_and_setup_seconds']=round(time.monotonic()-started,3)
     save_report()
+    if args.suite=='restored-title-pages':
+        from restored_title_pages import execute as execute_title_pages
+        report['counts']=execute_title_pages(t/'restored_title_pages_probe',t,assets,corpus,hashes,report,capture,save_report,out)
+        report['status']='PASS';save_report();sys.exit(0)
+    if args.suite=='restored-presentation':
+        from restored_presentation import execute as execute_presentation
+        report['counts']=execute_presentation(t/'restored_presentation_probe',t,assets,corpus,hashes,report,capture,save_report,out)
+        report['status']='PASS';save_report();sys.exit(0)
     if args.suite=='replay':
         results=execute_replay(t/scenario.probe,t,assets,out,report,capture,save_report,here,args.replay_from.resolve() if args.replay_from else None,scenario)
         passed=len(results)==len(scenario.weeks) and all(r['status']=='PASS' for r in results)
@@ -265,6 +277,11 @@ with tempfile.TemporaryDirectory() as tmp:
         if hud_summary:write_rows(out/'lifetime-hud-summary.csv',hud_summary)
         report['counts']=dict(frames=len(frame_rows),mismatch_observations=len(life),hud_returns=len(hud),boundary_snapshots=len(boundaries),discarded_high_byte_reads=len(discards),after_discard_access={a:sum(r['access']==a for r in discards) for a in 'RWU'})
         report['lifetime_by_stage']=stage;report['hud_by_caller']=hud_summary
+        report['status']='PASS';save_report();sys.exit(0)
+    if args.suite=='restored-matching':
+        rows=execute_restored_matching(t/'restored_matching_probe',t,assets,corpus,hashes,report,capture,save_report,out)
+        write_rows(out/'restored-matching-summary.csv',rows)
+        report['counts']=dict(fixtures=len(rows),matched_frames=sum(r['matched_frames'] for r in rows),negative_controls=2*len(rows),input_replay_frames=sum(r['input_replay_frames'] for r in rows))
         report['status']='PASS';save_report();sys.exit(0)
     if args.suite=='restored-controls':
         checks,rows=execute_restored(t/'compare_probe',t,assets,corpus,hashes,report,capture,save_report)
@@ -313,13 +330,40 @@ with tempfile.TemporaryDirectory() as tmp:
         report['status']='FAIL' if failures else 'PASS';save_report()
         print('historical suite',report['status'],total,'rows',passed,'cases passed',len(failures),'failed',flush=True)
         sys.exit(1 if failures else 0)
-    rooms=[];routine=[];prefix=[]
+    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[]
     prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
     for w in (range(5) if args.suite=='full' else (0,)):
         orig=t/f'original{w}.bs' if w else src/'zelda3.sfc'
         r=capture(f'overworld-exit-w{w}',[str(t/'original_overworld_exit_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=90)
         rows=read_csv(r.stdout);require_rows(rows,248 if w else 304,('wram_outside_stack','vram','cgram','oam'),f'overworld-exit-w{w}');validate_exit_identities(rows,w);routine.extend(rows)
+        label=f'overworld-collision-w{w}'
+        r=capture(label,[str(t/'original_overworld_collision_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=90)
+        cr=read_csv(r.stdout)
+        expected_collision={'fine':16384 if w else 15008,'coarse':4096 if w else 3824}
+        assert [(x['stage'],int(x['layout'])) for x in cr]==[(k,l) for l in range(2) for k in expected_collision],(label,'fixture sequence')
+        assert all(int(x['week'])==w and int(x['cases'])==expected_collision[x['stage']] and int(x['steps'])>0 for x in cr),(label,'case counts')
+        collision.extend(cr)
         if not w:continue
+        label=f'overworld-scroll-w{w}'
+        r=capture(label,[str(t/'original_overworld_scroll_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=120)
+        sr=read_csv(r.stdout)
+        expected_scroll={'scroll':4608,'scroll_upload':1600,'transition':2304,'transition_upload':2304,'chain_map':392,'chain_scroll':3136,'chain_scroll_upload':1664}
+        require_rows(sr,16008,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        assert {stage:sum(x['stage']==stage for x in sr) for stage in expected_scroll}==expected_scroll,(label,'stage counts')
+        assert all(int(x['week'])==w for x in sr),(label,'episode')
+        assert len({(x['screen'],x['stage'],x['fixture']) for x in sr})==len(sr),(label,'duplicate fixture')
+        scroll.extend(sr)
+        label=f'overworld-map-w{w}'
+        r=capture(label,[str(t/'original_overworld_map_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
+        mr=read_csv(r.stdout)
+        require_rows(mr,8082,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        expected=[(w,sc,f,stage) for all_ in (0,1) for sc in range(64) if not all_ or (sc<56 and sc%8!=7) for f in (0,1) for stage in (('four','tilemap','upload') if all_ else ('one',))]
+        expected += [(w,sc,f,'event') for sc in range(64) for f in range(2)]
+        expected += [(w,sc,f,stage) for sc in range(64) if sc<56 and sc%8!=7 for f in range(16) for stage in ('screen','screen_upload')]
+        expected += [(w,sc,f,stage) for sc in range(64) for f in range(6) for stage in (('overlay','overlay_upload','chain_screen','chain_upload') if sc<56 and sc%8!=7 else ('overlay','overlay_upload'))]
+        expected += [(w,sc,f*18+step,'spotlight') for sc in range(64) for f in range(4) for step in range(18)]
+        assert [(int(x['week']),int(x['screen']),int(x['fixture']),x['stage']) for x in mr]==expected,(label,'fixture sequence')
+        maps.extend(mr)
         r=capture(f'overworld-properties-w{w}',[str(t/'original_overworld_properties_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
         rows=read_csv(r.stdout)
         require_rows(rows,{1:4683,2:3920,3:3605,4:1515}[w],('wram_outside_scratch','sram','vram','cgram','oam'),f'overworld-properties-w{w}')
@@ -335,6 +379,9 @@ with tempfile.TemporaryDirectory() as tmp:
     write_rows(out/'original-overworld-exit-comparison.csv',routine)
     if args.suite=='full':
         write_rows(out/'original-room-exit-comparison.csv',rooms);write_rows(out/'original-overworld-properties-comparison.csv',prefix)
+        write_rows(out/'original-overworld-map-comparison.csv',maps)
+        write_rows(out/'original-overworld-scroll-comparison.csv',scroll)
+    write_rows(out/'original-overworld-collision-comparison.csv',collision)
     control={r['test']:r['control_sha256'] for r in csv.DictReader((here/'ast81-regression.csv').open())}
     reg=[];env=dict(os.environ);env.pop('AST53_US_COMPARE',None);env.pop('AST61_FIXTURE',None);env.pop('AST53_DETAIL',None)
     def check(name,data):
@@ -364,6 +411,6 @@ with tempfile.TemporaryDirectory() as tmp:
             data=capture(f'restored-w{w}-{f}',[str(t/'compare_probe'),str(p),str(assets),'post-logo'],capture_output=True,env=e,timeout=90).stdout
             check(f'smoke-{w}-{f}.csv',data)
     write_rows(out/'ast83-regression.csv',reg)
-    report['counts']=dict(room_frames=len(rooms),exit_cases=len(routine),property_cases=len(prefix),traces=len(reg))
+    report['counts']=dict(room_frames=len(rooms),exit_cases=len(routine),property_cases=len(prefix),traces=len(reg),map_cases=len(maps),collision_cases=sum(int(x['cases']) for x in collision),scroll_cases=len(scroll))
     report['status']='PASS';save_report()
-    print('selected tests passed',args.suite,len(rooms),len(routine),len(prefix),len(reg),flush=True)
+    print('selected tests passed',args.suite,len(rooms),len(routine),len(prefix),len(reg),len(maps),flush=True)

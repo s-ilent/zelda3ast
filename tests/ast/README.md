@@ -653,8 +653,8 @@ python3 tests/ast/run_release_verify.py <private-corpus> <private-results> --pri
 ```
 
 The default runs the mandatory full gate with fresh pristine controls,
-then all 13 upstream matching chapter prefixes. Both must pass before
-the release report can pass. Add `--complete-chapters` for entire upstream
+then all 13 upstream matching chapter prefixes, then the restored AST host
+matching suite. All three must pass before the release report can pass. Add `--complete-chapters` for entire upstream
 chapter recordings (much longer). Add `--extended` to subsequently execute
 the complete historical registry, reference emulator, restored controls,
 data audits and both replay scenarios. Lifetime, perturbation and mutation
@@ -675,3 +675,276 @@ supplemental PSRAM provenance and logical scheduling with A/C/D, then route
 supported original frames through the existing CPU infrastructure and
 native dispatcher. Preserve independent advancement and use original
 reference behavior, not restored executable convenience changes.
+
+## Restored AST host matching and upstream input codec (E12)
+
+Original Japanese SoundLink ROMs are authoritative for original AST;
+the corresponding restoration ROM is authoritative for restoration
+behavior. Restoration is a separate supported game version, not just
+supplemental data. ALTTP, original AST and restored AST share the native
+engine and verification infrastructure. Intentional version differences
+must not be normalized into each other.
+
+```sh
+python3 tests/ast/run_overworld_compare.py <private-corpus> <private-results> --suite restored-matching
+```
+
+This verifies the four pinned restored ROMs through ZeldaRunFrame and
+the existing EmuRunFrameWithCompare callback. EmuStartAstFrameMatching
+checks an exact common initial WRAM/SRAM/VRAM/CGRAM/OAM snapshot at the
+normal restored wait PC $80:8088 with empty stack, matching configured
+restoration week, and no pending presentation. It copies no game state,
+registers no emulator-memory or whole-state sync callback, and refuses
+repeat attachment during a host matching session. The reference and
+native execution paths advance separately. The existing restored intro
+scratch policy is unchanged; all other compared bytes must match. A
+partial presentation boundary or mismatch aborts the host matcher
+without incrementing its matched-frame counter or retrying.
+
+The legacy explicit EmuAttachAstComparison development seed is retained.
+For the two current test fixtures (one pre-logo frame, four post-logo
+frames), each fresh process first runs the restored reference to the
+selected fixture boundary and explicitly seeds the native fixture once.
+No copies/reattachment occur after matching starts. These are two
+separate bounded segments, not continuous native boot through the logo.
+The post-logo reference-only preparation is reported as such.
+
+AST host dispatch now avoids ALTTP-only APUI00/feature/bug-fix WRAM
+patches and polyhedral scheduling. A registered matching callback is
+never bypassed by ALTTP feature flags; unregistered AST execution follows
+the native frame path, subject to its existing startup guards.
+The existing StateRecorder input-command codec is reused directly by
+ZeldaAstGetInputRecording and ZeldaAstStartInputReplay. The input stream
+is copied as data, not interpreted as a game snapshot. Replay starts
+only from a caller-recreated fresh fixture; host memory-patch commands,
+malformed variable-length delays and events beyond the declared frame
+count are rejected. AST snapshot save slots remain unsupported and are
+explicitly rejected. No new persistent save-state format is introduced.
+
+Nonzero input exposed an omitted joypad-byte store in the restoration
+handler at $80:8459, independently checked in all four pinned restoration
+ROMs. The native NMI handler now writes $7E:0000/$0001 from its own
+controller input for configured restoration campaigns only. Original
+AST and ALTTP input paths are unchanged. The pinned restored ROM debug
+second-controller flag is zero; this does not implement debug controller
+behavior or all possible restoration revisions.
+
+Coverage: all four weeks, pre-logo 1 frame and post-logo 4 frames per
+week, twice with zero input, once recording nonzero input and once
+replaying it in a new process. Each frame invokes the actual shared
+matcher and checks the known scratch count and five regions; record/replay
+also compares per-frame native region digests and controller bytes.
+The probe tests initial mismatch rejection without copying the differing
+byte, three malformed input-stream cases, and two fail-closed negative
+controls per fixture: high WRAM corruption and the next unsupported
+presentation boundary ($A8:8000 or $A4:8371). All 16 negative controls
+must abort at the expected matcher PC/status; the preceding matched
+frames are still required. The runner records eight unique fixtures,
+20 zero-input matched frames and 20 nonzero-input replay frames, with
+repeat/record runs additional. No expanded comparison masks.
+The release command runs this suite as its third required stage.
+
+The API is bounded restoration matching, not independent cold startup,
+full restoration gameplay, pixel/audio/timing parity or original
+broadcast attachment. Track D owns independent reset/presentation
+integration, Track C owns broadcast/audio; review shared host and NMI
+changes with them before integration.
+
+## Bounded native restoration presentation (E13)
+
+```sh
+python3 tests/ast/run_overworld_compare.py <private-corpus> <private-results> --suite restored-presentation --jobs 4
+```
+
+The restoration's first logo ($A8:8000–8138) and save-screen fade
+($A4:8371–8398) now have native presentation-step implementations.
+The first logo extracts its tile, map and palette blocks from the
+validated restoration ROM, writes them using the existing PPU interface,
+reveals at brightness 15, and holds for 192 completed beam-poll pairs.
+The save-screen fade issues the original $0B audio-port command and
+advances brightness from 0 to 15. Common mode-1 setup is shared with the
+existing save-screen preparation. ROM code signatures validate the
+specific restoration paths; original AST configuration is unchanged.
+The functions reject wrong profiles, wrong pending presentation state,
+and attempts to advance beyond their supported boundary.
+
+The reference-only step helpers reuse the shared CPU/DMA/APU execution
+loop, stop at explicit semantic PCs and verify the original loop count.
+They cannot advance during an attached host matching session. The native
+presentation steps do not run game logic, NMI, clock ticks or reference
+instructions. They are not yet scheduled by the ordinary host dispatcher;
+that integration and physical timing remain to be implemented. The
+existing host matcher still fails closed on an unsupported presentation.
+
+Eight separate fixtures cover all four restored episodes. Each uses a
+single explicit initial attachment, then the existing comparator through
+the relevant pre-presentation frame(s) and partial entry boundary. No
+reference output is copied afterward. The save-fade fixture separately
+uses reference-only title preparation before its initial attachment;
+it is not a continuation of the first-logo fixture. 776 logo checkpoints
+(4 x 194) and 64 fade checkpoints (4 x 16) compare exact VRAM, CGRAM,
+OAM and SRAM, display brightness/blanking, PPU access state, screen
+enables and active layer state. Native WRAM remains unchanged in both
+segments; reference WRAM changes only at six stack offsets $01F7–01FC
+during logo setup, and remains unchanged during save fade. The raw WRAM
+differences are retained: logo 10 (8 stack), save fade 23 (8 stack)
+for week 1 or 26 (10 stack) in weeks 2–4. Save fade inherits a BG3
+tile-base difference (native $7000, reference $0000) from earlier
+save-screen setup; both inactive BG3/BG4 bases must remain unchanged,
+not be treated as newly equal. The actual native audio call is observed
+through a link wrapper and the reference APU input byte is checked;
+this is command parity, not audio synthesis parity.
+
+These 840 checkpoints are bounded presentation comparisons, not matched
+gameplay frames, independent boot, rendered-pixel parity or physical
+display timing. No existing matcher masks were changed. The remaining
+title sequence starts at $C1:F000 after the first logo; the save menu
+begins after $A4:8398. Both remain unsupported. The default three-stage
+release gate remains unchanged and passes; this new suite is optional
+until continuous presentation dispatch is supported.
+
+## Restoration title graphics continuation (E14)
+
+The existing restored-presentation suite now continues directly from
+the final first-logo poll at $A8:8138 to the title routine at $C1:F000,
+without another attachment. Three native steps reset and configure the
+PPU for mode 3 ($C1:F125), upload the $C1:E100 tilemap (3072 bytes) and
+$C1:EA00 palette (512 bytes; $C1:F16B), then upload the $C0:8000 graphics
+block (32768 bytes; $C1:F190). Data is extracted from the selected
+restoration ROM after operand-signature checks. The PPU implementation
+handles VRAM wrap at the map's $8000 word address. No new renderer,
+emulator or embedded asset data is introduced.
+
+All four episodes pass exact VRAM/CGRAM/OAM/SRAM comparison, the existing
+PPU field checks and additional object, window, mosaic, mode-7 matrix and
+color-math field checks. Native WRAM is unchanged; the reference's changes
+relative to the end of the logo are confined to its stack. The ten existing
+raw differences (eight stack bytes) remain at every title checkpoint.
+No existing matcher masks are changed. New tests reject premature title
+steps, extra calls, missing or reordered title checkpoints and altered
+raw difference counts or forced-blank state. Eight fixtures now produce
+852 checkpoints (12 new title graphics checkpoints). These are still
+bounded presentation steps, not matched logical gameplay frames or a
+claim about physical display timing.
+
+The next boundary is the title SPC upload ($C1:F190 onward). Its call
+to $80:8971 loads the encoded bank at $9B:8000 (12759 bytes); the later
+alternate path calls $80:895F for $9A:9EFC (13378 bytes). Both encoded
+streams were independently found byte-identical across the four original
+SoundLink and four restored ROMs. This is an opportunity to reuse Track C's
+shared SPC bank implementation, not evidence of audio parity. The title
+audio, display reveal, input-dependent progression, further presentation
+and save-screen entry remain unported in this continuation. The separate
+save-fade fixture still uses the previously documented reference-only
+preparation. Ordinary host scheduling and original reset integration
+remain outstanding. The presentation suite is optional and the three-stage
+release gate is unchanged.
+
+## First two interactive restoration title pages (E15)
+
+```sh
+python3 tests/ast/run_overworld_compare.py <private-corpus> <private-results> --suite restored-title-pages --jobs 4
+```
+
+The first two Mode 3 title pages ($C1:F000 and $C3:F000) share
+native graphics setup, map/palette and 32 KiB upload, a further
+24 KiB upload at the live VRAM pointer, reveal 1..15, up to 48
+controller polls, fade 15..1, and skip/timeout progression. The
+original mask $F0F0 maps to $0F0F in ZeldaRunFrame's input bitfield.
+Directions do not skip; an accepted button on poll 48 takes
+precedence over timeout. Native code owns the two-byte skip flag at
+$7F:FFF0 and clears it after the common bank reload. ROM-derived
+graphics are extracted only from the selected restoration ROM.
+A second timeout is an unsupported third-page boundary. No host
+scheduler or additional pages are implemented here.
+
+The probe starts from the same explicit intro fixture as E14 and
+executes the native first logo before both pages, with no further
+state attachment. It observes real reference opcode entries using
+the existing CPU/reference frame loop. Each fixture uses independent
+host input, checking the reference auto-read bits. The 16 policies
+per episode cover early skip, timeout then skip, held direction,
+last-poll skip, and each individual controller bit. At 7,544 title
+checkpoints (88 pages, 1,464 polls) it compares VRAM, CGRAM, OAM,
+SRAM, tested PPU fields and the native skip flag. Native WRAM outside
+that flag is unchanged; raw WRAM differences (10..17) are reported,
+not normalized or asserted equal. The probe stops at $A8:8690 before
+executing the next intro opcode.
+
+**Audio boundary:** the two SPC transfers execute on the reference
+side only. The native AfterAudio APIs require a caller to complete
+the common SPC transfer; the test invokes them at explicit reference
+completion boundaries solely to compare graphics and input semantics.
+There are 128 such reference-only checkpoints. Native audio commands,
+transfer timing and associated WRAM changes are not implemented or
+verified. This is not a continuous fully matched native startup, nor
+physical display timing or additional matched gameplay frames. Normal
+host dispatch must still stop rather than silently skip these boundaries.
+Reuse Track C's common audio bank implementation.
+
+The integrated probe passed all 64 cases, and its Python execute
+and ordered checkpoint validator passed a fresh repeat, with eight
+new ROM-free unit tests. A native-only widened input mask ($0F0F to
+$0FFF) was rejected by actual flag comparison on the first direction
+poll. The recovered AST83 mandatory underlying gate (with E11 strict
+ALTTP callback instrumentation) passed all 13,723 frames, 1,296 exits,
+28 prefixes and ten regression traces; the four CSVs equal E14
+byte-for-byte. The local E14 engine was reconstructed from the
+pinned upstream and AST83 patch archive, then the five E14 source
+blobs were recovered and checked against Git. The current complete
+release wrapper and its fresh pristine/chapter controls were not
+rerun in E15; the newly registered common CLI entry point has not
+been executed end-to-end. Re-run those on the actual combined
+checkout before integration.
+
+## Integrated AST84 map construction
+
+The mandatory full gate now also compiles the original_overworld_map_probe
+and runs all 422 ordered map-construction, tilemap and VRAM upload cases per
+episode (1,688 total). The base suite remains ALTTP-only. Release verification
+requires map_cases=1688 alongside the previous counts. All prior comparisons,
+strict matching callbacks and control traces are retained. This is isolated
+map construction, not continuous overworld dispatch. See
+[AST84 notes](../../docs/ast/AST84-NOTES.md) for the reference boundaries and
+fixture scope.
+
+## Integrated AST85 world loading
+
+The mandatory full gate expands the AST84 map probe from 422 to 2,562
+ordered cases per original episode (10,248 total): 8,560 new screen,
+ambient-overlay and upload/chain cases, with the original 1,688 retained.
+The release validator requires map_cases=10248. See
+[AST85 notes](../../docs/ast/AST85-NOTES.md). The previously described
+AST84 count is historical. No comparison exclusions or ALTTP coverage
+are changed.
+
+## Integrated AST86 event overlays and spotlight
+
+The mandatory map gate now requires 8,082 ordered stage records per
+original episode, 32,328 total (22,080 new). The original AST84 and AST85
+cases are retained. The release verifier requires map_cases=32328;
+earlier counts are historical. See [AST86 notes](../../docs/ast/AST86-NOTES.md).
+No changes to existing masks or ALTTP coverage.
+
+## Integrated AST87 passive collision attributes
+
+The full gate now also checks 201,504 passive fine/coarse collision lookups
+in the original four episodes and US ALTTP (40,960 per original, 37,664 US).
+The base suite retains the US collision cases; the full release validator
+requires collision_cases=201504 in addition to map_cases=32328 and all
+prior counts. Fixture order, episode, operation, layout and case counts
+are checked; the probe compares the actual accumulator, WRAM outside its
+two-byte lookup temporary, and unchanged SRAM/PPU memory. This is passive
+collision lookup verification, not continuous overworld movement.
+See [AST87 notes](../../docs/ast/AST87-NOTES.md).
+
+## Integrated AST88 incremental overworld scrolling
+
+The full mandatory gate also requires 64,032 stripe construction and
+upload comparisons (16,008 per original episode). The validator checks
+stage counts, episode identity, unique stage/screen/fixture records,
+and all existing comparison fields. Prior map and collision suites
+remain mandatory, with map_cases=32328 and collision_cases=201504;
+the release validator additionally requires scroll_cases=64032.
+See [AST88 notes](../../docs/ast/AST88-NOTES.md).
+These are routine/chain tests, not player-driven full-frame parity.

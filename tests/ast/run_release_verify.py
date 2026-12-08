@@ -11,7 +11,8 @@ import time
 def stages(extended=False, complete=False):
     # Always fail closed on the primary gates before running diagnostics.
     result = [('full', 'full', ()),
-              ('matching', 'matching', ('--matching-frames', '0' if complete else '600'))]
+              ('matching', 'matching', ('--matching-frames', '0' if complete else '600')),
+              ('restored-matching', 'restored-matching', ())]
     if extended:
         result.extend([('historical', 'historical', ()), ('reference', 'reference', ()),
                        ('restored-controls', 'restored-controls', ()), ('audits', 'audits', ()),
@@ -26,7 +27,7 @@ def validate_report(report, suite, expected_source=None):
     if expected_source is not None and suite != 'audits' and report.get('source_files_sha256') != expected_source:
         raise ValueError('Source changed between verification stages: ' + suite)
     if suite == 'full':
-        if not report.get('mandatory_gate') or report.get('counts') != dict(room_frames=13723, exit_cases=1296, property_cases=28, traces=10):
+        if not report.get('mandatory_gate') or report.get('counts') != dict(room_frames=13723, exit_cases=1296, property_cases=28, traces=10, map_cases=32328, collision_cases=201504, scroll_cases=64032):
             raise ValueError('Incomplete mandatory gate')
         if len(report.get('pristine_upstream', {}).get('traces', [])) != 2:
             raise ValueError('Missing pristine upstream control traces')
@@ -36,6 +37,17 @@ def validate_report(report, suite, expected_source=None):
         rows = report.get('matching_results', [])
         if [r.get('chapter') for r in rows] != list(range(1, 14)) or any(r.get('status') != 'PASS' or r.get('frames', 0) <= 0 for r in rows):
             raise ValueError('Incomplete upstream chapter matching coverage')
+    if suite == 'restored-matching':
+        rows = report.get('restored_matching_results', [])
+        expected = [(week,segment) for week in range(1,5) for segment in ('pre-logo','post-logo')]
+        if [(r.get('week'),r.get('segment')) for r in rows] != expected:
+            raise ValueError('Incomplete restored matching fixtures')
+        for row in rows:
+            frames = 4 if row['segment']=='post-logo' else 1
+            if row.get('status') != 'PASS' or row.get('matched_frames') != frames or row.get('input_replay_frames') != frames or any(row.get(fault) != 'REJECTED' for fault in ('corrupt','boundary')):
+                raise ValueError('Incomplete restored matching coverage')
+        if report.get('counts') != dict(fixtures=8, matched_frames=20, negative_controls=16, input_replay_frames=20):
+            raise ValueError('Incorrect restored matching counts')
 
 
 def main():

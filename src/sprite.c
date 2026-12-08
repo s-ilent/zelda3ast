@@ -4324,6 +4324,39 @@ int Sprite_SpawnDynamicallyEx(int k, uint8 what, SpriteSpawnInfo *info, int j) {
   return j;
 }
 
+// Shared original scripted allocator, also used by broadcast actor cues.
+int Sprite_AstSpawnScripted(unsigned source_slot, uint8 what) {
+  assert(ast_sprites.enabled && source_slot <= 24);
+  SpriteSpawnInfo info;
+  int j = Sprite_SpawnDynamically(source_slot, what, &info);
+  if (j < 0) return j;
+  g_ram[0] = info.r0_x; g_ram[1] = info.r0_x >> 8;
+  g_ram[2] = info.r2_y; g_ram[3] = info.r2_y >> 8;
+  g_ram[4] = info.r4_z;
+  g_ram[5] = info.r5_overlord_x; g_ram[6] = info.r5_overlord_x >> 8;
+  g_ram[7] = info.r7_overlord_y; g_ram[8] = info.r7_overlord_y >> 8;
+  return j;
+}
+
+// Original broadcast fairy allocator passes the event slot in X, rather
+// than a live sprite index. Use the common original scripted allocator
+// for WRAM aliases and scratch, then apply the caller's fairy properties.
+int Sprite_AstSpawnBroadcastFairy(unsigned event_slot) {
+  assert(ast_sprites.enabled && event_slot == 24);
+  int j = Sprite_AstSpawnScripted(event_slot, 0xe3);
+  if (j < 0) return j;
+  sprite_floor[j] = link_is_on_lower_level;
+  Sprite_SetX(j, BG2HOFS_copy2 + 0x80);
+  Sprite_SetY(j, BG2VOFS_copy2 + 0x40);
+  sprite_D[j] = 0;
+  // $85:A958 is the original poof routine, not fairy actor preparation.
+  // Original additionally clears the allocated garnish's floor byte.
+  int k = GarnishAllocForce();
+  Sprite_SpawnPoofGarnish(j);
+  garnish_floor[k] = 0;
+  return j;
+}
+
 void SpriteFall_Draw(int k, PrepOamCoordsRet *info) {  // 9dffc5
   static const uint8 kSpriteFall_Char[8] = {0x83, 0x83, 0x83, 0x80, 0x80, 0x80, 0xb7, 0xb7};
   OamEnt *oam = GetOamCurPtr();
