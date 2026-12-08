@@ -50,7 +50,8 @@ int main(int argc, char **argv) {
   assert(argc==5 || (argc==6 && !strcmp(argv[5],"roundtrip")));
   bool roundtrip=argc==6;
 #else
-  assert(argc==5);
+  assert(argc==5 || (argc==6 && !strcmp(argv[5],"extended")));
+  bool extended=argc==6;
 #endif
   size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
   unsigned week=atoi(argv[3]); assert(os==0x100000 && week>=1 && week<=4);
@@ -234,6 +235,34 @@ int main(int argc, char **argv) {
       if(!lf)assert(!flag_which_music_type && !ref_ram[0x136] && !memcmp(g_zenv.player->ram+0x36d0,sn->apu->ram+0x36d0,45) && !memcmp(sn->apu->ram+0x36d0,orig+0xd1efd+4,45));
     }
     assert(ZeldaGetMainModule()==16);
+#ifndef AST95_REENTRY
+    if (extended && week==4) {
+      for(unsigned f=0;f<154;f++) {
+        assert(f<18?ZeldaGetMainModule()==16:ZeldaGetMainModule()==9 && submodule_index==(f<36?9:f<72?10:0));
+        unsigned lf=f+3;
+        uint16 input=lf<76?0:lf<96?0x0020:lf<116?0x0080:lf<136?0x0010:lf<156?0x0040:0;
+        uint16 prevx=link_x_coord,prevy=link_y_coord,prevsx=BG2HOFS_copy2,prevsy=BG2VOFS_copy2;
+        uint8 applied=joypad1H_last&15;
+      c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      uint16 reversed=0;for(int b=0;b<12;b++)if(input&(1<<b))reversed|=1<<(15-b);
+      sn->portAutoRead[0]=reversed; unsigned fs=0;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      uint8 stripe=ref_ram[0x17]==3;
+      c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+      ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      ZeldaRunFrameInternal(input,1);
+        if(!CheckOpening(sn,minsp,week,id,f<18?"iris4":f<36?"door4":f<72?"walk4":"movement4",fs))return 1;
+        if(f>=72) fprintf(stderr,"OW_MOVE,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+          week,id,f-72,input,applied,prevx,prevy,link_x_coord,link_y_coord,prevsx,prevsy,BG2HOFS_copy2,BG2VOFS_copy2,stripe);
+      }
+      assert(ZeldaGetMainModule()==9 && !submodule_index);
+    }
+#endif
     if (week <= 2) {
       for (unsigned f=0;f<34;f++) {
         if (f<18) assert(ZeldaGetMainModule()==16);
@@ -321,7 +350,7 @@ int main(int argc, char **argv) {
 
 #endif
 #ifndef AST95_REENTRY
-      for(unsigned f=0;f<(week==1?162:124);f++) {
+      for(unsigned f=0;f<(week==1||extended?162:124);f++) {
         assert(ZeldaGetMainModule()==9 && !submodule_index);
         unsigned lf=f+37;
         uint16 input=lf<38?0:lf<58?0x0020:lf<78?0x0080:lf<98?0x0010:lf<118?0x0040:
@@ -363,7 +392,7 @@ int main(int argc, char **argv) {
         OverworldHandleTransitions();
         if(!CheckOpening(sn,minsp,week,id,"edge",ss))return 1;
         assert(submodule_index==1&&overworld_screen_index==0x16);
-        for(unsigned n=0;n<18;n++) {
+        for(unsigned n=0;n<(extended?23:18);n++) {
       c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
       sn->portAutoRead[0]=0; unsigned fs=0;
       while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {

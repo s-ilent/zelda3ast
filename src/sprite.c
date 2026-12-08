@@ -1870,7 +1870,7 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   R0 = x;
   R2 = y - sprite_z[k];
   // Original $86:D560 branches on X before loading Z into DP $04.
-  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c && (uint16)(x + 0x40) >= 0x170)
+  if (ZeldaAstOriginalCampaign() && (sprite_type[k] == 0x6c || sprite_type[k] == 0x1d || sprite_type[k] == 0x0d) && (uint16)(x + 0x40) >= 0x170)
     R2 = y - WORD(g_ram[4]);
   ret->flags = sprite_oam_flags[k] ^ sprite_obj_prio[k];
   ret->r4 = 0;
@@ -4018,6 +4018,10 @@ void Sprite_KillSelf(int k) {  // 89f1f8
 }
 
 bool Sprite_IsAstConfigured(void) { return ast_sprites.enabled; }
+const uint8 *Sprite_GetAstBuzzblobChars(void) {
+  if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign()) Die("AST Buzzblob tile data unavailable");
+  return ast_sprites.buzzblob_chars;
+}
 
 // One sample represents the low byte read after latching the H counter.
 void Sprite_SetAstCounterSource(uint8 (*sample)(void *), void *context) {

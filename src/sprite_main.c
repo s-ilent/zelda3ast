@@ -6615,9 +6615,17 @@ bool ZeldaAstRunOpeningElder(int k) {
   assert(ZeldaAstOriginalCampaign() && sprite_type[k] == 0x16 && sprite_state[k] == 9);
   unsigned state = sprite_subtype2[k];
   if (state >= 22 || sprite_graphics[k] + sprite_C[k] >= 12) return false;
-  if (main_module_index != 0x17) sprite_graphics[k] = frame_counter >> 5 & 1;
+  if (main_module_index == 0x17) {
+    // The original ending draws first, then dispatches state $14 at
+    // $85:E819, which publishes the standing animation for the next call.
+    if (state != 20) return false;
+    ZeldaAstDrawOpeningElder(k);
+    sprite_graphics[k] = frame_counter >> 5 & 1;
+    return true;
+  }
+  sprite_graphics[k] = frame_counter >> 5 & 1;
   ZeldaAstDrawOpeningElder(k);
-  if (main_module_index == 0x17 || Sprite_ReturnIfInactive(k)) return true;
+  if (Sprite_ReturnIfInactive(k)) return true;
   Sprite_BehaveAsBarrier(k);
   switch (state) {
   case 0: case 4: case 9: case 14: {
@@ -8515,8 +8523,10 @@ static bool AstRunOpeningActorCe(int k) {
 }
 
 static bool AstRunOpeningActor73(int k) {
-  // State 9, normal standing animation and advice in the starting room.
-  if (sprite_ai_state[k] != 9 || (sprite_D[k] & 0xfc) != 8) return false;
+  // Original state 8 ($85:FEFF) is the standing draw-only state.
+  // State 9 shares the animation but additionally handles conversation.
+  unsigned state = sprite_ai_state[k];
+  if ((state != 8 && state != 9) || (sprite_D[k] & 0xfc) != 8) return false;
   static const DrawMultipleData tiles[16] = {
     {0,-8,0x0e2c,2}, {0,0,0x0e2e,2},
     {0,-8,0x0e2c,2}, {0,0,0x4e2e,2},
@@ -8532,7 +8542,7 @@ static bool AstRunOpeningActor73(int k) {
   PrepOamCoordsRet info;
   Sprite_DrawMultiplePlayerDeferred(k, &tiles[((sprite_D[k] & 3) * 2 + sprite_graphics[k]) * 2], 2, &info);
   SpriteDraw_Shadow(k, &info);
-  if (!Sprite_ReturnIfInactive(k)) {
+  if (state == 9 && !Sprite_ReturnIfInactive(k)) {
     Sprite_BehaveAsBarrier(k);
     Sprite_ShowSolicitedMessage(k, (g_ram[0xf0b5] & 8) ? 0x139 : 0x138);
   }
@@ -8540,6 +8550,18 @@ static bool AstRunOpeningActor73(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xac) {
+    Sprite_AC_Apple(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x0d) {
+    Sprite_0D_Buzzblob(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x1d) {
+    Sprite_1D_FluteQuest(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c) {
     Sprite_6C_MirrorPortal(k);
     return;
@@ -11631,11 +11653,12 @@ void Sprite_1D_FluteQuest(int k) {  // 86c2e5
   Sprite_PrepOamCoord(k, &info);
   if (Sprite_ReturnIfInactive(k))
     return;
+  uint8 flute = ZeldaAstOriginalCampaign() ? g_ram[0xf344] : link_item_flute;
   if (BYTE(overworld_screen_index) == 0x18) {
-    if (link_item_flute == 3)
+    if (flute == 3)
       sprite_state[k] = 0;
   } else {
-    if (link_item_flute & 2)
+    if (flute & 2)
       sprite_state[k] = 0;
   }
 }
@@ -12462,11 +12485,13 @@ void Sprite_0D_Buzzblob(int k) {  // 86d89a
   static const uint8 kBuzzBlob_ObjPrio[4] = {10, 2, 8, 2};
   if (sprite_delay_aux1[k])
     sprite_obj_prio[k] = sprite_obj_prio[k] & 0xf1 | kBuzzBlob_ObjPrio[sprite_delay_aux1[k] >> 1 & 3];
+  if (ZeldaAstOriginalCampaign() && sprite_head_dir[k]) Die("AST Cukeman interaction not ported");
   Sprite_Cukeman(k);
   BuzzBlob_Draw(k);
   sprite_graphics[k] = kBuzzBlob_Gfx[sprite_subtype2[k] >> 3 & 3] + (sprite_delay_aux1[k] ? 3 : 0);
   if (Sprite_ReturnIfInactive(k))
     return;
+  if (ZeldaAstOriginalCampaign()) Die("AST active Buzzblob AI not ported");
   if (Sprite_ReturnIfRecoiling(k))
     return;
   sprite_subtype2[k]++;
@@ -12501,9 +12526,11 @@ void BuzzBlob_Draw(int k) {  // 86d953
     return;
   OamEnt *oam = GetOamCurPtr();
   int g = sprite_graphics[k];
+  if (ZeldaAstOriginalCampaign() && (unsigned)g >= 6) Die("AST invalid Buzzblob graphics index");
+  const uint8 *chars = ZeldaAstOriginalCampaign() ? Sprite_GetAstBuzzblobChars() : kBuzzBlob_DrawChar;
   for (int i = 2; i >= 0; i--, oam++) {
     SetOamHelper0(oam, info.x + kBuzzBlob_DrawX[i], info.y + kBuzzBlob_DrawY[i],
-                  kBuzzBlob_DrawChar[g * 3 + i],
+                  chars[g * 3 + i],
                   kBuzzBlob_DrawFlags[g * 3 + i] | info.flags, kBuzzBlob_DrawExt[i]);
     if (oam->charnum == 0)
       oam->y = 240;
@@ -25679,10 +25706,12 @@ void SpriteDraw_ShopItem(int k) {  // 9ef4ce
 
 void Sprite_AC_Apple(int k) {  // 9ef515
   if (sprite_ai_state[k]) {
+    if (ZeldaAstOriginalCampaign()) Die("AST moving apple interaction not ported");
     Sprite_Apple(k);
     return;
   }
   if (sprite_E[k] == 0) {
+    if (ZeldaAstOriginalCampaign()) Die("AST apple spawn not ported");
     sprite_state[k] = 0;
     int n = (GetRandomNumber() & 3) + 2;
     do {
