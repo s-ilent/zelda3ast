@@ -7,6 +7,8 @@ import subprocess
 import sys
 import time
 
+from verify_gate_report import COUNTS, REQUIRED_CASES
+
 
 def stages(extended=False, complete=False):
     # Always fail closed on the primary gates before running diagnostics.
@@ -27,10 +29,25 @@ def validate_report(report, suite, expected_source=None):
     if expected_source is not None and suite != 'audits' and report.get('source_files_sha256') != expected_source:
         raise ValueError('Source changed between verification stages: ' + suite)
     if suite == 'full':
-        if not report.get('mandatory_gate') or report.get('counts') != dict(room_frames=13723, exit_cases=1296, property_cases=28, traces=10, map_cases=32328, collision_cases=201504, scroll_cases=64032):
+        if report.get('mandatory_gate') is not True or report.get('counts') != COUNTS:
             raise ValueError('Incomplete mandatory gate')
-        if len(report.get('pristine_upstream', {}).get('traces', [])) != 2:
+        cases = report.get('cases', [])
+        pristine_names = {'us-native.raw', 'us-diff.raw'}
+        required = REQUIRED_CASES | {'pristine-' + name for name in pristine_names}
+        labels = [row.get('test') for row in cases]
+        if len(labels) != len(required) or set(labels) != required or any(
+                row.get('status') != 'EXECUTED' or row.get('returncode') != 0 for row in cases):
+            raise ValueError('Incomplete mandatory or pristine executions')
+        traces = report.get('pristine_upstream', {}).get('traces', [])
+        if len(traces) != len(pristine_names) or {row.get('test') for row in traces} != pristine_names:
             raise ValueError('Missing pristine upstream control traces')
+        for row in traces:
+            digest = row.get('upstream_sha256')
+            if (row.get('status') != 'PASS' or not isinstance(digest, str)
+                    or len(digest) != 64 or any(c not in '0123456789abcdef' for c in digest)
+                    or digest != row.get('candidate_sha256') or digest != row.get('retained_sha256')
+                    or 'first_difference' not in row or row['first_difference'] is not None):
+                raise ValueError('Pristine upstream control trace mismatch')
         if not report.get('source_files_sha256'):
             raise ValueError('Missing source fingerprint')
     if suite == 'matching':
