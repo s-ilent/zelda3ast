@@ -2916,3 +2916,30 @@ bool ZeldaAstEndingRunTimedBody(const AstEndingTables *tables, const AstBroadcas
   default: return AstBroadcast_EndingApplyActorCue(tables, action);
   }
 }
+
+// Original $9C:CADE postamble, after the submodule body has returned.
+// Use the common sprite pass, including its existing unsupported-actor guards.
+bool ZeldaAstEndingRunPostamble(void) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17 || !Sprite_IsAstConfigured()) return false;
+  if (g_ram[0x1e86] != 0x0a) {
+    Sprite_Main();
+    LinkOam_Main();
+  }
+  return true;
+}
+
+// Original $9C:CAD6 dispatcher for completed native submodule bodies.
+// Scene loading and terminal host handoff require separate consumers.
+bool ZeldaAstEndingRunLocalFrame(const AstEndingTables *tables, const AstEndingPoseTables *poses, const AstBroadcastIo *io) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17 || !Sprite_IsAstConfigured()) return false;
+  bool ok;
+  switch (submodule_index) {
+  case 0x2a: case 0x2c:
+    ok = ZeldaAstEndingPoseStep(poses); break;
+  case 8: case 0x10: case 0x18: case 0x20: case 0x2e: case 0x34: case 0x3c: case 0x44:
+    ok = ZeldaAstEndingRunTimedBody(tables, io); break;
+  default:
+    ok = AstBroadcast_EndingTransitionStep(); break;
+  }
+  return ok && ZeldaAstEndingRunPostamble();
+}
