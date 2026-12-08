@@ -948,3 +948,14 @@ remain mandatory, with map_cases=32328 and collision_cases=201504;
 the release validator additionally requires scroll_cases=64032.
 See [AST88 notes](../../docs/ast/AST88-NOTES.md).
 These are routine/chain tests, not player-driven full-frame parity.
+
+## Check evidence against a merge candidate (Track E)
+
+After committing the candidate and running the mandatory full gate, check the private results against the exact candidate commit:
+
+```sh
+python3 tests/ast/verify_gate_report.py /path/to/private/results --candidate HEAD
+python3 -m unittest discover -s tests/ast -p test_verify_gate_report.py
+```
+
+The checker reads Git blobs from the specified commit, not the index or the working tree. It rejects stale or dirty-input fingerprints, incomplete or focused runs, wrong ROM manifests, reduced case counts, missing strict matching metadata, and altered raw compatibility traces. It intentionally fails closed if the full gate contract changes; update the checker and its tests alongside such changes. Results stay private. This is a consistency check, not an attestation, a fresh differential run, or permission to merge without the mandatory gate. It does not replay or independently validate every differential comparison row.
