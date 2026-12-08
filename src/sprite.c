@@ -4023,6 +4023,82 @@ const uint8 *Sprite_GetAstBuzzblobChars(void) {
   return ast_sprites.buzzblob_chars;
 }
 
+// Original $11 location event. The wire module and episode selector are
+// intentional original identities, not the translated native module number.
+static unsigned AstEventActorEpisode(void) {
+  unsigned episode = g_ram[0x2b2];
+  if ((episode & 1) || episode >= 8) Die("AST invalid event actor episode");
+  return episode >> 1;
+}
+static unsigned AstEventActorLocation(unsigned episode, unsigned event) {
+  if (!event || event > 7) Die("AST invalid event actor location selector");
+  g_ram[0] = event - 1;
+  return episode * 8 + event - 1;
+}
+static void AstEventActorBounds(int k) {
+  uint16 x = Sprite_GetX(k), y = Sprite_GetY(k);
+  WORD(g_ram[0x1e76]) = x - 16;
+  WORD(g_ram[0x1e78]) = y;
+  WORD(g_ram[0x1e7a]) = x + 16;
+  WORD(g_ram[0x1e7c]) = y;
+}
+void Sprite_AstPrepareCustomActor(int k) {
+  if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign()) Die("AST custom actor configuration unavailable");
+  if (sprite_type[k] == 0x36) {
+    // Original weather-dependent NPC initializer; not ALTTP Witch prep.
+    sprite_ignore_projectile[k]++;
+    sprite_ai_state[k] = g_ram[0x4db] == 2 ? 4 : 0;
+    if (!player_is_indoors) Sprite_SetY(k, Sprite_GetY(k) - 8);
+    sprite_D[k] = player_is_indoors ? 3 : 1;
+    return;
+  }
+  if (sprite_type[k] != 0x11) Die("AST unknown custom actor initializer");
+  unsigned episode = AstEventActorEpisode();
+  sprite_ignore_projectile[k]++;
+  sprite_C[k] = ast_sprites.event_actor_mask[episode];
+  if (BYTE(overworld_screen_index) == ast_sprites.event_actor_home[episode]) {
+    if (g_ram[0xf2d6] & sprite_C[k]) sprite_ai_state[k] = 8;
+    else sprite_state[k] = 0;
+    return;
+  }
+  unsigned event = g_ram[0xf2e5] >> 5;
+  if (!event) return;
+  unsigned location = AstEventActorLocation(episode, event);
+  bool inside = ast_sprites.event_actor_indoors[location];
+  if ((inside && (!player_is_indoors || main_module_index == 5)) ||
+      (!inside && main_module_index == 3) ||
+      (inside ? BYTE(dungeon_room_index) : BYTE(overworld_screen_index)) != ast_sprites.event_actor_location[location]) {
+    sprite_state[k] = 0;
+    return;
+  }
+  if (g_ram[0xf2de] & sprite_C[k]) sprite_ai_state[k] = 7;
+  else if (g_ram[0xf2db] & sprite_C[k]) {
+    sprite_ai_state[k] = 3;
+    sprite_graphics[k] = ast_sprites.event_actor_prep_gfx;
+    sprite_delay_main[k] = 4;
+    AstEventActorBounds(k);
+  }
+}
+void Sprite_AstRunEventActor(int k) {
+  if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign() || sprite_type[k] != 0x11)
+    Die("AST event actor configuration unavailable");
+  if (sprite_ai_state[k] != 0) Die("AST animated event actor state not ported");
+  WORD(g_ram[0x1e6c]) = Sprite_GetX(k);
+  WORD(g_ram[0x1e6e]) = Sprite_GetY(k);
+  if (!(g_ram[0xf2db] & sprite_C[k])) return;
+  unsigned location = AstEventActorLocation(AstEventActorEpisode(), g_ram[0xf2e5] >> 5);
+  if ((ast_sprites.event_actor_indoors[location] ? BYTE(dungeon_room_index) : BYTE(overworld_screen_index)) !=
+      ast_sprites.event_actor_location[location]) {
+    sprite_state[k] = 0;
+    return;
+  }
+  sprite_ai_state[k]++;
+  sprite_subtype2[k] = 0;
+  sprite_graphics[k] = ast_sprites.event_actor_active_gfx;
+  sprite_delay_main[k] = ast_sprites.event_actor_active_delay;
+  AstEventActorBounds(k);
+}
+
 // One sample represents the low byte read after latching the H counter.
 void Sprite_SetAstCounterSource(uint8 (*sample)(void *), void *context) {
   ast_sprites.counter_sample = sample;
