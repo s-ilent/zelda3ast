@@ -5,7 +5,7 @@ static struct {
   bool weather_hook;
   uint8 (*counter_sample)(void *);
   void *counter_context;
-  uint8 props[8][243], bank9[32768], damage[0x800];
+  uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
   uint16 dungeon[144], overworld[3][80];
   uint16 ending_elder_x[3], ending_elder_y[3];
   uint16 ending_zelda_x[3], ending_zelda_y[3];
@@ -155,6 +155,10 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
     memcpy(ast_sprites.witch_stir, rom + AstRomOffset(0x9f0000 | stir), 128);
     memcpy(ast_sprites.witch_body, rom + AstRomOffset(0x9f0000 | body), 24);
     memcpy(ast_sprites.witch_face, rom + AstRomOffset(0x9f0000 | face), 16);
+    // Original Buzzblob draw reads its tile table via $86:CAC8.
+    const uint8 *op = rom + AstRomOffset(0x86cac8);
+    if (op[0] != 0xbd || AstRead16(op+1) != 0xca5f || op[3] != 0x91 || op[4] != 0x90) return false;
+    memcpy(ast_sprites.buzzblob_chars, rom + AstRomOffset(0x86ca5f), sizeof(ast_sprites.buzzblob_chars));
   }
   memcpy(ast_sprites.bank9,b,32768);
   ast_sprites.week=week; ast_sprites.weather_hook=hook; ast_sprites.enabled=true;

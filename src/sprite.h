@@ -79,6 +79,7 @@ uint8 Sprite_GetInitBumpDamage(unsigned type);
 bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool restored);
 void Sprite_ClearAstConfig(void);
 bool Sprite_IsAstConfigured(void);
+const uint8 *Sprite_GetAstBuzzblobChars(void);
 void Sprite_LoadAstDamageData(void);
 void Sprite_SetAstCounterSource(uint8 (*sample)(void *), void *context);
 bool Sprite_AstHasCounterSource(void);

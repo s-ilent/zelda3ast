@@ -2,15 +2,17 @@
 from verification_integrity import read_csv, validate_room_identities
 from full_gate_cases import ROOM_PROPERTY_FIELDS
 
-PROBES = ["original_overworld_loading_reconcile_probe","original_overworld_transition_probe","original_overworld_scroll_transition_probe","original_overworld_entrance_probe","original_overworld_reentry_reconcile_probe"]
+PROBES = ["original_overworld_loading_reconcile_probe","original_overworld_transition_probe","original_overworld_scroll_transition_probe","original_overworld_entrance_probe","original_overworld_reentry_reconcile_probe","original_overworld_actor_probe"]
 WRAPPED = ('original_overworld_loading_reconcile_probe','original_overworld_reentry_reconcile_probe')
-COUNTS = dict(loading_frames=84,iris_frames=252,walkout_frames=224,movement_frames=2002,transition_cases=38432,entrance_lookups=34372,scroll_transition_cases=153228,screen_transition_frames=126,screen_transition_edges=7,entrance_activation_cases=95840,reentry_frames=378,dungeon_entrance_prefixes=14,dungeon_roundtrip_frames=714,indoor_movement_frames=448)
+COUNTS = dict(loading_frames=84,iris_frames=252,walkout_frames=224,movement_frames=2002,transition_cases=38432,entrance_lookups=34372,scroll_transition_cases=153228,screen_transition_frames=126,screen_transition_edges=7,entrance_activation_cases=95840,reentry_frames=378,dungeon_entrance_prefixes=14,dungeon_roundtrip_frames=714,indoor_movement_frames=448,actor_cases=49088,extended_movement_frames=266,extended_transition_frames=35,week4_outdoor_frames=1078)
 REQUIRED_CASES = ({f'overworld-{kind}-w{w}' for kind in ('loading','transition','scroll-transition','entrance-activation') for w in range(1,5)}
                   | {f'overworld-reentry-w{w}' for w in (1,2)}
-                  | {f'overworld-roundtrip-w{w}' for w in (1,2)})
+                  | {f'overworld-roundtrip-w{w}' for w in (1,2)}
+                  | {f'overworld-actor-w{w}' for w in range(1,5)}
+                  | {f'overworld-extended-w{w}' for w in (1,2,4)})
 
 def execute(t,assets,out,capture,require_rows,write_rows):
-    load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[];scroll_transition=[];transition_frames=[];entrance_activation=[];reentry=[];roundtrips=[];inside=[]
+    load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[];scroll_transition=[];transition_frames=[];entrance_activation=[];reentry=[];roundtrips=[];inside=[];actors=[];extended_frames=[];extended_positions=[]
     for w in range(1,5):
         orig=t/f'original{w}.bs'
         label=f'overworld-loading-w{w}'
@@ -91,6 +93,38 @@ def execute(t,assets,out,capture,require_rows,write_rows):
         assert all(int(x['week'])==w and int(x['steps'])>0 for x in ea)
         assert f'TERRAIN_ACTIVATIONS,{w},'+str({1:60,2:70,3:74,4:75}[w]) in r.stderr.splitlines()
         entrance_activation.extend(ea)
+        label=f'overworld-actor-w{w}'
+        r=capture(label,[str(t/'original_overworld_actor_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=120)
+        ar=read_csv(r.stdout)
+        require_rows(ar,12272,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        expected=[(stage,k,f) for stage,start in [('flute',0),('buzzblob_draw',0),('apple_idle',1)] for k in range(16) for f in range(start,256)]
+        assert [(x['stage'],int(x['screen']),int(x['fixture'])) for x in ar]==expected
+        assert all(int(x['week'])==w and int(x['steps'])>0 for x in ar)
+        actors.extend(ar)
+        if w in (1,2,4):
+            label=f'overworld-extended-w{w}'
+            r=capture(label,[str(t/'original_overworld_loading_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc'),'extended'],capture_output=True,text=True,timeout=480)
+            assert read_csv(r.stdout)==prior
+            xc=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
+            require_rows(xc,{1:1561,2:1393,4:1099}[w],ROOM_PROPERTY_FIELDS,label)
+            xm=[dict(zip(mk,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_MOVE,')]
+            assert [(int(x['week']),int(x['identity']),int(x['frame'])) for x in xm]==[(w,i,f) for i in range(1,8) for f in range(82 if w==4 else 162)]
+            assert all(int(x['stripe']) in (0,1) for x in xm)
+            for i in range(1,8):
+                baseline=[x for x in chain if int(x['identity'])==i]
+                candidate=[x for x in xc if int(x['identity'])==i]
+                assert candidate[:len(baseline)]==baseline
+                extra=candidate[len(baseline):]
+                expected_extra={1:[('transition',9,6)]*5,2:[('movement',9,0)]*38,4:[('iris4',16,1)]*17+[('iris4',9,9)]+[('door4',9,9)]*17+[('door4',9,10)]+[('walk4',9,10)]*35+[('walk4',9,0)]+[('movement4',9,0)]*82}[w]
+                assert [(x['stage'],int(x['module']),int(x['submodule'])) for x in extra]==expected_extra
+                assert all(int(x['steps'])>0 for x in extra)
+                extended_frames.extend(extra)
+                mi=[x for x in xm if int(x['identity'])==i]
+                old=[x for x in mp if int(x['identity'])==i]
+                assert mi[:len(old)]==old
+                assert all((a['x'],a['y'],a['scroll_x'],a['scroll_y'])==(b['prev_x'],b['prev_y'],b['prev_scroll_x'],b['prev_scroll_y']) for a,b in zip(mi,mi[1:]))
+                assert {1,2,4,8}<={int(x['applied']) for x in mi}
+                extended_positions.extend(mi[len(old):])
         if w<=2:
             label=f'overworld-reentry-w{w}'
             r=capture(label,[str(t/'original_overworld_reentry_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
@@ -136,6 +170,9 @@ def execute(t,assets,out,capture,require_rows,write_rows):
     write_rows(out/'original-overworld-reentry-frames.csv',reentry)
     write_rows(out/'original-overworld-dungeon-roundtrip.csv',roundtrips)
     write_rows(out/'original-overworld-dungeon-movement.csv',inside)
-    actual=dict(loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups),scroll_transition_cases=len(scroll_transition),screen_transition_frames=sum(x['stage']=='transition' for x in transition_frames),screen_transition_edges=sum(x['stage']=='edge' for x in transition_frames),entrance_activation_cases=len(entrance_activation),reentry_frames=sum(x['stage']!='dungeon_entrance' for x in reentry),dungeon_entrance_prefixes=sum(x['stage']=='dungeon_entrance' for x in reentry),dungeon_roundtrip_frames=len(roundtrips),indoor_movement_frames=len(inside))
+    write_rows(out/'original-overworld-actor-comparison.csv',actors)
+    write_rows(out/'original-overworld-extended-frames.csv',extended_frames)
+    write_rows(out/'original-overworld-extended-positions.csv',extended_positions)
+    actual=dict(loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups),scroll_transition_cases=len(scroll_transition),screen_transition_frames=sum(x['stage']=='transition' for x in transition_frames),screen_transition_edges=sum(x['stage']=='edge' for x in transition_frames),entrance_activation_cases=len(entrance_activation),reentry_frames=sum(x['stage']!='dungeon_entrance' for x in reentry),dungeon_entrance_prefixes=sum(x['stage']=='dungeon_entrance' for x in reentry),dungeon_roundtrip_frames=len(roundtrips),indoor_movement_frames=len(inside),actor_cases=len(actors),extended_movement_frames=sum(x['stage']=='movement' for x in extended_frames),extended_transition_frames=sum(x['stage']=='transition' for x in extended_frames),week4_outdoor_frames=sum(x['week']=='4' for x in extended_frames))
     assert actual==COUNTS
     return actual
