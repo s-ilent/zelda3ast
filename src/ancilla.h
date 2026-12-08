@@ -256,6 +256,7 @@ void AncillaAdd_GTCutscene();
 int AncillaAdd_DoorDebris();
 void FireRodShot_BecomeSkullWoodsFire(int k);
 int Ancilla_AddAncilla(uint8 a, uint8 y);
+void Ancilla_AstEndingEffect(uint8 numspr);
 bool AncillaAdd_CheckForPresence(uint8 a);
 int AncillaAdd_ArrowFindSlot(uint8 type, uint8 ay);
 int Ancilla_CheckInitialTile_A(int k);

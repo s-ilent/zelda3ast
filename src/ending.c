@@ -5,6 +5,7 @@
 #include "dungeon.h"
 #include "sprite.h"
 #include "ending.h"
+#include "ast_broadcast.h"
 #include "overworld.h"
 #include "player.h"
 #include "misc.h"
@@ -2897,4 +2898,21 @@ bool ZeldaAstEndingPoseStep(const AstEndingPoseTables *tables) {
   } else return false;
   WORD(g_ram[0x1e83])--;
   return true;
+}
+
+// Execute an entire original timed ending submodule body, including its
+// actual tail consumer. The common frame postamble remains the caller's
+// responsibility; do not dispatch another body after a failed operation.
+bool ZeldaAstEndingRunTimedBody(const AstEndingTables *tables, const AstBroadcastIo *io) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17 || !tables ||
+      !Sprite_IsAstConfigured() || text_render_state > 6 ||
+      (io && (!io->read || !io->write))) return false;
+  AstEndingAction action = AstBroadcast_EndingTimedStep(g_ram, tables, io);
+  switch (action) {
+  case kAstEndingUnsupported: return false;
+  case kAstEndingNone: return true;
+  case kAstEndingRender: return ZeldaAstRenderEndingDialogue();
+  case kAstEndingInitialize: return ZeldaAstInitializeEndingDialogue();
+  default: return AstBroadcast_EndingApplyActorCue(tables, action);
+  }
 }

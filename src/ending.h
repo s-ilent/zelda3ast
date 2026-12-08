@@ -108,3 +108,8 @@ typedef struct AstEndingPoseTables {
 bool ZeldaAstExtractEndingPoseTables(const uint8 *rom, size_t size, AstEndingPoseTables *out);
 // Isolated original $9C:CC62/$CC86 bodies; caller owns actor/OAM postamble.
 bool ZeldaAstEndingPoseStep(const AstEndingPoseTables *tables);
+
+struct AstEndingTables;
+struct AstBroadcastIo;
+// Original timed body including real dialogue/actor consumer; no postamble.
+bool ZeldaAstEndingRunTimedBody(const struct AstEndingTables *tables, const struct AstBroadcastIo *io);

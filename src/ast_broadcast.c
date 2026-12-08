@@ -5,6 +5,7 @@
 #include "player.h"
 #include <string.h>
 #include "variables.h"
+#include "load_gfx.h"
 
 static uint16_t ReadWord(const uint8_t *p) {
   return p[0] | (uint16_t)p[1] << 8;
@@ -309,4 +310,456 @@ bool AstBroadcast_NativeEvent(uint8_t *ram, unsigned bit, bool activation, void 
     return true;
   }
   return false;
+}
+
+// Resolve original item award and episode score pointers from the operands
+// of the actual receipt routine, not from the restored ROM layout.
+bool AstBroadcast_ExtractScoreTables(const uint8_t *rom, size_t size, AstScoreTables *out) {
+  if (!rom || size != 0x100000 || !out) return false;
+  const uint8_t *caller = rom + 9 * 32768u + 0x67a;
+  if (caller[0] != 0xc2 || caller[1] != 0x20 || caller[2] != 0xbf || caller[5] != 0x8a ||
+      caller[6] != 0x22 || caller[9] != 0x8a || caller[10] != 0x22 || caller[13] != 0x8a)
+    return false;
+  unsigned awards = ReadWord(caller + 3), add = ReadWord(caller + 7), bonus = ReadWord(caller + 11);
+  if (awards < 0x8000 || awards > 0x10000 - 0xa2 || add < 0x8000 || add > 0xff9a || awards + 0xa2 + 9 != add || bonus != add + 0x30)
+    return false;
+  const uint8_t *bank = rom + 10 * 32768u - 0x8000;
+  const uint8_t *routine = bank + add;
+  if (memcmp(routine, "\x8b\x4b\xab\x5a\x8d\xb4\x02\xad\xb2\x02\x4a\x18\x6d\xb2\x02\xa8\xb9", 17) ||
+      routine[19] != 0x85 || routine[20] != 0x0c || routine[21] != 0xb9 ||
+      routine[24] != 0x85 || routine[25] != 0x0e || bank[bonus] != 0xe0 || bank[bonus + 1] != 0x6e)
+    return false;
+  unsigned ptr = ReadWord(routine + 17);
+  if (ptr < 0x8000 || ptr > 0xfff3 || ReadWord(routine + 22) != ptr + 2) return false;
+  AstScoreTables result = {0};
+  for (unsigned i = 0; i < 4; i++) {
+    result.slot[i] = ReadWord(bank + ptr + i * 3);
+    result.bank_word[i] = ReadWord(bank + ptr + i * 3 + 2);
+    if (result.slot[i] != 0xf3f5 + i * 3 || (result.bank_word[i] & 255) != 0x7e) return false;
+  }
+  for (unsigned i = 0; i < 0x51; i++) result.awards[i] = ReadWord(bank + awards + i * 2);
+  *out = result;
+  return true;
+}
+
+static void AddScoreWord(uint8_t *p, uint16_t award) {
+  unsigned sum = ReadWord(p) + (unsigned)award;
+  WriteWord(p, sum);
+  WriteWord(p + 2, ReadWord(p + 2) + (sum >> 16));
+}
+
+bool AstBroadcast_AddEpisodeScore(uint8_t *ram, const AstScoreTables *tables, uint16_t award) {
+  if (!ram || !tables) return false;
+  unsigned episode = ReadWord(ram + 0x2b2);
+  if (episode > 6 || (episode & 1)) return false;
+  episode >>= 1;
+  WriteWord(ram + 0x2b4, award);
+  WriteWord(ram + 0x0c, tables->slot[episode]);
+  WriteWord(ram + 0x0e, tables->bank_word[episode]);
+  // Original stores 3-byte slots but adds through a 4-byte window.
+  AddScoreWord(ram + tables->slot[episode], award);
+  return true;
+}
+
+bool AstBroadcast_AwardItemScore(uint8_t *ram, const AstScoreTables *tables, unsigned item) {
+  if (!tables || item >= 0x51 || !AstBroadcast_AddEpisodeScore(ram, tables, tables->awards[item])) return false;
+  if (item == 0x37) {
+    // Original 8-bit X loop is do/while, including malformed clock bytes.
+    // The scratch word $00 is saved/restored by the original bonus helper.
+    uint8_t x = 59 - ram[0x1ffff];
+    do { AddScoreWord(ram + ReadWord(ram + 0x0c), 50); } while (!(--x & 0x80));
+  }
+  return true;
+}
+
+bool AstBroadcast_EndingTransitionStep(void) {
+  uint8_t *ram = g_ram;
+  if (ram[0x10] != 0x17) return false;
+  unsigned sub = ram[0x11];
+  switch (sub) {
+  case 0: // $9C:CAEF: prepare black target and transition counters.
+    ram[0x11] += 2;
+    WriteWord(ram + 0xc007, 0);
+    WriteWord(ram + 0xc009, 0);
+    memset(ram + 0xc300, 0, 0x200);
+    WriteWord(ram + 0x1e81, 0);
+    ram[0xb0] = 0;
+    return true;
+  case 2: { // $9C:CB59: subtract towards the target for 31 calls.
+    unsigned episode = ReadWord(ram + 0x2b2);
+    if (episode > 6 || (episode & 1)) return false;
+    // The existing shared palette helper implements the exact component
+    // subtraction, including wrap. Publish original last-colour scratch.
+    unsigned c = ReadWord(ram + 0xc6fe);
+    WriteWord(ram + 8, c & 0x1f);
+    WriteWord(ram + 0xa, c & 0x3e0);
+    WriteWord(ram + 0xc, c & 0x7c00);
+    WriteWord(ram + 0xe, 0x200);
+    PaletteFilter_RestoreSubtractive(0, 0x200);
+    uint16_t count = ReadWord(ram + 0xc007) + 1;
+    WriteWord(ram + 0xc007, count);
+    if (count == 31) {
+      WriteWord(ram + 0xc009, ReadWord(ram + 0xc009) ^ 2);
+      WriteWord(ram + 0x11, ReadWord(ram + 0x11) + 2);
+      static const uint16_t clear[] = {0x1e86,0x1e87,0x4b,0x28,0x27,0x5d,0xee,0xabd,0x36b,
+                                       0xf3ce,0x98,0x1e,0x1f,0x95};
+      for (unsigned i = 0; i < sizeof(clear)/sizeof(*clear); i++) ram[clear[i]] = 0;
+      memset(ram + 0xdd0, 0, 16); // original $9C:D17B
+      memset(ram + 0xc4a, 0, 10); // original $9C:D184
+      if (episode == 6) {
+        ram[0x11] = 0x26;
+        if (ram[0xf0b5] & 8) {
+          ram[0x1e8c] = 0;
+          ram[0x1e81]++;
+          ram[0x11] = 0x30;
+        }
+      }
+    }
+    ram[0x15]++;
+    return true;
+  }
+  // Shared INIDISP steps $9C:CC42 and $9C:CC54, not per-scene code.
+  case 6: case 0xe: case 0x16: case 0x1e: case 0x28: case 0x32: case 0x3a: case 0x42:
+    if (!(ram[0x1a] & 1) && ++ram[0x13] == 15) ram[0x11] += 2;
+    return true;
+  case 0xa: case 0x12: case 0x1a: case 0x22: case 0x36: case 0x3e:
+    if (!(ram[0x1a] & 1) && --ram[0x13] == 0) ram[0x11] += 2;
+    return true;
+  default:
+    return false;
+  }
+}
+
+// Original ending scene and dialogue schedules. Resolve every data table
+// from the actual operand; the caller authenticates the ROM revision.
+static const uint8_t *EndingTable(const uint8_t *rom, unsigned bank, unsigned address, unsigned size) {
+  if (address < 0x8000 || address > 0x10000 - size) return NULL;
+  return rom + (bank & 127) * 32768u + address - 0x8000;
+}
+
+static const uint8_t *EndingActorTable(const uint8_t *rom, unsigned operand, unsigned size) {
+  const uint8_t *p=EndingTable(rom,0x9c,operand,3);
+  return p && p[0]==0xbd ? EndingTable(rom,0x9c,ReadWord(p+1),size) : NULL;
+}
+
+static void EndingAddSpawn(AstEndingTables *tables, unsigned scene, unsigned source,
+                           unsigned type, uint16_t x, uint16_t y, uint16_t arg) {
+  unsigned n=tables->spawn_count[scene]++;
+  tables->spawn[scene][n]=(AstEndingSpawn){x,y,arg,source,type};
+}
+
+static bool ExtractEndingActors(const uint8_t *rom, AstEndingTables *tables) {
+  for(unsigned ep=0;ep<2;ep++) {
+    const uint8_t *x=EndingActorTable(rom,ep?0xcfa4:0xcf2e,4);
+    const uint8_t *y=EndingActorTable(rom,ep?0xcfaa:0xcf34,4);
+    const uint8_t *a=EndingActorTable(rom,ep?0xcfb3:0xcf3d,3);
+    if(!x||!y||!a)return false;
+    for(unsigned stage=0;stage<2;stage++) {
+      EndingAddSpawn(tables,ep*4+stage,stage,0x16,ReadWord(x+stage*2),ReadWord(y+stage*2),ReadWord(a+stage));
+      if(!stage) EndingAddSpawn(tables,ep*4,stage,0x76,ep?0x7f8:0x888,ep?0x730:0x77a,1);
+    }
+    EndingAddSpawn(tables,ep*4+2,ep*2,0x36,0xcf0,0x548,2);
+  }
+  const uint8_t *x=EndingActorTable(rom,0xd009,6), *y=EndingActorTable(rom,0xd00f,6), *a=EndingActorTable(rom,0xd015,6);
+  const uint8_t *x2=EndingActorTable(rom,0xd029,6), *y2=EndingActorTable(rom,0xd02f,6);
+  if(!x||!y||!a||!x2||!y2)return false;
+  for(unsigned stage=0;stage<3;stage++) {
+    unsigned i=stage*2;
+    EndingAddSpawn(tables,8+stage,i,0x16,ReadWord(x+i),ReadWord(y+i),ReadWord(a+i));
+    if(stage) EndingAddSpawn(tables,8+stage,i,0x73,ReadWord(x2+i),ReadWord(y2+i),9);
+    if(stage==1) EndingAddSpawn(tables,9,i,0x76,0x7f8,0x7b0,1);
+  }
+  EndingAddSpawn(tables,11,4,0x36,0xcf0,0x548,2);
+  EndingAddSpawn(tables,12,6,0x36,0xcf0,0x548,2);
+  x=EndingActorTable(rom,0xd096,6); y=EndingActorTable(rom,0xd09c,6); a=EndingActorTable(rom,0xd0a2,6);
+  x2=EndingActorTable(rom,0xd0b0,6); y2=EndingActorTable(rom,0xd0b6,6);
+  const uint8_t *a2=EndingActorTable(rom,0xd0bc,6);
+  if(!x||!y||!a||!x2||!y2||!a2)return false;
+  for(unsigned stage=1;stage<=3;stage++) {
+    unsigned i=(stage-1)*2;
+    EndingAddSpawn(tables,12+stage,i,0x16,ReadWord(x+i),ReadWord(y+i),ReadWord(a+i));
+    EndingAddSpawn(tables,12+stage,i,0x76,ReadWord(x2+i),ReadWord(y2+i),ReadWord(a2+i));
+  }
+  return true;
+}
+
+bool AstBroadcast_ExtractEndingTables(const uint8_t *rom, size_t size, AstEndingTables *out) {
+  if (!rom || size != 0x100000 || !out) return false;
+  const uint8_t *p = EndingTable(rom, 0x82, 0x8647, 17);
+  const uint8_t *q = EndingTable(rom, 0x82, 0x869b, 21);
+  const uint8_t *r = EndingTable(rom, 0x9c, 0xccdf, 16);
+  const uint8_t *s = EndingTable(rom, 0x9c, 0xcd77, 14);
+  const uint8_t *t = EndingTable(rom, 0x9c, 0xcdc8, 14);
+  const uint8_t *u = EndingTable(rom, 0x9c, 0xce3b, 9);
+  const uint8_t *v = EndingTable(rom, 0x9c, 0xcd0c, 7);
+  const uint8_t *w = EndingTable(rom, 0x9c, 0xcda2, 7);
+  if (p[0] != 0xbf || p[3] != 0x82 || memcmp(p+4,"\x8d\x83\x1e\xbf",4) || p[10] != 0x82 ||
+      q[0] != 0xbf || q[3] != 0x82 || q[6] != 0xbf || q[9] != 0x82 || q[13] != 0xbf || q[16] != 0x82 ||
+      r[0] != 0xdd || r[5] != 0xdd || s[0] != 0xdd || s[5] != 0xdd || t[0] != 0xdd || t[5] != 0xdd ||
+      u[0] != 0xd9 || v[0] != 0xb9 || w[0] != 0xb9) return false;
+  const uint8_t *rooms = EndingTable(rom, 0x82, ReadWord(p+8), 32);
+  const uint8_t *ticks = EndingTable(rom, 0x82, ReadWord(p+1), 32);
+  const uint8_t *direction = EndingTable(rom, 0x82, ReadWord(q+1), 16);
+  const uint8_t *gfx = EndingTable(rom, 0x82, ReadWord(q+7), 16);
+  const uint8_t *palette = EndingTable(rom, 0x82, ReadWord(q+14), 16);
+  const uint8_t *hide = EndingTable(rom, 0x9c, ReadWord(r+1), 14);
+  const uint8_t *show = EndingTable(rom, 0x9c, ReadWord(r+6), 14);
+  const uint8_t *long_msg = EndingTable(rom, 0x9c, ReadWord(v+1), 14);
+  const uint8_t *short_msg = EndingTable(rom, 0x9c, ReadWord(w+1), 12);
+  const uint8_t *actor = EndingTable(rom, 0x9c, ReadWord(u+1), 20);
+  if (!rooms || !ticks || !direction || !gfx || !palette || !hide || !show || !long_msg || !short_msg || !actor) return false;
+  AstEndingTables result = {0};
+  for (unsigned i=0;i<16;i++) { result.room[i]=ReadWord(rooms+2*i); result.ticks[i]=ReadWord(ticks+2*i); }
+  memcpy(result.direction,direction,16); memcpy(result.gfx,gfx,16); memcpy(result.palette,palette,16);
+  for (unsigned i=0;i<7;i++) { result.long_hide[i]=ReadWord(hide+2*i); result.long_show[i]=ReadWord(show+2*i); result.long_message[i]=ReadWord(long_msg+2*i); }
+  for (unsigned i=0;i<6;i++) result.short_message[i]=ReadWord(short_msg+2*i);
+  for (unsigned j=0;j<2;j++) {
+    const uint8_t *a = j ? t : s;
+    const uint8_t *start = EndingTable(rom,0x9c,ReadWord(a+1),6);
+    const uint8_t *stop = EndingTable(rom,0x9c,ReadWord(a+6),6);
+    if (!start || !stop) return false;
+    for(unsigned i=0;i<3;i++) { result.short_show[j][i]=ReadWord(start+2*i); result.short_hide[j][i]=ReadWord(stop+2*i); }
+  }
+  for(unsigned i=0;i<10;i++) result.actor_time[i]=ReadWord(actor+2*i);
+  const uint8_t *effect=EndingTable(rom,0x89,0x9f8c,4);
+  if(effect[0]!=0xbf || effect[3]!=0x88) return false;
+  const uint8_t *pflags=EndingTable(rom,0x88,ReadWord(effect+1),0x49);
+  if(!pflags || !ExtractEndingActors(rom,&result)) return false;
+  result.effect_pflags=pflags[0x48];
+  *out = result;
+  return true;
+}
+
+static int EndingSceneIndex(const uint8_t *ram) {
+  unsigned episode=ram[0x2b2], scene=ram[0x1e81];
+  if (episode>6 || (episode&1) || scene>3) return -1;
+  return episode*2+scene;
+}
+
+bool AstBroadcast_EndingSceneSelect(uint8_t *ram, const AstEndingTables *tables) {
+  int i=EndingSceneIndex(ram);
+  if (!tables || i<0) return false;
+  // $82:8632–8656, after the common reset, before loading the scene.
+  ram[0x99]=0x82;
+  ram[0]=ram[0x1e81]*2;
+  WriteWord(ram+0x1e83,tables->ticks[i]);
+  WriteWord(ram+0xa0,tables->room[i]);
+  return true;
+}
+
+bool AstBroadcast_EndingSceneGraphics(uint8_t *ram, const AstEndingTables *tables, uint8_t *palette) {
+  int i=EndingSceneIndex(ram);
+  if (!tables || !palette || i<0) return false;
+  // $82:868B–86AC, after the common overworld setup.
+  ram[0]=ram[0x1e81]*2;
+  ram[0x2f]=tables->direction[i];
+  ram[0xaa3]=tables->gfx[i];
+  *palette=tables->palette[i];
+  return true;
+}
+
+// Timed ending dialogue orchestration. Return the exact required consumer
+// instead of pretending the original renderer or scripted actors ran.
+// The caller must complete that action before dispatching another frame.
+AstEndingAction AstBroadcast_EndingTimedStep(uint8_t *ram, const AstEndingTables *tables, const AstBroadcastIo *io) {
+  if (!tables || ram[0x10]!=0x17) return kAstEndingUnsupported;
+  unsigned sub=ram[0x11], stage=ram[0x1e81];
+  uint16_t count=ReadWord(ram+0x1e83)-1;
+  AstEndingAction action=kAstEndingNone;
+  if (sub==8 || sub==0x10 || sub==0x18 || sub==0x20) {
+    if (count&0x8000) {
+      ram[0x11]=(sub==0x18 && ReadWord(ram+0x2b2)!=4)?0x22:sub+2;
+      WriteWord(ram+0x1e81,ReadWord(ram+0x1e81)+1);
+      count=0;
+    } else if (stage==(ram[0x2b2]==4?3:2)) action=kAstEndingRender;
+  } else if (sub==0x2e) {
+    if (!count) ram[0x11]=0x22;
+    else if (count==0x5b2) {
+      if (io && (!io->read || !io->write)) return kAstEndingUnsupported;
+      WriteWord(ram+0x1e83,count);
+      ram[0x12c]=0xf1;
+      if (io) io->write(io->context,0x2197,io->read(io->context,0x2197)&0x7f);
+      return kAstEndingNone;
+    } else {
+      action=kAstEndingRender;
+      for (int i=6;i>=0;i--) {
+        if (count==tables->long_hide[i]) { ram[0x1cd4]=5; break; }
+        if (count==tables->long_show[i]) { action=kAstEndingInitialize; break; }
+      }
+      if (action==kAstEndingInitialize) {
+        unsigned index=ReadWord(ram+0x1e8c);
+        if (index>=7) return kAstEndingUnsupported;
+        ram[0x1cd4]=0; WriteWord(ram+0x1cf0,tables->long_message[index]); ram[0x1e8c]++;
+      }
+    }
+  } else if (sub==0x34 || sub==0x3c || sub==0x44) {
+    if (count&0x8000) {
+      ram[0x11]+=2; WriteWord(ram+0x1e81,ReadWord(ram+0x1e81)+1); count=0;
+    } else if (stage==1 || stage==2) {
+      unsigned j=stage-1;
+      for (int i=2;i>=0;i--) {
+        if (count==tables->short_show[j][i]) { action=kAstEndingInitialize; break; }
+        if (count==tables->short_hide[j][i]) { ram[0x1cd4]=5; action=kAstEndingRender; break; }
+      }
+      if (action==kAstEndingInitialize) {
+        unsigned index=ReadWord(ram+0x1e8c);
+        if (index>=6) return kAstEndingUnsupported;
+        ram[0x1cd4]=0; WriteWord(ram+0x1cf0,tables->short_message[index]); ram[0x1e8c]++;
+      } else if (count<tables->short_show[j][0]) action=kAstEndingRender;
+    } else if (stage==3) {
+      int cue=-1;
+      for(int i=9;i>=0;i--) if(count==tables->actor_time[i]) {cue=i;break;}
+      if(cue<0) cue=(count>=0xc5c && count<0xc6c)?10:(count>=0xcb0 && count<0xcc0)?11:count<0x68f?12:-1;
+      switch(cue) {
+      case 0: ram[0x11]=0x22; break;
+      case 1: WriteWord(ram+0x1cf0,0x160); ram[0x1cd4]=0; action=kAstEndingInitialize; break;
+      case 2: action=kAstEndingActor76First; break;
+      case 3: action=kAstEndingActor76Second; break;
+      case 4: action=kAstEndingActor16First; break;
+      case 5: action=kAstEndingActor16Second; break;
+      case 6: action=kAstEndingActorEffect; break;
+      case 7: action=kAstEndingActorPair; break;
+      case 8: ram[0x376]=0; break;
+      case 9: action=kAstEndingActor62; break;
+      case 10: ram[0x20]--; break;
+      case 11: ram[0x20]++; break;
+      case 12: action=kAstEndingRender; break;
+      }
+    } else return kAstEndingUnsupported;
+  } else return kAstEndingUnsupported;
+  WriteWord(ram+0x1e83,count);
+  return action;
+}
+
+// Preserve the original Y=$FF alias writes on unguarded failed allocations.
+// The shared allocator itself reports failure normally and leaves scratch.
+static void EndingSpawn(AstEndingSpawn s) {
+  uint8_t *ram=g_ram;
+  if(s.type!=0x36 && s.type!=0x62) {
+    WriteWord(ram+0x1e62,s.x); WriteWord(ram+0x1e64,s.y); WriteWord(ram+0x1e66,s.arg);
+  }
+  unsigned j=(uint8_t)Sprite_AstSpawnScripted(s.source,s.type);
+  ram[0xd10+j]=s.x; ram[0xd30+j]=s.x>>8;
+  ram[0xd00+j]=s.y; ram[0xd20+j]=s.y>>8;
+  switch(s.type) {
+  case 0x16: ram[0xdb0+j]=s.arg; ram[0xe80+j]=0x14; ram[0xf20+j]=ram[0xe90+j]=0; break;
+  case 0x76: ram[0xde0+j]=s.arg; ram[0xd80+j]=0x0b; ram[0xf20+j]=ram[0xdb0+j]=0; break;
+  case 0x73: ram[0xde0+j]=s.arg; ram[0xf50+j]=7; ram[0xf20+j]=0; ram[0xd80+j]=8; break;
+  case 0x36: ram[0xd80+j]=0; ram[0xde0+j]=2; ram[0xf20+j]=0; break;
+  case 0xe8: ram[0xd90+j]=s.arg; ram[0xd80+j]=ram[0xda0+j]=0; ram[0xe80+j]=1; break;
+  case 0x62: break;
+  }
+}
+
+bool AstBroadcast_EndingSpawnSceneActors(const AstEndingTables *tables) {
+  int i=EndingSceneIndex(g_ram);
+  if(!tables || i<0 || !tables->spawn_count[i] || !Sprite_IsAstConfigured()) return false;
+  for(unsigned j=0;j<tables->spawn_count[i];j++) EndingSpawn(tables->spawn[i][j]);
+  return true;
+}
+
+bool AstBroadcast_EndingSceneAfterLoad(const AstEndingTables *tables, uint8_t saved_submodule) {
+  uint8_t *ram=g_ram;
+  if(ram[0x10]!=0x17) return false;
+  if(!ram[0xb0]) {
+    int i=EndingSceneIndex(ram);
+    if(!tables || i<0 || !tables->spawn_count[i] || !Sprite_IsAstConfigured())return false;
+  }
+  // $9C:CBD6 through RTS. The common loader itself is a separate owner.
+  ram[0x11]=saved_submodule;
+  if(ram[0xb0])return true;
+  ram[0x11]+=2;
+  memset(ram+0xdd0,0,16);
+  if(!AstBroadcast_EndingSpawnSceneActors(tables))return false;
+  ram[0x13]=0; ram[0x1c]=0x16; ram[0x1d]=0;
+  WriteWord(ram+0xe4,0); WriteWord(ram+0xea,0);
+  return true;
+}
+
+static unsigned EndingFindActor(unsigned type) {
+  for(int j=15;j>=0;j--) if(g_ram[0xdd0+j] && g_ram[0xe20+j]==type) return j;
+  return 255;
+}
+
+bool AstBroadcast_EndingApplyActorCue(const AstEndingTables *tables, AstEndingAction action) {
+  uint8_t *ram=g_ram;
+  unsigned j;
+  switch(action) {
+  case kAstEndingActor76First: j=EndingFindActor(0x76); if(j!=255)ram[0xd80+j]=0x13; break;
+  case kAstEndingActor16First: j=EndingFindActor(0x16); if(j!=255)ram[0xe80+j]=0x15; break;
+  case kAstEndingActor76Second: ram[0xde0+EndingFindActor(0x76)]=1; break;
+  case kAstEndingActor16Second: ram[0xdb0+EndingFindActor(0x16)]=2; break;
+  case kAstEndingActorEffect:
+    if(!tables)return false;
+    Ancilla_AstEndingEffect(tables->effect_pflags); break;
+  case kAstEndingActorPair:
+    if(!Sprite_IsAstConfigured())return false;
+    EndingSpawn((AstEndingSpawn){0x70,0x72,0,14,0xe8});
+    ram[0xde0+EndingFindActor(0x76)]=2;
+    ram[0xdb0+EndingFindActor(0x16)]=8;
+    break;
+  case kAstEndingActor62:
+    if(!Sprite_IsAstConfigured())return false;
+    EndingSpawn((AstEndingSpawn){0x76,0x86,0,18,0x62});
+    ram[0x376]=1; ram[0xf35a]=0;
+    break;
+  default:return false;
+  }
+  return true;
+}
+
+// Original $80:8996 data effects, shared by normal and terminal saves.
+// The ordinary native caller does not publish CPU scratch; the ending
+// boundary does, because no subsequent game operation overwrites it.
+uint16_t AstBroadcast_CommitWorkingSave(uint8_t *ram, uint8_t *sram) {
+  if (ram[0x40c] != 0xff) ram[0xf37e + (ram[0x40c] >> 1)] = ram[0xf371];
+  memcpy(sram + 0x2000, ram + 0xf000, 0x500);
+  WriteWord(sram + 4, 0); WriteWord(sram + 2, 0xffff);
+  uint16_t checksum = 0;
+  for (unsigned i = 0; i < 0x3000; i++) checksum += sram[i];
+  WriteWord(sram + 4, checksum); WriteWord(sram + 2, checksum ^ 0xffff);
+  return checksum;
+}
+
+bool AstBroadcast_ExtractEndingExit(const uint8_t *rom, size_t size, AstEndingExitProgram *out) {
+  if (!rom || size != 0x100000 || !out) return false;
+  const uint8_t *p = EndingTable(rom, 0x9c, 0xd18d, 0x74);
+  // Validate the original copy loop and its source/destination/length.
+  if (memcmp(p + 0x19, "\xa2\x3f\xbf", 3) || p[0x1e] != 0x9c ||
+      memcmp(p + 0x1f, "\x9f\x00\xc0\x7f\xca\x10\xf5", 7)) return false;
+  const uint8_t *code = EndingTable(rom, 0x9c, ReadWord(p + 0x1c), 64);
+  if (!code || code[0] != 0xa9 || code[1] || code[34] != 0xa9 || code[35] != 0x80 ||
+      memcmp(code + 60, "\x5c\x40\xff\x00", 4)) return false;
+  // Verify all fourteen original mapping writes. Native never executes
+  // this program; copy it only to preserve the original WRAM boundary.
+  unsigned seen = 0;
+  for (unsigned i = 0; i < 14; i++) {
+    const uint8_t *s = code + 2 + i * 4 + (i >= 8 ? 2 : 0);
+    if (s[0] != 0x8f || s[1] || s[2] != 0x50 || s[3] < 1 || s[3] > 14 || (seen & (1u << s[3]))) return false;
+    seen |= 1u << s[3];
+  }
+  memcpy(out->code, code, sizeof(out->code));
+  return true;
+}
+
+bool AstBroadcast_EndingCommit(uint8_t *ram, uint8_t *sram, size_t sram_size,
+                               const AstEndingExitProgram *program, const AstBroadcastIo *io) {
+  if (!ram || !sram || sram_size < 0x3000 || !program || !io || !io->write ||
+      ram[0x10] != 0x17 || ram[0x11] != 0x24) return false;
+  // $9C:D18D through the jump into WRAM. The host must stop frame/NMI
+  // dispatch after success, persist the committed save and own the handoff.
+  // CPU interrupt state and physical bank remapping have no native analogue.
+  io->write(io->context, 0x4200, 0);
+  ram[0x1f00] = 0x80;
+  io->write(io->context, 0x2100, 0x80);
+  ram[0x1f23] = 0;
+  io->write(io->context, 0x420c, 0);
+  io->write(io->context, 0x420b, 0);
+  uint16_t checksum = AstBroadcast_CommitWorkingSave(ram, sram);
+  WriteWord(ram, sram[0x2000]);
+  WriteWord(ram + 2, checksum);
+  memcpy(ram + 0x1c000, program->code, sizeof(program->code));
+  ram[0x37] = 0x13;
+  ram[0x35] = 0;
+  return true;
 }
