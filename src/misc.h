@@ -58,6 +58,8 @@ typedef enum AstWorldLoadRoute {
   kAstWorldLoad_Dungeon,
   kAstWorldLoad_DungeonTemporaryEntrance,
 } AstWorldLoadRoute;
+AstWorldLoadRoute ZeldaAstWorldLoadBeforeAudio(uint8 *previous_entrance);
+void ZeldaAstWorldLoadAfterAudio(uint8 previous, bool temporary);
 // Returns at first HUD call; not the full world-loading handler.
 AstWorldLoadRoute ZeldaAstWorldLoadPrepareRoute(uint8 *previous_entrance);
 void ZeldaAstWorldLoadHudAndRoute(AstWorldLoadRoute route);

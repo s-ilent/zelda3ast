@@ -55,6 +55,15 @@ void ZeldaInitializeAst();
 // Temporary ROM-backed extraction, shared with the development runner.
 bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week);
 void ZeldaAstClockTick(void);
+// Boot-only entry to the shared main loop, before production dispatch is enabled.
+void ZeldaAstBootRunFirstMain(void);
+void ZeldaAstBootRunSecondMain(void);
+void ZeldaAstBootRunThirdMain(void);
+void ZeldaAstBootRunGraphicsMain(unsigned step);
+void ZeldaAstBootRunSaveMain(void);
+void ZeldaAstBootRunWorldMainPrefix(uint8 *previous, bool *temporary);
+void ZeldaAstBootFinishWorldMain(uint8 previous, bool temporary);
+void ZeldaAstBootRunOpeningMain(void);
 void ZeldaAstBuildGlyphIndex(void);
 const uint8 *ZeldaAstGlyphRecord(unsigned glyph);
 void ZeldaAstInitializeSave(void);

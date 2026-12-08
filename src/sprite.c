@@ -1108,6 +1108,23 @@ void Sprite_SpawnSecret(int k) {  // 868264
   }
 }
 
+// Original $89:A215 checks that the inventory does NOT already contain the
+// designated good bee, then searches live slots for an existing player bee.
+// Return true only when it would invoke the unported spawn/RNG operation.
+bool Sprite_AstNeedsInventoryBee(void) {
+  if (main_module_index == 0x17) return false;
+  unsigned ep = g_ram[0x2b2];
+  if (!ep) {
+    if (g_ram[0xf359] || g_ram[0xf35c] == 8) return false;
+  } else if (ep == 4) {
+    if (!g_ram[0x1e0a]) return false;
+    for (int i = 0; i < 4; i++) if (g_ram[0xf35c + i] == 8) return false;
+  } else return false;
+  for (int i = 15; i >= 0; i--)
+    if (sprite_state[i] && sprite_type[i] == 0xb2 && sprite_head_dir[i]) return false;
+  return true;
+}
+
 static void Sprite_PrepareFrame() {
   if (!player_is_indoors) {
     ancilla_floor[0] = 0;
@@ -1126,18 +1143,8 @@ static void Sprite_PrepareFrame() {
     // Original follower dispatch owns its mechanic-specific guards.
     Follower_Main();
     // The inventory bee hook remains separate.
-    unsigned ep = g_ram[0x2b2];
-    bool bee_hook = main_module_index != 0x17 &&
-        ((!ep && !g_ram[0xf359] && g_ram[0xf35c] == 8) ||
-         (ep == 4 && g_ram[0x1e0a] && (g_ram[0xf35c] == 8 ||
-          g_ram[0xf35d] == 8 || g_ram[0xf35e] == 8 || g_ram[0xf35f] == 8)));
-    if (bee_hook) {
-      bool already_spawned = false;
-      for (int i = 15; i >= 0; i--)
-        if (sprite_state[i] && sprite_type[i] == 0xb2 && sprite_head_dir[i])
-          already_spawned = true;
-      if (!already_spawned) abort();
-    }
+    if (Sprite_AstNeedsInventoryBee())
+      Die("AST: original inventory bee spawn/RNG is not implemented");
   } else {
     Follower_Main();
   }

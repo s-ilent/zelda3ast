@@ -703,19 +703,32 @@ void ZeldaAstWorldLoadDungeonEntrance() {
   dung_num_lit_torches = hdr_dungeon_dark_with_lantern = 0;
 }
 
-// Original module 01, including restoration of a temporary entrance.
-// The audio control path can complete only when no new SPC bank is needed.
-void ZeldaAstWorldLoadModule() {
+// Shared original module 01 prefix. Caller retains the temporary entrance
+// until the audio selection returns.
+AstWorldLoadRoute ZeldaAstWorldLoadBeforeAudio(uint8 *previous) {
   ZeldaAstWorldLoadPrefix();
-  uint8 previous = 0;
-  AstWorldLoadRoute route = ZeldaAstWorldLoadPrepareRoute(&previous);
+  AstWorldLoadRoute route = ZeldaAstWorldLoadPrepareRoute(previous);
   ZeldaAstWorldLoadHudAndRoute(route);
-  if (route == kAstWorldLoad_Overworld) return;
+  if (route == kAstWorldLoad_Overworld) return route;
   ZeldaAstWorldLoadDungeonEntrance();
   ZeldaAstDungeonLoadRoomGraphics();
   ZeldaAstDungeonLoadTilesetsAndLighting();
   ZeldaAstDungeonPreparePlayerAndFollower();
   ZeldaAstDungeonFinalizeActors();
+  return route;
+}
+
+// Shared return from the original audio selection call. The caller must
+// have completed any required synchronous audio operation first.
+void ZeldaAstWorldLoadAfterAudio(uint8 previous, bool temporary) {
+  if (temporary) g_ram[0xf3ca] = previous;
+}
+
+// The complete module can return only when no new SPC bank is needed.
+void ZeldaAstWorldLoadModule() {
+  uint8 previous = 0;
+  AstWorldLoadRoute route = ZeldaAstWorldLoadBeforeAudio(&previous);
+  if (route == kAstWorldLoad_Overworld) return;
   // Original $82:9BFC. Do not silently load the ALTTP SPC bank or skip a
   // transfer required by the original episode. Port that path separately.
   uint8 q = queued_music_control;
@@ -730,8 +743,7 @@ void ZeldaAstWorldLoadModule() {
   } else if (q != 0xff && q != 0xf2 && !flag_which_music_type) {
     Die("Original AST dungeon SPC bank upload not ported");
   }
-  if (route == kAstWorldLoad_DungeonTemporaryEntrance)
-    g_ram[0xf3ca] = previous;
+  ZeldaAstWorldLoadAfterAudio(previous, route == kAstWorldLoad_DungeonTemporaryEntrance);
 }
 
 void Module05_LoadFile() {  // 828136

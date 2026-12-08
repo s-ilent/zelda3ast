@@ -1,0 +1,71 @@
+# Desktop boot verification (Track D12)
+
+This is an original-ROM read-only boot check, not playable AST. Keep the
+production frame guard and the indoor SPC upload boundary intact.
+
+## Private gates
+
+Use the normal upstream build dependencies (SDL2 development headers/library,
+`sdl2-config`, C compiler, make and Python dependencies). No ROMs, generated
+assets, saves, private results or binaries belong in the public repository.
+
+```
+python3 tests/ast/run_overworld_compare.py PRIVATE_CORPUS PRIVATE_RESULTS
+python3 tests/ast/run_reset_compare.py PRIVATE_CORPUS PRIVATE_RESULTS --desktop
+```
+
+`--desktop` builds the actual shared `zelda3` executable in the temporary
+source staging directory using the repository Makefile. It runs the same 44
+fresh/reload/carry host CLI cases and 13 rejection cases as the headless gate,
+through `main.c` and the real SDL audio lock. No SDL stub is linked into that
+executable. All original CPU/native differential probes still run separately.
+Without `--desktop`, the host checks explicitly use the headless probe;
+that is not desktop build evidence. Missing build prerequisites are a hard
+failure in desktop mode, not a fallback. Do not run with Python `-O`.
+
+This mode stops before the first required indoor SPC upload, never opens a
+window or audio device, and must not modify an input save or generate a save
+file. It does not demonstrate rendered pixels, PCM output, ALTTP desktop
+window startup, or independent playable gameplay. Windows/MSVC needs a
+separate actual build; registering source files in the project is not proof.
+
+## SPC integration boundary
+
+C's PR #34 validates the original driver startup routine `$80:894D` in
+isolation. D's continuous original cartridge path stops at `$82:8392`, just
+before `JSR $82:9BFC`. The cold-reset probe checks that it has not entered
+`$80:894D`, `$80:895F`, `$80:8971` or the upload core `$80:88D4` before that
+boundary. This does not establish the pre-cartridge BS-X BIOS/APU state.
+Do not place a synthetic CPU call or fake a loaded-bank flag to cross it.
+
+In all four manifest-authenticated originals the indoor selection calls
+`$80:8971` with a stream at `$9B:8000`: two blocks (11455 bytes to `$D000`,
+1292 bytes to `$2B00`), zero-size terminator with entry `$0800`, 12759 bytes
+including block headers and terminator. The four streams have identical
+SHA-256 `0434d332844e945a1f5627ea3b58986199cd5ba4351a165de5f46fe78b6fcf8a`.
+This is a structural read-only audit, not upload/driver or PCM parity.
+C owns the real transfer and platform initialization contract; D owns
+connecting it to the independently booted native runtime.
+
+## Integration snapshot, not a merged candidate
+
+At audit time master was `b19abac`, with D #7 `91ae2c7`, A #31 `946d533`,
+B #33 `4e4d353`, C #34 `029ba0e`, E #6 `e152fd0`, and the architecture
+rule #32 `a637eda`. Inspect live heads again before reconciliation.
+
+- `src/misc.c`: D's shared pre-audio world-load prefix and original Week 4
+  bed lookup must coexist with A/B's world and mechanic changes.
+- `src/zelda_rtl.c`: retain D's boot wrappers/shared loop preparation,
+  C's clock, event and audio configuration, B's mechanic configuration,
+  and A's original dispatcher changes. Do not replace one branch wholesale.
+- `zelda3.vcxproj` and `.filters`: union C's `ast_broadcast` and D's
+  `ast_boot`, `ast_host`, `ast_rom`, `ast_save` registrations.
+- A already includes C2's outdoor transfer history; reconcile the later
+  C branch and B actor/ancilla changes, not duplicated copies.
+- E and A both edit the common runner/docs; retain all prior coverage,
+  and add the separate cold-reset/desktop and C suites. Apply the architecture
+  rule; room-scoped fixture predicates are not a production design.
+
+These are actual overlapping changed paths, not a claim that every path
+has a textual merge conflict. Do not merge to master until the resulting
+source, not each component in isolation, passes the private combined gate.
