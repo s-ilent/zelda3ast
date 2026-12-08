@@ -85,7 +85,7 @@ int main(int argc, char **argv) {
     unsigned index=ep*4+scene;
     bool supported=tables.spawn_count[index]!=0;
     for(unsigned i=0;i<tables.spawn_count[index];i++)
-      if(tables.spawn[index][i].type!=0x16 && tables.spawn[index][i].type!=0x73) supported=false;
+      if(tables.spawn[index][i].type!=0x16 && tables.spawn[index][i].type!=0x73 && tables.spawn[index][i].type!=0x76) supported=false;
     if(!supported)continue;
     for(variant=0;variant<2;variant++) {
       Init(sn,1,variant,variant,0,variant);g_ram[0x2b2]=ep*2;g_ram[0x1e81]=scene;
@@ -105,7 +105,7 @@ int main(int argc, char **argv) {
       printf("ep=%u scene=%u fixture=%u ticks=%u end=%02x\n",ep,scene,variant,tick,submodule_index);sequences++;
     }
   }
-  assert(sequences==8);
+  assert(sequences==14);
   dialogue_scratch=false;
   unsigned pose_start=cases;
   for(variant=0;variant<12;variant++) {
@@ -139,6 +139,23 @@ int main(int argc, char **argv) {
     assert(Sprite_GetX(j)==0x70&&Sprite_GetY(j)==0x140);
   }
   printf("elder movement sequences=16 frames=%u\n",cases-move_start);
+  unsigned zelda_start=cases;
+  for (variant=0;variant<16;variant++) {
+    Init(sn,1,variant&1,variant%3,0,variant);
+    BG2HOFS_copy2=0;BG2VOFS_copy2=0x80;
+    link_x_coord=0x40;link_y_coord=0x100;
+    submodule_index=8;WORD(g_ram[0x1e83])=0x700;g_ram[0x2b2]=0;
+    int j=Sprite_AstSpawnScripted(0,0x76);assert(j>=0);
+    Sprite_SetX(j,0x58+(variant&3)*8);Sprite_SetY(j,0x90+(variant>>2)*8);
+    sprite_x_subpixel[j]=variant*17;sprite_y_subpixel[j]=255-variant*17;
+    sprite_ai_state[j]=19;sprite_D[j]=variant%4;Seed(sn);
+    for(tick=0;sprite_ai_state[j]!=11;tick++) {
+      assert(tick<2048);frame_counter=sn->ram[0x1a]=tick;
+      assert(ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));Run(sn,0x9ccad6,0,false);
+    }
+    assert(Sprite_GetX(j)==0x70&&Sprite_GetY(j)==0x140);
+  }
+  printf("zelda movement sequences=16 frames=%u\n",cases-zelda_start);
   // Unimplemented loader/terminal entries are rejected without mutation.
   Init(sn,1,0,0,0,0);submodule_index=4;Seed(sn);
   assert(!ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));assert(!memcmp(g_ram,sn->ram,0x20000));

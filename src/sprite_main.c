@@ -8553,7 +8553,54 @@ static bool AstRunOpeningActor73(int k) {
   return true;
 }
 
+// Original ending-only Zelda states at $85:F6F7, F709, F74E, F788.
+// $8D:CBCA matches the shared Crystal Maiden draw, including DMA selection.
+static bool AstRunEndingZelda(int k) {
+  unsigned state = sprite_ai_state[k];
+  uint16 x, y;
+  uint8 direction;
+  if (sprite_D[k] >= 4 || sprite_graphics[k] >= 2) return false;
+  if (state == 19 && !Sprite_AstEndingZeldaTarget(sprite_C[k], &x, &y)) return false;
+  if (state == 20 && sprite_delay_aux1[k] <= 1 &&
+      !Sprite_AstEndingZeldaDirection(sprite_C[k], &direction)) return false;
+  if (state != 11 && state != 19 && state != 20 && state != 21) return false;
+  CrystalMaiden_Draw(k);
+  switch (state) {
+  case 19:
+    if (Sprite_AstMoveToTarget(k, x, y, 8) && ++sprite_C[k] == 3) {
+      sprite_ai_state[k]++;
+      sprite_delay_aux1[k] = 4;
+      sprite_C[k] = 0;
+    }
+    break;
+  case 20:
+    if (sprite_delay_aux1[k]) sprite_delay_aux1[k]--;
+    if (!sprite_delay_aux1[k]) {
+      sprite_delay_aux1[k] = 4;
+      sprite_D[k] = direction;
+      if (!(++sprite_C[k] & 1)) {
+        sprite_delay_aux1[k] = 0x80;
+        if (!(sprite_C[k] & 3)) sprite_ai_state[k]++;
+      }
+    }
+    break;
+  case 21:
+    if (Sprite_AstMoveToTarget(k, 0x70, 0x140, 16) && ++sprite_C[k] == 3) {
+      sprite_ai_state[k] = 11;
+      sprite_graphics[k] = frame_counter >> 2 & 1;
+      return true;
+    }
+    break;
+  }
+  sprite_graphics[k] = frame_counter >> (state == 19 || state == 21 ? 4 : 3) & 1;
+  return true;
+}
+
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && main_module_index == 0x17 && sprite_type[k] == 0x76) {
+    if (!AstRunEndingZelda(k)) abort();
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x73) {
     if (!AstRunOpeningActor73(k)) abort();
     return;

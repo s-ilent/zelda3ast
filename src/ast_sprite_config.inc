@@ -8,6 +8,8 @@ static struct {
   uint8 props[8][243], bank9[32768], damage[0x800];
   uint16 dungeon[144], overworld[3][80];
   uint16 ending_elder_x[3], ending_elder_y[3];
+  uint16 ending_zelda_x[3], ending_zelda_y[3];
+  uint8 ending_zelda_direction[4];
 } ast_sprites;
 static unsigned AstRead16(const uint8 *p) { return p[0] | p[1] << 8; }
 static unsigned AstRead24(const uint8 *p) { return AstRead16(p) | p[2] << 16; }
@@ -120,6 +122,27 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
     for (unsigned i = 0; i < 3; i++) {
       ast_sprites.ending_elder_x[i] = AstRead16(rom + AstRomOffset(0x850000 | x) + 2*i);
       ast_sprites.ending_elder_y[i] = AstRead16(rom + AstRomOffset(0x850000 | y) + 2*i);
+    }
+    // Original Zelda state $13 uses a three-word pair at $85:F714/F71A;
+    // state $14 indexes the four directions at $85:F766.
+    const uint8 *walk = rom + AstRomOffset(0x85f70c);
+    const uint8 *turn = rom + AstRomOffset(0x85f766);
+    if (memcmp(walk, "\xbd\xb0\x0d\x0a\xa8\xc2\x20\xb9", 8) ||
+        memcmp(walk + 10, "\x8d\x62\x1e\xb9", 4) ||
+        memcmp(walk + 16, "\x8d\x64\x1e", 3) || turn[0] != 0xb9 ||
+        memcmp(turn + 3, "\x9d\xe0\x0d", 3)) return false;
+    x = AstRead16(walk + 8); y = AstRead16(walk + 14);
+    unsigned dirs = AstRead16(turn + 1);
+    if (x < 0x8000 || x > 0xfffa || y < 0x8000 || y > 0xfffa ||
+        dirs < 0x8000 || dirs > 0xfffc) return false;
+    for (unsigned i = 0; i < 3; i++) {
+      ast_sprites.ending_zelda_x[i] = AstRead16(rom + AstRomOffset(0x850000 | x) + 2*i);
+      ast_sprites.ending_zelda_y[i] = AstRead16(rom + AstRomOffset(0x850000 | y) + 2*i);
+    }
+    for (unsigned i = 0; i < 4; i++) {
+      uint8 d = rom[AstRomOffset(0x850000 | dirs) + i];
+      if (d >= 4) return false;
+      ast_sprites.ending_zelda_direction[i] = d;
     }
   }
   memcpy(ast_sprites.bank9,b,32768);

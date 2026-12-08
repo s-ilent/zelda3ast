@@ -2176,6 +2176,19 @@ bool Sprite_AstEndingElderTarget(unsigned index, uint16 *x, uint16 *y) {
   return true;
 }
 
+bool Sprite_AstEndingZeldaTarget(unsigned index, uint16 *x, uint16 *y) {
+  if (!ast_sprites.enabled || index >= 3 || !x || !y) return false;
+  *x = ast_sprites.ending_zelda_x[index];
+  *y = ast_sprites.ending_zelda_y[index];
+  return true;
+}
+
+bool Sprite_AstEndingZeldaDirection(unsigned index, uint8 *direction) {
+  if (!ast_sprites.enabled || index >= 4 || !direction) return false;
+  *direction = ast_sprites.ending_zelda_direction[index];
+  return true;
+}
+
 void Sprite_ApplySpeedTowardsLink(int k, uint8 vel) {  // 86ea04
   ProjectSpeedRet pt = Sprite_ProjectSpeedTowardsLink(k, vel);
   sprite_x_vel[k] = pt.x;
