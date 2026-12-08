@@ -2591,7 +2591,8 @@ void AncillaDraw_EtherOrb(int k, OamEnt *oam) {  // 88aedd
   }
 }
 
-void AncillaAdd_BombosSpell(uint8 a, uint8 y) {  // 88af66
+static void AddBombosSpell(uint8 a, uint8 y, const uint8 *original_table) {
+  if (original_table) { g_ram[0x0e] = y + 1; g_ram[0x0f] = y; }
   int k = AncillaAdd_AddAncilla_Bank08(a, y);
   if (k < 0)
     return;
@@ -2613,7 +2614,7 @@ void AncillaAdd_BombosSpell(uint8 a, uint8 y) {  // 88af66
   ancilla_item_to_link[k] = 0;
   Ancilla_Sfx2_Near(0x2a);
 
-  uint8 t = kGeneratedBombosArr[frame_counter];
+  uint8 t = (original_table ? original_table : kGeneratedBombosArr)[frame_counter];
   t = (t < 0xe0) ? t : t & 0x7f;
   bombos_x_coord[0] = link_x_coord & ~0xff | t;
   bombos_y_coord[0] = link_y_coord & ~0xff | t;
@@ -2632,7 +2633,18 @@ void AncillaAdd_BombosSpell(uint8 a, uint8 y) {  // 88af66
     bombos_x_hi[i] = x >> 8;
     bombos_y_lo[i] = (uint8)y;
     bombos_y_hi[i] = y >> 8;
+    if (original_table) {
+      g_ram[0] = y; g_ram[1] = y >> 8;
+      g_ram[2] = arp.r2; g_ram[3] = 0;
+      g_ram[4] = x; g_ram[5] = x >> 8;
+      g_ram[6] = arp.r6; g_ram[7] = 0;
+      g_ram[8] = 16; g_ram[0x72] = 0xf0;
+    }
   }
+}
+
+void AncillaAdd_BombosSpell(uint8 a, uint8 y) {  // 88af66
+  AddBombosSpell(a, y, NULL);
 }
 
 void Ancilla19_BombosSpell(int k) {  // 88b0ce
@@ -6334,11 +6346,13 @@ void AncillaAdd_BushPoof(uint16 x, uint16 y) {  // 8991c3
   }
 }
 
-void AncillaAdd_EtherSpell(uint8 a, uint8 y) {  // 8991fc
+static void AddEtherSpell(uint8 a, uint8 y, bool original) {
+  if (original) { g_ram[0x0e] = y + 1; g_ram[0x0f] = y; }
   int k = Ancilla_AddAncilla(a, y);
   if (k >= 0) {
     ancilla_item_to_link[k] = 0;
-    ancilla_arr25[k] = 0;
+    if (original) g_ram[0x3c2+k] = 0;
+    else ancilla_arr25[k] = 0;
     ancilla_step[k] = 0;
     flag_custom_spell_anim_active = 1;
     ancilla_aux_timer[k] = 2;
@@ -6358,7 +6372,21 @@ void AncillaAdd_EtherSpell(uint8 a, uint8 y) {  // 8991fc
     ether_y2 = link_y_coord - 16;
     ether_y3 = ether_y2 + 0x24;
     Ancilla_SetXY(k, link_x_coord, y);
+    if (original) {
+      g_ram[0x0e] = kAncilla_Pflags[a];
+      g_ram[0] = y; g_ram[1] = y >> 8;
+      g_ram[2] = link_x_coord; g_ram[3] = link_x_coord >> 8;
+    }
   }
+}
+
+void AncillaAdd_EtherSpell(uint8 a, uint8 y) {  // 8991fc
+  AddEtherSpell(a, y, false);
+}
+
+void Ancilla_AstBroadcastSpell(bool ether, const uint8 *bombos_table) {
+  if (ether) AddEtherSpell(0x18, 0, true);
+  else AddBombosSpell(0x19, 0, bombos_table);
 }
 
 void AncillaAdd_VictorySpin() {  // 8992ac

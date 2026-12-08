@@ -112,6 +112,7 @@ OamEnt *AncillaDraw_EtherBlitzSegment(OamEnt *oam, const AncillaRadialProjection
 void AncillaDraw_EtherBlitz(int k);
 void AncillaDraw_EtherOrb(int k, OamEnt *oam);
 void AncillaAdd_BombosSpell(uint8 a, uint8 y);
+void Ancilla_AstBroadcastSpell(bool ether, const uint8 *bombos_table);
 void Ancilla19_BombosSpell(int k);
 void BombosSpell_ControlFireColumns(int k);
 void BombosSpell_FinishFireColumns(int kk);
