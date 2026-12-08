@@ -107,5 +107,21 @@ class ExportGateTests(unittest.TestCase):
             self.check_manifest(report)
 
 
+class PlayerOamParityTests(unittest.TestCase):
+    def test_matching_boundary(self):
+        from full_gate_cases import ROOM_PROPERTY_FIELDS, require_rows
+        row = dict.fromkeys(ROOM_PROPERTY_FIELDS, '0')
+        require_rows([row], 1, ROOM_PROPERTY_FIELDS, 'room/property')
+
+    def test_old_scratch_allowance_rejected(self):
+        from full_gate_cases import ROOM_PROPERTY_FIELDS, require_rows
+        row = dict.fromkeys(ROOM_PROPERTY_FIELDS, '0')
+        for value in ('1', '2', None):
+            with self.subTest(value=value):
+                bad = dict(row, player_oam_scratch=value)
+                with self.assertRaisesRegex(AssertionError, 'player_oam_scratch'):
+                    require_rows([row, bad], 2, ROOM_PROPERTY_FIELDS, 'room/property')
+
+
 if __name__ == '__main__':
     unittest.main()

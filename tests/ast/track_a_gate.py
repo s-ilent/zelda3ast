@@ -1,5 +1,6 @@
 """Track A mandatory additional original world comparisons, shared by both gates."""
 from verification_integrity import read_csv, validate_room_identities
+from full_gate_cases import ROOM_PROPERTY_FIELDS
 
 PROBES = ["original_overworld_loading_reconcile_probe","original_overworld_transition_probe","original_overworld_scroll_transition_probe","original_overworld_entrance_probe","original_overworld_reentry_reconcile_probe"]
 WRAPPED = ('original_overworld_loading_reconcile_probe','original_overworld_reentry_reconcile_probe')
@@ -14,7 +15,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
         label=f'overworld-loading-w{w}'
         r=capture(label,[str(t/'original_overworld_loading_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
         prior=read_csv(r.stdout)
-        require_rows(prior,{1:4683,2:3920,3:3605,4:1515}[w],('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        require_rows(prior,{1:4683,2:3920,3:3605,4:1515}[w],ROOM_PROPERTY_FIELDS,label)
         validate_room_identities(prior,w)
         assert all(x['native_x']==x['reference_x'] and x['native_y']==x['reference_y'] and x['ref_pc']=='808088' for x in prior)
         keys='week identity stage steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam module submodule'.split()
@@ -24,13 +25,13 @@ def execute(t,assets,out,capture,require_rows,write_rows):
         moving=[x for x in chain if x['stage']=='movement']
         tf=[x for x in chain if x['stage'] in ('edge','transition')]
         assert len(chain)==len(loaded)+len(walking)+len(moving)+len(tf)
-        require_rows(tf,133 if w==1 else 0,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        require_rows(tf,133 if w==1 else 0,ROOM_PROPERTY_FIELDS,label)
         if w==1:
             assert [(int(x['week']),int(x['identity']),x['stage'],int(x['module']),int(x['submodule'])) for x in tf]==[(1,i,stage,9,n) for i in range(1,8) for stage,n in [('edge',1)]+[('transition',min(6,j+2)) for j in range(18)]]
             assert all(int(x['steps'])>0 for x in tf)
         transition_frames.extend(tf)
         count={1:162,2:124,3:0,4:0}[w]
-        require_rows(moving,7*count,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        require_rows(moving,7*count,ROOM_PROPERTY_FIELDS,label)
         assert [(int(x['week']),int(x['identity']),int(x['module']),int(x['submodule'])) for x in moving]==[(w,i,9,0) for i in range(1,8) for f in range(count)]
         assert all(int(x['steps'])>0 for x in moving)
         movement.extend(moving)
@@ -42,7 +43,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
             rr=[x for x in mp if int(x['identity'])==i]
             assert all((a['x'],a['y'],a['scroll_x'],a['scroll_y'])==(b['prev_x'],b['prev_y'],b['prev_scroll_x'],b['prev_scroll_y']) for a,b in zip(rr,rr[1:]))
         movement_positions.extend(mp)
-        require_rows(walking,238 if w<=2 else 0,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        require_rows(walking,238 if w<=2 else 0,ROOM_PROPERTY_FIELDS,label)
         if w<=2:
             assert [(int(x['week']),int(x['identity']),x['stage']) for x in walking]==[(w,i,stage) for i in range(1,8) for stage in ['iris']*18+['walkout']*16]
             for i in range(1,8):
@@ -51,7 +52,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
                 assert all(int(x['module'])==16 and int(x['submodule']) in (0,1) for x in rr[:17])
             assert all(int(x['steps'])>0 for x in walking)
         iris_walkout.extend(walking)
-        require_rows(loaded,21,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        require_rows(loaded,21,ROOM_PROPERTY_FIELDS,label)
         assert [(int(x['week']),int(x['identity']),x['stage'],int(x['module']),int(x['submodule'])) for x in loaded]==[(w,i,f'frame{f}',m,n) for i in range(1,8) for f,(m,n) in enumerate(((8,1),(8,2),(16,0)))],(label,'fixture sequence')
         assert all(int(x['steps'])>0 for x in loaded)
         load_frames.extend(loaded)
@@ -98,7 +99,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
             rs={**{f'reentry{j}':(9,0) if j<rn-1 else (15,0) for j in range(rn)},**{f'close{j}':(15,1) if j<17 else (6,0) for j in range(18)},'dungeon_entrance':(6,0)}
             rr=[x for x in rc if x['stage'] in rs]
             assert [x for x in rc if x['stage'] not in rs]==[x for x in chain if x['stage'] in ('frame0','frame1','frame2','iris','walkout')]
-            require_rows(rr,7*len(rs),('wram_outside_scratch','sram','vram','cgram','oam'),label)
+            require_rows(rr,7*len(rs),ROOM_PROPERTY_FIELDS,label)
             assert [(int(x['identity']),x['stage']) for x in rr]==[(i,stage) for i in range(1,8) for stage in rs]
             assert all(int(x['week'])==w and int(x['steps'])>0 and (int(x['module']),int(x['submodule']))==rs[x['stage']] for x in rr)
             reentry.extend(rr)
