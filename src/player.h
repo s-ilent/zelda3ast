@@ -150,6 +150,7 @@ void LinkItem_CaneOfByrna();
 bool SearchForByrnaSpark();
 void LinkItem_Net();
 bool CheckYButtonPress();
+bool ZeldaConfigureAstPlayerMagic(const uint8 *rom, size_t size, unsigned week);
 bool LinkCheckMagicCost(uint8 x);
 void Refund_Magic(uint8 x);
 void Link_ItemReset_FromOverworldThings();
