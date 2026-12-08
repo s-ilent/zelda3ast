@@ -38,4 +38,65 @@ bool AstBroadcast_ExtractEventTables(const uint8_t *rom, size_t size, AstEventTa
 // from WRAM $02B2. Unsupported handlers return false without executing a body.
 bool AstBroadcast_NativeEvent(uint8_t *ram, unsigned bit, bool activation, void *context);
 
+// Original per-episode item award helper. The caller owns item acquisition
+// eligibility (including the original room exclusions), not this arithmetic.
+typedef struct AstScoreTables {
+  uint16_t awards[0x51];
+  uint16_t slot[4], bank_word[4];
+} AstScoreTables;
+bool AstBroadcast_ExtractScoreTables(const uint8_t *rom, size_t size, AstScoreTables *out);
+bool AstBroadcast_AddEpisodeScore(uint8_t *ram, const AstScoreTables *tables, uint16_t award);
+bool AstBroadcast_AwardItemScore(uint8_t *ram, const AstScoreTables *tables, unsigned item);
+
+// Verified transition bodies of original wire module $17. Operates on shared
+// g_ram and palette buffers. Does NOT run the sprite/OAM postamble at $9C:CADE;
+// the ending dispatcher must separately supply that verified consumer.
+// False leaves state unchanged for an unimplemented submodule.
+bool AstBroadcast_EndingTransitionStep(void);
+
+// Original scene selectors and timed dialogue/actor cue schedules.
+typedef struct AstEndingSpawn {
+  uint16_t x, y, arg;
+  uint8_t source, type;
+} AstEndingSpawn;
+typedef struct AstEndingTables {
+  uint16_t room[16], ticks[16];
+  uint8_t direction[16], gfx[16], palette[16];
+  uint16_t long_hide[7], long_show[7], long_message[7];
+  uint16_t short_show[2][3], short_hide[2][3], short_message[6], actor_time[10];
+  uint8_t spawn_count[16], effect_pflags;
+  AstEndingSpawn spawn[16][3];
+} AstEndingTables;
+bool AstBroadcast_ExtractEndingTables(const uint8_t *rom, size_t size, AstEndingTables *out);
+// Isolated selection bodies; not the world loader or actor setup.
+bool AstBroadcast_EndingSceneSelect(uint8_t *ram, const AstEndingTables *tables);
+bool AstBroadcast_EndingSceneGraphics(uint8_t *ram, const AstEndingTables *tables, uint8_t *palette);
+typedef enum AstEndingAction {
+  kAstEndingUnsupported, kAstEndingNone, kAstEndingRender, kAstEndingInitialize,
+  kAstEndingActor76First, kAstEndingActor16First, kAstEndingActor76Second, kAstEndingActor16Second,
+  kAstEndingActorEffect, kAstEndingActorPair, kAstEndingActor62,
+} AstEndingAction;
+// At original $9C:CF13 after world loading. The shared actor pool is not
+// reset here; the original caller owns that operation.
+bool AstBroadcast_EndingSpawnSceneActors(const AstEndingTables *tables);
+// After the original common loader returns, restore its caller's submodule.
+// If loading completed, initialize actors and the transition tail.
+bool AstBroadcast_EndingSceneAfterLoad(const AstEndingTables *tables, uint8_t saved_submodule);
+// Consume verified actor cues; false for dialogue or unavailable dependencies.
+bool AstBroadcast_EndingApplyActorCue(const AstEndingTables *tables, AstEndingAction action);
+// Only the timed submodules. Non-None actions require the actual renderer
+// or actor consumer before continuing. No live dispatcher integration yet.
+AstEndingAction AstBroadcast_EndingTimedStep(uint8_t *ram, const AstEndingTables *tables, const AstBroadcastIo *io);
+
+// Shared original save data effects. Caller supplies the existing 12 KiB
+// BS-X SRAM view and 128 KiB WRAM. Returns the wrapping checksum.
+uint16_t AstBroadcast_CommitWorkingSave(uint8_t *ram, uint8_t *sram);
+typedef struct AstEndingExitProgram { uint8_t code[64]; } AstEndingExitProgram;
+bool AstBroadcast_ExtractEndingExit(const uint8_t *rom, size_t size, AstEndingExitProgram *out);
+// Terminal submodule $24 only. Requires an explicit register-write sink;
+// success means the host must stop gameplay and persist the working save.
+// Stops at the original WRAM jump, before the BS-X mapper/BIOS continuation.
+bool AstBroadcast_EndingCommit(uint8_t *ram, uint8_t *sram, size_t sram_size,
+                               const AstEndingExitProgram *program, const AstBroadcastIo *io);
+
 #endif

@@ -59,6 +59,9 @@ void ZeldaAstBuildGlyphIndex(void);
 const uint8 *ZeldaAstGlyphRecord(unsigned glyph);
 void ZeldaAstInitializeSave(void);
 void ZeldaAstCommitWorkingSave(void);
+struct AstBroadcastIo;
+// Original terminal save boundary. Host owns shutdown, disk persistence and handoff.
+bool ZeldaAstPrepareEpisodeExit(const struct AstBroadcastIo *io);
 void ZeldaAstPrepareSavePresentation(void);
 // Bounded first restoration logo continuation: setup, reveal, 192 polls.
 // Returns false at the next unsupported presentation or wrong profile.
@@ -75,6 +78,8 @@ bool ZeldaAstStepRestoredSaveFade(void);
 bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week);
 bool ZeldaAstFinalizeInitialState(void);
 bool ZeldaAstOriginalCampaign(void);
+// At the original item award boundary only, after eligibility checks.
+bool ZeldaAstAwardItemScore(unsigned item);
 unsigned ZeldaAstRestoredCampaignWeek(void);
 // Native code uses upstream module identities. Original AST keeps its wire
 // indices in WRAM. AST slot 0x10 is a no-op; slots 0x15-0x17 are unresolved.
