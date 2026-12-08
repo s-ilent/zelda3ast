@@ -113,3 +113,9 @@ struct AstEndingTables;
 struct AstBroadcastIo;
 // Original timed body including real dialogue/actor consumer; no postamble.
 bool ZeldaAstEndingRunTimedBody(const struct AstEndingTables *tables, const struct AstBroadcastIo *io);
+
+// Original shared ending sprite/player postamble (skip for saved wire $0A).
+bool ZeldaAstEndingRunPostamble(void);
+// Complete original wrapper for supported transition, timed and pose bodies.
+// No scene loader, terminal handoff or NMI; caller stops on failure.
+bool ZeldaAstEndingRunLocalFrame(const struct AstEndingTables *tables, const AstEndingPoseTables *poses, const struct AstBroadcastIo *io);
