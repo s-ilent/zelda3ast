@@ -13,6 +13,7 @@ static struct {
   uint8 weather_route_anim[2][9][8], weather_route_anim_len[2][9];
   uint8 weather_route_delay[2][9], weather_route_dir[2][9];
   uint8 weather_route_target[2][8], weather_route_walk[2][8][2], weather_route_vel[4];
+  uint16 weather_door_pos, weather_door_mask, weather_door_match, weather_door_tiles[2];
   uint16 weather_npc_hidden_x[2], weather_npc_hidden_y[2];
   uint16 dungeon[144], overworld[3][80];
 } ast_sprites;
@@ -152,6 +153,27 @@ static bool AstConfigureCustomActors(const uint8 *rom) {
     unsigned addr=AstRead16(jump+1);
     if (addr<0x8000 || addr>0xff00) return false;
     const uint8 *h=rom+AstRomOffset(0x9f0000|addr);
+    if (!side) {
+      // Validate the original terminal countdown branch and its actual
+      // Map16 position, mask, comparison and door-update call operands.
+      const uint8 *door=h+0x9c;
+      if (memcmp(door,"\xfe\x90\x0d\xfe\x90\x0d\xda\xc2\x30\xa2",10) ||
+          memcmp(door+12,"\x9b\xbf\x00\x20\x7e\x0a\x0a\x0a\xaa\xbf\x02\x80\x8f\x29",14) ||
+          door[28]!=0xc9 || memcmp(door+31,"\xf0\x04\xe2\x30\xfa\x60\xbb\x18\x22",9) ||
+          AstRead24(door+40)!=0x9bc10e) return false;
+      unsigned pos=AstRead16(door+10);
+      if ((pos&1) || pos>=0x1ffe) return false;
+      ast_sprites.weather_door_pos=pos;
+      ast_sprites.weather_door_mask=AstRead16(door+26);
+      ast_sprites.weather_door_match=AstRead16(door+29);
+      const uint8 *d=rom+AstRomOffset(AstRead24(door+40));
+      if (memcmp(d,"\xb0\x0c\xa9",3) || memcmp(d+5,"\x22\x38\xc1\x9b\xa9",5) ||
+          memcmp(d+12,"\x80\x0a\xa9",3) || memcmp(d+17,"\x22\x38\xc1\x9b\xa9",5) ||
+          memcmp(d+24,"\x9f\x02\x20\x7e\xa0\x02\x00\x22\x3f\xc1\x9b\xe2\x30\xa9\x01\x85\x14\x6b",18)) return false;
+      ast_sprites.weather_door_tiles[0]=AstRead16(d+3);
+      ast_sprites.weather_door_tiles[1]=AstRead16(d+10);
+      if (ast_sprites.weather_door_tiles[0]>=4096 || ast_sprites.weather_door_tiles[1]>=4096) return false;
+    }
     unsigned n=side?5:9, m=side?6:8;
     unsigned ops[]={0x10,0x15,side?0x54:0x52,side?0x5e:0x5c,
                     side?0x69:0x67,side?0x7e:0x7c,side?0x83:0x81,side?0x97:0xe0};

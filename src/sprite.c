@@ -4158,12 +4158,26 @@ static void AstWeatherNpcDrawAlternate(int k) {
 }
 
 // Shared route walking uses the original low-byte signed coordinate crossing.
+// Original weather route's two-tile door change. The fixed location is
+// an operand of the original mechanic, not a production eligibility check.
+static void AstWeatherNpcOpenDoor(int k) {
+  sprite_A[k] += 2;
+  unsigned pos=ast_sprites.weather_door_pos;
+  unsigned tile=dung_bg2[pos>>1];
+  if (tile>=4096) Die("AST invalid weather door Map16 index");
+  if ((GetMap16toMap8Table()[tile*4+1]&ast_sprites.weather_door_mask)!=ast_sprites.weather_door_match) return;
+  Overworld_DrawMap16_Persist(pos,ast_sprites.weather_door_tiles[0]);
+  Overworld_DrawMap16_Persist(pos+2,ast_sprites.weather_door_tiles[1]);
+  nmi_load_bg_from_vram=1;
+  SpriteSfx_QueueSfx3WithPan(k,0x15);
+}
+
 static void AstWeatherNpcWalk(int k, unsigned side, unsigned index) {
   if (index >= (side?6:8) || ast_sprites.weather_route_walk[side][index][0]==0xff || sprite_D[k]>=4)
     Die("AST invalid weather NPC walking phase");
   sprite_graphics[k]=ast_sprites.weather_route_walk[side][index][(frame_counter>>3)&1];
   if (!side && sprite_delay_aux1[k]) {
-    if (sprite_delay_aux1[k]==1) Die("AST weather NPC outdoor tile update not ported");
+    if (sprite_delay_aux1[k]==1) AstWeatherNpcOpenDoor(k);
     return;
   }
   if (!side) g_ram[4]=sprite_ai_state[k]==2?2:4;
