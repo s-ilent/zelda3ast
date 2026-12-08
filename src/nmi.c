@@ -162,6 +162,13 @@ void NMI_ReadJoypads(uint16 joypad_input) {  // 8083d1
   uint8 r0 = reversed;
   uint8 r1 = reversed >> 8;
 
+  // Restored AST $80:8459 stores the two auto-read controller bytes
+  // before applying the filters. This is native input, not a reference
+  // scratch copy. Keep the existing ALTTP/original paths unchanged.
+  if (ZeldaAstRestoredCampaignWeek()) {
+    g_ram[0] = r0;
+    g_ram[1] = r1;
+  }
   joypad1L_last = r0;
   filtered_joypad_L = (r0 ^ joypad1L_last2) & r0;
   joypad1L_last2 = r0;
