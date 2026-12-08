@@ -917,3 +917,11 @@ The release validator requires map_cases=10248. See
 [AST85 notes](../../docs/ast/AST85-NOTES.md). The previously described
 AST84 count is historical. No comparison exclusions or ALTTP coverage
 are changed.
+
+## Integrated AST86 event overlays and spotlight
+
+The mandatory map gate now requires 8,082 ordered stage records per
+original episode, 32,328 total (22,080 new). The original AST84 and AST85
+cases are retained. The release verifier requires map_cases=32328;
+earlier counts are historical. See [AST86 notes](../../docs/ast/AST86-NOTES.md).
+No changes to existing masks or ALTTP coverage.

@@ -338,12 +338,14 @@ with tempfile.TemporaryDirectory() as tmp:
         rows=read_csv(r.stdout);require_rows(rows,248 if w else 304,('wram_outside_stack','vram','cgram','oam'),f'overworld-exit-w{w}');validate_exit_identities(rows,w);routine.extend(rows)
         if not w:continue
         label=f'overworld-map-w{w}'
-        r=capture(label,[str(t/'original_overworld_map_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=120)
+        r=capture(label,[str(t/'original_overworld_map_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
         mr=read_csv(r.stdout)
-        require_rows(mr,2562,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        require_rows(mr,8082,('wram_outside_scratch','sram','vram','cgram','oam'),label)
         expected=[(w,sc,f,stage) for all_ in (0,1) for sc in range(64) if not all_ or (sc<56 and sc%8!=7) for f in (0,1) for stage in (('four','tilemap','upload') if all_ else ('one',))]
-        expected += [(w,sc,f,stage) for sc in range(64) if sc<56 and sc%8!=7 for f in range(8) for stage in ('screen','screen_upload')]
+        expected += [(w,sc,f,'event') for sc in range(64) for f in range(2)]
+        expected += [(w,sc,f,stage) for sc in range(64) if sc<56 and sc%8!=7 for f in range(16) for stage in ('screen','screen_upload')]
         expected += [(w,sc,f,stage) for sc in range(64) for f in range(6) for stage in (('overlay','overlay_upload','chain_screen','chain_upload') if sc<56 and sc%8!=7 else ('overlay','overlay_upload'))]
+        expected += [(w,sc,f*18+step,'spotlight') for sc in range(64) for f in range(4) for step in range(18)]
         assert [(int(x['week']),int(x['screen']),int(x['fixture']),x['stage']) for x in mr]==expected,(label,'fixture sequence')
         maps.extend(mr)
         r=capture(f'overworld-properties-w{w}',[str(t/'original_overworld_properties_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
