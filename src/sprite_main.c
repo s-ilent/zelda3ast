@@ -8511,6 +8511,10 @@ static bool AstRunOpeningActor73(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xac) {
+    Sprite_AC_Apple(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x0d) {
     Sprite_0D_Buzzblob(k);
     return;
@@ -25663,10 +25667,12 @@ void SpriteDraw_ShopItem(int k) {  // 9ef4ce
 
 void Sprite_AC_Apple(int k) {  // 9ef515
   if (sprite_ai_state[k]) {
+    if (ZeldaAstOriginalCampaign()) Die("AST moving apple interaction not ported");
     Sprite_Apple(k);
     return;
   }
   if (sprite_E[k] == 0) {
+    if (ZeldaAstOriginalCampaign()) Die("AST apple spawn not ported");
     sprite_state[k] = 0;
     int n = (GetRandomNumber() & 3) + 2;
     do {

@@ -761,7 +761,7 @@ void ResetAncillaAndCutscene() {  // 829e6e
 }
 
 void Module09_Overworld() {  // 82a475
-  if (ZeldaAstOriginalCampaign() && submodule_index > 8 && submodule_index != 10 && submodule_index != 12)
+  if (ZeldaAstOriginalCampaign() && submodule_index > 9 && submodule_index != 10 && submodule_index != 12)
     Die("AST overworld submodule not ported");
   kOverworldSubmodules[submodule_index]();
 

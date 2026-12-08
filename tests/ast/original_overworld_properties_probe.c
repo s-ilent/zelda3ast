@@ -215,6 +215,10 @@ int main(int argc, char **argv) {
 
 #ifdef AST89_FRAMES
 #ifdef AST90_IRIS
+#ifdef AST98_WEEK4
+    assert(week==4);
+    const unsigned load_frames=157;
+#else
     assert(week <= 2);
 #ifdef AST91_WALKOUT
 #ifdef AST92_MOVEMENT
@@ -229,15 +233,26 @@ int main(int argc, char **argv) {
 #else
     const unsigned load_frames = 21;
 #endif
+#endif
 #else
     const unsigned load_frames = 3;
 #endif
     for(unsigned lf=0;lf<load_frames;lf++) {
       assert(lf < 3 ? ZeldaGetMainModule()==8 && submodule_index==lf :
                       lf < 21 ? ZeldaGetMainModule()==16 && submodule_index==(lf==3?0:1) :
+#ifdef AST98_WEEK4
+                      ZeldaGetMainModule()==9 && submodule_index==(lf<39?9:lf<75?10:0));
+#else
                       ZeldaGetMainModule()==9 && submodule_index==(lf<37?10:0));
+#endif
       c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
       uint16 input=0;
+#ifdef AST98_WEEK4
+      input=lf<76?0:lf<96?0x0020:lf<116?0x0080:lf<136?0x0010:lf<156?0x0040:0;
+      uint16 prevx=link_x_coord, prevy=link_y_coord;
+      uint16 prevsx=BG2HOFS_copy2, prevsy=BG2VOFS_copy2;
+      uint8 applied=joypad1H_last & 15;
+#endif
 #ifdef AST92_MOVEMENT
       // One idle frame, 20 each down/right/up/left, then diagonal legs.
       // Week 2 stops after the original $1D actor is loaded, before active AI.
@@ -252,7 +267,7 @@ int main(int argc, char **argv) {
       while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
         assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
       }
-#ifdef AST92_MOVEMENT
+#if defined(AST92_MOVEMENT) || defined(AST98_WEEK4)
       uint8 stripe=ref_ram[0x17]==3;
 #endif
       c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
@@ -264,9 +279,20 @@ int main(int argc, char **argv) {
       char stage[16];
       if(lf<3) snprintf(stage,sizeof(stage),"frame%u",lf);
       else if(lf<21) snprintf(stage,sizeof(stage),"iris%u",lf-3);
+#ifdef AST98_WEEK4
+      else if(lf<39) snprintf(stage,sizeof(stage),"door%u",lf-21);
+      else if(lf<75) snprintf(stage,sizeof(stage),"walk%u",lf-39);
+      else snprintf(stage,sizeof(stage),"free%u",lf-75);
+#else
       else if(lf<37) snprintf(stage,sizeof(stage),"walk%u",lf-21);
       else snprintf(stage,sizeof(stage),"free%u",lf-37);
+#endif
       if(!CheckOpening(sn,minsp,week,id,stage,fs))return 1;
+#ifdef AST98_WEEK4
+      if(lf>=75) fprintf(stderr,"OW_MOVE,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+          week,id,lf-75,input,applied,prevx,prevy,link_x_coord,link_y_coord,
+          prevsx,prevsy,BG2HOFS_copy2,BG2VOFS_copy2,stripe);
+#endif
 #ifdef AST92_MOVEMENT
       if(lf>=37) fprintf(stderr,"OW_MOVE,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
           week,id,lf-37,input,applied,prevx,prevy,link_x_coord,link_y_coord,
