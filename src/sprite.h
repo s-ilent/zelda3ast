@@ -82,6 +82,8 @@ bool Sprite_IsAstConfigured(void);
 void Sprite_LoadAstDamageData(void);
 void Sprite_SetAstCounterSource(uint8 (*sample)(void *), void *context);
 bool Sprite_AstHasCounterSource(void);
+// Original inventory bee hook: true when the actual spawn operation is required.
+bool Sprite_AstNeedsInventoryBee(void);
 uint8 Sprite_AstRandom(bool *carry);
 bool Sprite_AstPrepSupported(unsigned type);
 bool Sprite_TryInitializeAst(int k);
@@ -314,6 +316,8 @@ void UncacheAndExecuteSprite(int k);
 uint8 Sprite_ConvertVelocityToAngle(uint8 x, uint8 y);
 int Sprite_AstSpawnScripted(unsigned source_slot, uint8 what);
 int Sprite_AstSpawnBroadcastFairy(unsigned event_slot);
+bool Sprite_AstMoveToTarget(int k, uint16 x, uint16 y, uint8 speed);
+bool Sprite_AstRunZeldaOpening(int k);
 int Sprite_SpawnDynamically(int k, uint8 what, SpriteSpawnInfo *info);
 int Sprite_SpawnDynamicallyEx(int k, uint8 what, SpriteSpawnInfo *info, int j);
 void SpriteFall_Draw(int k, PrepOamCoordsRet *info);

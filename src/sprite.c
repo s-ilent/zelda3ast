@@ -1108,6 +1108,23 @@ void Sprite_SpawnSecret(int k) {  // 868264
   }
 }
 
+// Original $89:A215 checks that the inventory does NOT already contain the
+// designated good bee, then searches live slots for an existing player bee.
+// Return true only when it would invoke the unported spawn/RNG operation.
+bool Sprite_AstNeedsInventoryBee(void) {
+  if (main_module_index == 0x17) return false;
+  unsigned ep = g_ram[0x2b2];
+  if (!ep) {
+    if (g_ram[0xf359] || g_ram[0xf35c] == 8) return false;
+  } else if (ep == 4) {
+    if (!g_ram[0x1e0a]) return false;
+    for (int i = 0; i < 4; i++) if (g_ram[0xf35c + i] == 8) return false;
+  } else return false;
+  for (int i = 15; i >= 0; i--)
+    if (sprite_state[i] && sprite_type[i] == 0xb2 && sprite_head_dir[i]) return false;
+  return true;
+}
+
 static void Sprite_PrepareFrame() {
   if (!player_is_indoors) {
     ancilla_floor[0] = 0;
@@ -1123,21 +1140,11 @@ static void Sprite_PrepareFrame() {
   Oam_ResetRegionBases();
   Garnish_ExecuteUpperSlots();
   if (ZeldaAstOriginalCampaign()) {
-    // Dynamic original follower and the additional bee/inventory hook are
-    // not yet ported. Only execute the observed no-follower/no-hook path.
-    if (g_ram[0xf3ce]) abort();
-    unsigned ep = g_ram[0x2b2];
-    bool bee_hook = main_module_index != 0x17 &&
-        ((!ep && !g_ram[0xf359] && g_ram[0xf35c] == 8) ||
-         (ep == 4 && g_ram[0x1e0a] && (g_ram[0xf35c] == 8 ||
-          g_ram[0xf35d] == 8 || g_ram[0xf35e] == 8 || g_ram[0xf35f] == 8)));
-    if (bee_hook) {
-      bool already_spawned = false;
-      for (int i = 15; i >= 0; i--)
-        if (sprite_state[i] && sprite_type[i] == 0xb2 && sprite_head_dir[i])
-          already_spawned = true;
-      if (!already_spawned) abort();
-    }
+    // Original follower dispatch owns its mechanic-specific guards.
+    Follower_Main();
+    // The inventory bee hook remains separate.
+    if (Sprite_AstNeedsInventoryBee())
+      Die("AST: original inventory bee spawn/RNG is not implemented");
   } else {
     Follower_Main();
   }
@@ -2147,6 +2154,31 @@ ProjectSpeedRet Sprite_ProjectSpeedTowardsLink(int k, uint8 vel) {  // 86e991
 
   };
   return rv;
+}
+
+// Original scripted movement: project 4.4 fixed-point velocity, move, then
+// snap each axis only when its signed distance is strictly below the threshold.
+// The threshold and destination are shared original script scratch words.
+bool Sprite_AstMoveToTarget(int k, uint16 x, uint16 y, uint8 speed) {
+  WORD(g_ram[0x1e62]) = x;
+  WORD(g_ram[0x1e64]) = y;
+  unsigned threshold = (uint8)(speed + ((speed & 15) ? 16 : 0)) >> 4;
+  WORD(g_ram[0x1e6a]) = threshold;
+  ProjectSpeedRet vel = Sprite_ProjectSpeedTowardsLocation(k, x, y, speed);
+  sprite_x_vel[k] = vel.x;
+  sprite_y_vel[k] = vel.y;
+  Sprite_MoveXY(k);
+  uint16 sx = Sprite_GetX(k), sy = Sprite_GetY(k);
+  uint16 dx = sx - x, dy = sy - y;
+  unsigned count = 0;
+  if ((uint16)(sign16(dx) ? -dx : dx) < threshold) sx = x, count++;
+  if ((uint16)(sign16(dy) ? -dy : dy) < threshold) sy = y, count++;
+  Sprite_SetX(k, sx);
+  Sprite_SetY(k, sy);
+  g_ram[0] = count;
+  WORD(g_ram[2]) = sx;
+  WORD(g_ram[4]) = sy;
+  return count == 2;
 }
 
 void Sprite_ApplySpeedTowardsLink(int k, uint8 vel) {  // 86ea04

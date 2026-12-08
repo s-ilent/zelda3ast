@@ -324,37 +324,24 @@ static void KillAghanim_Func12() {
   savegame_map_icons_indicator = 6;
 }
 
-// Bounded scripted bed-to-elder path, not dialogue dispatch.
-static bool AstCanRunStartingRoomWakeup(void) {
-  return submodule_index == 0 && subsubmodule_index == 0 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
-      g_ram[0x2b2] < 6 && !(g_ram[0x2b2] & 1) &&
-      link_player_handler_state == kPlayerState_AsleepInBed && player_sleep_in_bed_state <= 4 &&
-      !g_ram[0xf3ce] && !(joypad1H_last & 0xf0) && !joypad1L_last;
-}
-
-// Bounded normal dungeon control: original awake starting rooms, D-pad only.
-static bool AstCanRunStartingRoomAnnouncement(void) {
-  return submodule_index == 0 && subsubmodule_index == 0 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
-      link_player_handler_state == kPlayerState_Ground && !g_ram[0xf3ce] &&
-      flag_is_link_immobilized && link_pose_for_item == 2;
-}
-
-static bool AstCanRunStartingRoomMovement(void) {
-  return submodule_index == 0 && subsubmodule_index == 0 && player_is_indoors &&
-      (dungeon_room_index == 0x4e || dungeon_room_index == 0x60 || dungeon_room_index == 0x0e ||
-       (dungeon_room_index == 0x61 && (g_ram[0xf404] & 2) && !player_sleep_in_bed_state)) &&
-      link_player_handler_state == kPlayerState_Ground && !link_auxiliary_state &&
-      !link_give_damage && !link_cape_mode && !link_is_running && !link_item_in_hand &&
-      !link_state_bits && !link_position_mode && !flag_custom_spell_anim_active &&
-      !g_ram[0xf3ce] && !(joypad1H_last & 0xf0) && !joypad1L_last;
+// Ordinary dungeon dispatch selects the implemented player mechanics. The
+// actual handler, sprite and follower operations retain their own guards.
+static bool AstCanRunDungeonPlayer(void) {
+  if (submodule_index || subsubmodule_index || !player_is_indoors) return false;
+  if (link_player_handler_state == kPlayerState_AsleepInBed)
+    return player_sleep_in_bed_state <= 7;
+  if (link_player_handler_state != kPlayerState_Ground) return false;
+  if (flag_is_link_immobilized && link_pose_for_item == 2) return true;
+  return !link_auxiliary_state && !link_give_damage && !link_cape_mode &&
+      !link_is_running && !link_item_in_hand && !link_state_bits &&
+      !link_position_mode && !flag_custom_spell_anim_active &&
+      !(joypad1H_last & 0xf0) && !joypad1L_last;
 }
 
 void Module_MainRouting() {  // 8080b5
   uint8 module = ZeldaGetMainModule();
   // Original world and ordinary dungeon loaders share the room-load body.
-  // Landing wipe, scripted wake-up and bounded awake starting-room movement are verified.
+  // Landing wipe, scripted wake-up and ordinary ground movement use shared handlers.
   if (ZeldaAstOriginalCampaign() && module == 5) {
     ZeldaAstWorldLoadModule();
     return;
@@ -364,7 +351,7 @@ void Module_MainRouting() {  // 8080b5
     AstLoadDungeonRoomAndActors();
     return;
   }
-  if (ZeldaAstOriginalCampaign() && module == 7 && ((submodule_index == 15 && subsubmodule_index <= 1) || AstCanRunStartingRoomMovement() || AstCanRunStartingRoomWakeup() || AstCanRunStartingRoomAnnouncement())) {
+  if (ZeldaAstOriginalCampaign() && module == 7 && ((submodule_index == 15 && subsubmodule_index <= 1) || AstCanRunDungeonPlayer())) {
     Module07_Dungeon();
     return;
   }
@@ -397,16 +384,9 @@ void Module_MainRouting() {  // 8080b5
     Module09_Overworld();
     return;
   }
-  // Original observed opening conversation messages only; other dialogue stays guarded.
+  // Ordinary indoor dialogue shares the original text renderer. The
+  // command and state handlers, not message identities, define support.
   if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
-      !g_ram[0xf3ce] &&
-      ((player_sleep_in_bed_state == 4 && (dialogue_message_index == 17 || dialogue_message_index == 129 || dialogue_message_index == 242)) ||
-       (flag_is_link_immobilized && link_pose_for_item == 2 && dialogue_message_index == 0x41) ||
-       (link_player_handler_state == kPlayerState_Ground &&
-        ((dungeon_room_index == 0x61 && dialogue_message_index == 0xa9) ||
-         (dungeon_room_index == 0x4e && (dialogue_message_index == 0x82 || dialogue_message_index == 0x84)) ||
-         (dungeon_room_index == 0x60 && (dialogue_message_index == 0xf3 || dialogue_message_index == 0xf4))))) &&
       (messaging_module == 0 || (messaging_module == 1 && text_render_state <= 4))) {
     Module0E_Interface();
     return;
@@ -634,8 +614,7 @@ static uint8 ast_load_entrance_override;
 static AstBedInfo ast_beds[4];
 const AstBedInfo *ZeldaAstGetBedInfo() {
   unsigned episode = WORD(g_ram[0x2b2]) >> 1;
-  // The fourth episode has a player-start record but no blanket record.
-  if (episode >= 3) Die("Original AST has no verified Week 4 bed/blanket entry");
+  if (episode >= 4) Die("Invalid original AST bed episode");
   return &ast_beds[episode];
 }
 
@@ -658,10 +637,9 @@ bool ZeldaConfigureAstWorldLoad(const uint8 *rom, size_t size) {
     b->x = bed[2*i] | bed[2*i+1]<<8;
     b->y = bed[8+2*i] | bed[9+2*i]<<8;
     b->timer = bed[16+i]; b->direction = bed[20+i]; b->pose = bed[24+i];
-    if (i < 3) {
-      b->blanket_x = blanket[2*i] | blanket[2*i+1]<<8;
-      b->blanket_y = blanket[6+2*i] | blanket[7+2*i]<<8;
-    }
+    // Fourth entry overlaps the following original ROM bytes.
+    b->blanket_x = blanket[2*i] | blanket[2*i+1]<<8;
+    b->blanket_y = blanket[6+2*i] | blanket[7+2*i]<<8;
   }
   return ZeldaConfigureAstDungeonEntrance(rom, size);
 }
@@ -766,27 +744,41 @@ void ZeldaAstDungeonEntryPrefix(void) {
   ZeldaAstWorldLoadDungeonEntrance();
 }
 
-// Original module 01, including restoration of a temporary entrance.
-// Share the original dungeon room and audio-bank loader.
-void ZeldaAstWorldLoadModule() {
-  ZeldaAstWorldLoadPrefix();
-  uint8 previous = 0;
-  AstWorldLoadRoute route = ZeldaAstWorldLoadPrepareRoute(&previous);
-  ZeldaAstWorldLoadHudAndRoute(route);
-  if (route == kAstWorldLoad_Overworld) return;
-  ZeldaAstWorldLoadDungeonEntrance();
-  AstLoadDungeonRoomAndActors();
-  if (route == kAstWorldLoad_DungeonTemporaryEntrance)
-    g_ram[0xf3ca] = previous;
-}
-
-// Original $82:829F through the song-bank transfer at $82:9BFC.
-static void AstLoadDungeonRoomAndActors(void) {
+// Original room and actor loader, split only at the synchronous SPC boundary.
+static void AstLoadDungeonRoomAndActorsBeforeAudio(void) {
   ZeldaAstDungeonLoadRoomGraphics();
   ZeldaAstDungeonLoadTilesetsAndLighting();
   ZeldaAstDungeonPreparePlayerAndFollower();
   ZeldaAstDungeonFinalizeActors();
+}
+
+static void AstLoadDungeonRoomAndActors(void) {
+  AstLoadDungeonRoomAndActorsBeforeAudio();
   ZeldaAstLoadDungeonSpcIfNeeded();
+}
+
+// Shared original module 01 prefix. Caller retains the temporary entrance
+// until the audio selection returns.
+AstWorldLoadRoute ZeldaAstWorldLoadBeforeAudio(uint8 *previous) {
+  ZeldaAstWorldLoadPrefix();
+  AstWorldLoadRoute route = ZeldaAstWorldLoadPrepareRoute(previous);
+  ZeldaAstWorldLoadHudAndRoute(route);
+  if (route == kAstWorldLoad_Overworld) return route;
+  ZeldaAstWorldLoadDungeonEntrance();
+  AstLoadDungeonRoomAndActorsBeforeAudio();
+  return route;
+}
+
+void ZeldaAstWorldLoadAfterAudio(uint8 previous, bool temporary) {
+  if (temporary) g_ram[0xf3ca] = previous;
+}
+
+void ZeldaAstWorldLoadModule() {
+  uint8 previous = 0;
+  AstWorldLoadRoute route = ZeldaAstWorldLoadBeforeAudio(&previous);
+  if (route == kAstWorldLoad_Overworld) return;
+  ZeldaAstLoadDungeonSpcIfNeeded();
+  ZeldaAstWorldLoadAfterAudio(previous, route == kAstWorldLoad_DungeonTemporaryEntrance);
 }
 
 void Module05_LoadFile() {  // 828136

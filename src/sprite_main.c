@@ -8549,9 +8549,90 @@ static bool AstRunOpeningActor73(int k) {
   return true;
 }
 
+// Original final-week script states 12–18. Other actor scripts remain guarded.
+static void AstRunZeldaOpeningBody(int k, unsigned state) {
+  switch (state) {
+  case 12:
+    if (BG2VOFS_copy2 == 0x100) sprite_ai_state[k]++;
+    break;
+  case 13:
+    if (Sprite_AstMoveToTarget(k, 0x1cf8, 0x0180, 16)) sprite_ai_state[k]++;
+    break;
+  case 14: case 16: case 17:
+    if (Sprite_ReturnIfInactive(k)) return;
+    sprite_ai_state[k]++;
+    Sprite_ShowMessageUnconditional(state == 14 ? 0x128 : state == 16 ? 0x129 : 0x12a);
+    break;
+  case 15:
+    if (Sprite_ReturnIfInactive(k)) return;
+    WORD(g_ram[0x1e6e]) = Sprite_GetY(k);
+    if (Sprite_AstMoveToTarget(k, 0x1ce8, 0x00ee, 16)) sprite_ai_state[k]++;
+    break;
+  case 18: {
+    if (Sprite_ReturnIfInactive(k)) return;
+    bool arrived = Sprite_AstMoveToTarget(k, link_x_coord, link_y_coord + 8, 12);
+    int8 vx = sprite_x_vel[k], vy = sprite_y_vel[k];
+    unsigned ax = vx < 0 ? -vx : vx, ay = vy < 0 ? -vy : vy;
+    if (ax != ay) sprite_D[k] = ax > ay ? (vx < 0 ? 2 : 3) : (vy < 0 ? 0 : 1);
+    if (!arrived) return;
+    int j = 15;
+    while (j >= 0 && (!sprite_state[j] || sprite_type[j] != 0x16)) j--;
+    // Original Y=$FF alias on missing elder; no negative array index.
+    sprite_subtype2[(uint8)j] = 18;
+    sprite_delay_aux1[(uint8)j] = 2;
+    g_ram[0xf3ce] = 1;
+    g_ram[0x2b8] = g_ram[0x2f9] = g_ram[0x2cf] = g_ram[0x2d3] = 0;
+    sprite_state[k] = 0;
+    link_player_handler_state = sprite_E[k];
+    flag_is_link_immobilized = 0;
+    for (unsigned j = 0; j < 20; j++) {
+      g_ram[0x1a36 + j] = BYTE(link_x_coord);
+      g_ram[0x1a51 + j] = HIBYTE(link_x_coord);
+      g_ram[0x1a00 + j] = BYTE(link_y_coord);
+      g_ram[0x1a1b + j] = HIBYTE(link_y_coord);
+      g_ram[0x1a87 + j] = ((link_direction_facing >> 1) & 3) | 8;
+    }
+    sprite_graphics[k] = frame_counter >> 2 & 1;
+    return;
+  }
+  }
+  sprite_graphics[k] = frame_counter >> 3 & 1;
+}
+
+// Original $85:F3C7 actor wrapper. Draw before AI, record the position
+// after AI (even when the body returned early). Ending module skips history.
+bool Sprite_AstRunZeldaOpening(int k) {
+  unsigned state = sprite_ai_state[k];
+  if (state < 12 || state > 18 || sprite_D[k] >= 4 || sprite_graphics[k] >= 2)
+    return false;
+  bool ending = main_module_index == 0x17;
+  if (!ending) {
+    if (sprite_B[k] >= 27) return false;
+    AstPublishOpeningActorPosition(k);
+  }
+  CrystalMaiden_Draw(k);
+  if (ending || !sprite_delay_aux2[k]) {
+    AstRunZeldaOpeningBody(k, state);
+    if (!ending) {
+      unsigned j = sprite_B[k];
+      g_ram[0x1a36 + j] = sprite_x_lo[k];
+      g_ram[0x1a51 + j] = sprite_x_hi[k];
+      g_ram[0x1a00 + j] = sprite_y_lo[k];
+      g_ram[0x1a1b + j] = sprite_y_hi[k];
+      g_ram[0x1a87 + j] = sprite_D[k];
+      sprite_B[k] = j == 26 ? 0 : j + 1;
+    }
+  }
+  return true;
+}
+
 void SpriteActive_Main(int k) {  // 869271
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c) {
     Sprite_6C_MirrorPortal(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x76) {
+    if (!Sprite_AstRunZeldaOpening(k)) abort();
     return;
   }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x73) {

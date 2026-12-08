@@ -5,6 +5,7 @@ typedef struct TagalongMessageInfo {
   uint16 y, x, bit, msg, tagalong;
 } TagalongMessageInfo;
 
+bool ZeldaConfigureAstFollower(const uint8 *rom, size_t size);
 bool Tagalong_IsFollowing();
 bool Follower_ValidateMessageFreedom();
 void Follower_MoveTowardsLink();
