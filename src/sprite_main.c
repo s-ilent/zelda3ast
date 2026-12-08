@@ -6629,15 +6629,19 @@ bool ZeldaAstRunOpeningElder(int k) {
     sprite_subtype2[k]++;
     return true;
   }
-  case 1: case 5: case 10:
+  case 1: case 5: case 10: case 15:
     if (submodule_index == 2) return true;
     sprite_subtype2[k]++;
     ZeldaAstAddOpeningAnnouncement();
     player_sleep_in_bed_state++;
-    g_ram[0xf3c8] = 1;
-    ZeldaAstCommitWorkingSave();
-    g_ram[0x37c] = 0;
-    link_player_handler_state = 0;
+    // $85:E7FC: episode four leaves the sleeping handler in place;
+    // the later elder state 18 owns save commit and control release.
+    if (g_ram[0x2b2] != 6) {
+      g_ram[0xf3c8] = 1;
+      ZeldaAstCommitWorkingSave();
+      g_ram[0x37c] = 0;
+      link_player_handler_state = 0;
+    }
     g_ram[0x202] = 1;
     Hud_SearchForEquippedItem(); Hud_Rebuild(); Hud_UpdateEquippedItem();
     return true;
