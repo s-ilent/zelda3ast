@@ -7,6 +7,7 @@
 #include "src/ending.h"
 #include "src/ast_broadcast.h"
 #include "src/messaging.h"
+#include "src/sprite_main.h"
 
 uint8_t __real_cart_read(Cart *, uint8_t, uint16_t);
 uint8_t __wrap_cart_read(Cart *c, uint8_t b, uint16_t a) {
@@ -14,14 +15,14 @@ uint8_t __wrap_cart_read(Cart *c, uint8_t b, uint16_t a) {
     return c->ram[(b - 0x10) * 0x1000 + a - 0x5000];
   return __real_cart_read(c, b, a);
 }
-static unsigned minsp, cases, variant, pose, tick, witch_entry, witch_slot;
+static unsigned minsp, cases, variant, pose, tick, witch_entry, witch_slot, witch_actor;
 static bool dialogue_scratch;
 static unsigned long long steps;
 static void Run(Snes *sn, unsigned entry, unsigned end, bool local) {
   Cpu *c = sn->cpu;
   c->k = c->db = entry >> 16; c->pc = entry; c->dp = 0; c->e = false;
   c->sp = local ? 0x1fd : 0x1ff; cpu_setFlags(c, 0x30); c->a = c->x = c->y = 0;
-  if(entry==witch_entry)c->x=witch_slot;
+  if(entry==witch_entry||entry==0x86e2ff||entry==witch_actor)c->x=witch_slot;
   if (local) WORD(sn->ram[0x1fe]) = 0x7fff;
   unsigned n = 0;
   while (!(c->k == (entry >> 16) && c->sp == 0x1ff &&
@@ -51,6 +52,7 @@ static void Init(Snes *sn, unsigned dir, unsigned floor, unsigned sort,
   BG2HOFS_copy2 = 0x100; BG2VOFS_copy2 = 0x200;
   memset(g_ram + 0x800, 0x55, 0x280); scratch_0 = 0x1234; scratch_1 = 0x5678;
 }
+static uint8 Counter(void *unused) { (void)unused; return 0xff; }
 static void Seed(Snes *sn) {
   memcpy(sn->ram, g_ram, 0x20000); memcpy(sn->cart->ram, g_zenv.sram, 0x4000); minsp = 0x1ff;
 }
@@ -60,8 +62,12 @@ int main(int argc, char **argv) {
   unsigned week = atoi(argv[3]);
   static const unsigned witch_entries[]={0x9f9e52,0x9fa400,0x9fab44,0x9fa5f8};
   witch_entry=witch_entries[week-1];
+  static const unsigned witch_actors[]={0x9f9c10,0x9fa1be,0x9fa902,0x9fa3b6};
+  witch_actor=witch_actors[week-1];
   assert(ZeldaInstallAssetPack(assets, as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
   assert(Sprite_ConfigureAst(rom, os, week, false)); assert(ZeldaConfigureAstCampaign(rom, os, week));
+  // Existing headless PPU returns FF for $213C; not a physical H-counter model.
+  Sprite_SetAstCounterSource(Counter,NULL);
   AstEndingPoseTables poses; assert(ZeldaAstExtractEndingPoseTables(rom, os, &poses));
   uint8 ref_ram[0x20000]; Snes *sn = snes_init(ref_ram); cart_load(sn->cart, 1, rom, os, 0x4000);
   AstEndingTables tables; assert(AstBroadcast_ExtractEndingTables(rom, os, &tables));
@@ -88,7 +94,7 @@ int main(int argc, char **argv) {
     unsigned index=ep*4+scene;
     bool supported=tables.spawn_count[index]!=0;
     for(unsigned i=0;i<tables.spawn_count[index];i++)
-      if(tables.spawn[index][i].type!=0x16 && tables.spawn[index][i].type!=0x73 && tables.spawn[index][i].type!=0x76) supported=false;
+      if(tables.spawn[index][i].type!=0x16 && tables.spawn[index][i].type!=0x73 && tables.spawn[index][i].type!=0x76 && tables.spawn[index][i].type!=0x36) supported=false;
     if(!supported)continue;
     for(variant=0;variant<2;variant++) {
       Init(sn,1,variant,variant,0,variant);g_ram[0x2b2]=ep*2;g_ram[0x1e81]=scene;
@@ -108,7 +114,7 @@ int main(int argc, char **argv) {
       printf("ep=%u scene=%u fixture=%u ticks=%u end=%02x\n",ep,scene,variant,tick,submodule_index);sequences++;
     }
   }
-  assert(sequences==14);
+  assert(sequences==20);
   dialogue_scratch=false;
   unsigned pose_start=cases;
   for(variant=0;variant<12;variant++) {
@@ -181,6 +187,56 @@ int main(int argc, char **argv) {
     Run(sn,witch_entry,0x8000,true);
   }
   printf("witch renderer cases=%u\n",cases-witch_start);
+  unsigned barrier_start=cases, contacts=0, blinks=0;
+  for(unsigned shape=1;shape<=31;shape++)for(variant=0;variant<128;variant++) {
+    Init(sn,1,0,0,0,variant);witch_slot=15;
+    int j=Sprite_AstSpawnScripted(0,0x36);assert(j==15);
+    Sprite_SetX(j,0x180);Sprite_SetY(j,0x280);
+    sprite_flags4[j]=shape;sprite_floor[j]=(variant>>6)&1;
+    sprite_z[j]=variant%8;countdown_for_blink=variant&1?0:4;
+    static const int off[]={-40,-16,-8,0,8,16,40,128};
+    link_x_coord=0x180+off[variant&7];link_y_coord=0x280+off[(variant>>3)&7];
+    link_x_coord_prev=0x180+off[(variant+3)&7];link_y_coord_prev=0x280+off[((variant>>3)+3)&7];
+    Seed(sn);bool contact;assert(Sprite_AstBarrierContact(j,&contact));Run(sn,0x86e2ff,0,false);
+    assert(contact==!!(cpu_getFlags(sn->cpu)&1));contacts+=contact;blinks+=countdown_for_blink==0x3a;
+  }
+  assert(contacts&&blinks);printf("barrier cases=%u contacts=%u blinks=%u\n",cases-barrier_start,contacts,blinks);
+  unsigned active_start=cases, rollbacks=0, cancels=0;
+  for(variant=0;variant<16;variant++) {
+    Init(sn,1,variant&1,variant%3,0,variant);
+    submodule_index=8;WORD(g_ram[0x1e83])=0x700;g_ram[0x2b2]=0;
+    int j=Sprite_AstSpawnScripted(0,0x36);assert(j>=0);
+    Sprite_SetX(j,0x180);Sprite_SetY(j,0x280);sprite_D[j]=variant%4;sprite_floor[j]=variant&1;
+    link_x_coord_prev=0x150;link_y_coord_prev=0x250;
+    if(variant&2){link_x_coord=0x180;link_y_coord=0x280;}
+    if(variant&4){link_x_coord_prev=0x180;link_y_coord_prev=0x280;}
+    if(variant&8){link_is_running=1;ancilla_type[4]=0x1e;g_ram[0x32c]=0x77;}
+    Seed(sn);
+    for(tick=0;tick<512;tick++){
+      frame_counter=sn->ram[0x1a]=tick;
+      uint16 oldx=link_x_coord,oldy=link_y_coord;bool running=link_is_running;
+      assert(ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));Run(sn,0x9ccad6,0,false);
+      rollbacks+=oldx!=link_x_coord||oldy!=link_y_coord;cancels+=running&&!link_is_running;
+    }
+  }
+  assert(rollbacks&&cancels);printf("witch active sequences=16 frames=%u rollbacks=%u dash_cancels=%u\n",cases-active_start,rollbacks,cancels);
+  // A hookshot in flight also engages a separate player-OAM path; exercise
+  // the actual witch actor entry independently of that unverified consumer.
+  unsigned hook_start=cases, hook_cancels=0;
+  for(variant=0;variant<32;variant++) {
+    Init(sn,1,0,variant%3,0,variant);witch_slot=15;
+    int j=Sprite_AstSpawnScripted(0,0x36);assert(j==15);
+    submodule_index=8;Sprite_SetX(j,0x180);Sprite_SetY(j,0x280);sprite_D[j]=variant%4;
+    cur_sprite_x=Sprite_GetX(j);cur_sprite_y=Sprite_GetY(j);
+    sprite_obj_prio[j]=0x20;oam_cur_ptr=0x840;oam_ext_cur_ptr=0xa30;
+    oam_region_base[1]=0x80;oam_region_base[2]=0x100;
+    link_x_coord=0x180;link_y_coord=0x280;link_x_coord_prev=0x150;link_y_coord_prev=0x250;
+    related_to_hookshot=1;ancilla_type[variant%5]=0x1f;
+    if(variant&8){link_is_running=1;g_ram[0x32c]=0x77;}
+    frame_counter=(variant&16)?0:1;byte_7E0FA1=variant*11;
+    Seed(sn);SpriteActive_Main(j);Run(sn,witch_actor,0,false);hook_cancels+=!related_to_hookshot;
+  }
+  assert(hook_cancels);printf("witch hookshot cases=%u cancellations=%u\n",cases-hook_start,hook_cancels);
   // Unimplemented loader/terminal entries are rejected without mutation.
   Init(sn,1,0,0,0,0);submodule_index=4;Seed(sn);
   assert(!ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));assert(!memcmp(g_ram,sn->ram,0x20000));

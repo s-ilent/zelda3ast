@@ -11,6 +11,7 @@ static struct {
   uint16 ending_zelda_x[3], ending_zelda_y[3];
   uint8 ending_zelda_direction[4];
   uint8 witch_stir[128], witch_body[24], witch_face[16];
+  uint8 barrier_x[62], barrier_y[62], barrier_size[62];
 } ast_sprites;
 static unsigned AstRead16(const uint8 *p) { return p[0] | p[1] << 8; }
 static unsigned AstRead24(const uint8 *p) { return AstRead16(p) | p[2] << 16; }
@@ -155,6 +156,20 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
     memcpy(ast_sprites.witch_stir, rom + AstRomOffset(0x9f0000 | stir), 128);
     memcpy(ast_sprites.witch_body, rom + AstRomOffset(0x9f0000 | body), 24);
     memcpy(ast_sprites.witch_face, rom + AstRomOffset(0x9f0000 | face), 16);
+    // The original non-damaging contact path at $86:E37D calls a relocated
+    // box decoder; its offsets use (flags4 & 31) - 1, not ALTTP's index.
+    const uint8 *contact = rom + AstRomOffset(0x86e391);
+    unsigned hitbox = AstRead24(contact + 1);
+    if (contact[0] != 0x22 || hitbox >> 16 != 0x9f || (hitbox & 0xffff) < 0x8000 ||
+        (hitbox & 0xffff) > 0xffb9) return false;
+    const uint8 *box = rom + AstRomOffset(hitbox);
+    if (memcmp(box, "\x8b\x4b\xab\xbd\x70\x0f\x30\x3f\x5a\xbd\x60\x0f\x29\x1f\x3a\x0a\xa8\xbd\x10\x0d\x18\x79", 22) ||
+        box[38] != 0x79 || box[61] != 0xb9) return false;
+    unsigned hx = AstRead16(box + 22), hy = AstRead16(box + 39), hs = AstRead16(box + 62);
+    if (hx < 0x8000 || hx > 0xffc2 || hy < 0x8000 || hy > 0xffc2 || hs < 0x8000 || hs > 0xffc2) return false;
+    memcpy(ast_sprites.barrier_x, rom + AstRomOffset(0x9f0000 | hx), 62);
+    memcpy(ast_sprites.barrier_y, rom + AstRomOffset(0x9f0000 | hy), 62);
+    memcpy(ast_sprites.barrier_size, rom + AstRomOffset(0x9f0000 | hs), 62);
   }
   memcpy(ast_sprites.bank9,b,32768);
   ast_sprites.week=week; ast_sprites.weather_hook=hook; ast_sprites.enabled=true;

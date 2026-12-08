@@ -196,6 +196,7 @@ bool Sprite_AstEndingElderTarget(unsigned index, uint16 *x, uint16 *y);
 bool Sprite_AstEndingZeldaTarget(unsigned index, uint16 *x, uint16 *y);
 bool Sprite_AstEndingZeldaDirection(unsigned index, uint8 *direction);
 bool Sprite_AstDrawWitch(int k);
+bool Sprite_AstBarrierContact(int k, bool *contact);
 uint8 Sprite_DirectionToFaceLink(int k, PointU8 *coords_out);
 PairU8 Sprite_IsRightOfLink(int k);
 PairU8 Sprite_IsBelowLink(int k);

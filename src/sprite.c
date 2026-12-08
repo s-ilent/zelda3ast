@@ -3002,12 +3002,9 @@ void Sprite_SetupHitBox(int k, SpriteHitBox *hb) {  // 86f7ef
 }
 
 // Returns the carry flag
-bool CheckIfHitBoxesOverlap(SpriteHitBox *hb) {  // 86f836
+static bool CheckHitBoxAxes(SpriteHitBox *hb) {
   int t;
   uint8 r15, r12;
-
-  if (hb->r8_xhi == 0x80 || hb->r10_spr_xhi == 0x80)
-    return false;
 
   t = hb->r5_spr_ylo - hb->r1_ylo;
   r15 = t + hb->r7_spr_ysize;
@@ -3027,6 +3024,39 @@ bool CheckIfHitBoxesOverlap(SpriteHitBox *hb) {  // 86f836
   if ((uint8)(hb->r2 + hb->r6_spr_xsize) < r15)
     return false;
 
+  return true;
+}
+
+bool CheckIfHitBoxesOverlap(SpriteHitBox *hb) {  // 86f836
+  if (hb->r8_xhi == 0x80 || hb->r10_spr_xhi == 0x80) return false;
+  return CheckHitBoxAxes(hb);
+}
+
+// Original $86:E2FF/$E37D, the non-damaging rectangular contact path.
+// First test the previous player position, then the current one. An overlap
+// at the previous position suppresses current Y and starts the blink timer.
+// Point hitboxes, damaging actors, and the negative-Z stale scratch path are
+// not this operation and are deliberately not enabled here.
+bool Sprite_AstBarrierContact(int k, bool *contact) {
+  if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || (unsigned)k >= 16 || !contact) return false;
+  if (link_is_on_lower_level != sprite_floor[k]) { *contact = false; return true; }
+  unsigned index = sprite_flags4[k] & 31;
+  if (!index || !sign8(sprite_flags2[k]) || sign8(sprite_z[k])) return false;
+  unsigned i = 2 * (index - 1);
+  uint16 x = Sprite_GetX(k) + (uint16)(ast_sprites.barrier_x[i] | ast_sprites.barrier_x[i+1] << 8);
+  uint16 y = Sprite_GetY(k) + (uint16)(ast_sprites.barrier_y[i] | ast_sprites.barrier_y[i+1] << 8) - sprite_z[k];
+  uint16 px = link_x_coord_prev + 4, py = link_y_coord_prev + 8;
+  SpriteHitBox hb = { .r0_xlo = px, .r8_xhi = px >> 8, .r1_ylo = py, .r9_yhi = py >> 8,
+    .r2 = 8, .r3 = 8, .r4_spr_xlo = x, .r10_spr_xhi = x >> 8,
+    .r5_spr_ylo = y, .r11_spr_yhi = y >> 8, .r6_spr_xsize = ast_sprites.barrier_size[i],
+    .r7_spr_ysize = ast_sprites.barrier_size[i+1] };
+  bool previous = CheckHitBoxAxes(&hb);
+  Link_SetupHitBox(&hb);
+  if (previous) {
+    hb.r9_yhi = 0x80;
+    if (!countdown_for_blink) countdown_for_blink = 0x3a;
+  }
+  *contact = CheckHitBoxAxes(&hb);
   return true;
 }
 
