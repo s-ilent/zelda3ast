@@ -6864,20 +6864,37 @@ void FireRodShot_BecomeSkullWoodsFire(int k) {  // 899c4f
 
 }
 
+static void Ancilla_InitAllocatedSlot(int k, uint8 a, uint8 numspr) {
+  ancilla_type[k] = a;
+  ancilla_floor[k] = link_is_on_lower_level;
+  ancilla_floor2[k] = link_is_on_lower_level_mirror;
+  ancilla_y_vel[k] = 0;
+  ancilla_x_vel[k] = 0;
+  ancilla_objprio[k] = 0;
+  ancilla_U[k] = 0;
+  ancilla_numspr[k] = numspr;
+}
+
 int Ancilla_AddAncilla(uint8 a, uint8 y) {  // 899ce2
   int k = Ancilla_AllocInit(a, y);
-  if (k >= 0) {
-    ancilla_type[k] = a;
-    ancilla_floor[k] = link_is_on_lower_level;
-    ancilla_floor2[k] = link_is_on_lower_level_mirror;
-    ancilla_y_vel[k] = 0;
-    ancilla_x_vel[k] = 0;
-    ancilla_objprio[k] = 0;
-    ancilla_U[k] = 0;
-    ancilla_numspr[k] = kAncilla_Pflags[a];
-  }
+  if (k >= 0) Ancilla_InitAllocatedSlot(k, a, kAncilla_Pflags[a]);
   return k;
 }
+
+// Original $89:9235. Type $48 is beyond ALTTP's allocation property table;
+// the caller supplies the actual original value. No new effect renderer here.
+void Ancilla_AstEndingEffect(uint8 numspr) {
+  g_ram[0x0e] = 2; g_ram[0x0f] = 1;
+  int k = Ancilla_AllocInit(0x48, 1);
+  if (k < 0) return;
+  Ancilla_InitAllocatedSlot(k, 0x48, numspr);
+  g_ram[0x0e] = numspr;
+  g_ram[0x3b1+k] = 4;
+  g_ram[0xc5e + k] = 0;
+  g_ram[0xc04+k] = g_ram[0xbfa+k] = 0x68;
+  g_ram[0xc18+k] = g_ram[0xc0e + k] = 0;
+}
+
 
 bool AncillaAdd_CheckForPresence(uint8 a) {  // 899d20
   for (int k = 5; k >= 0; k--) {
