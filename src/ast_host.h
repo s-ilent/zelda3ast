@@ -15,4 +15,7 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview);
 // One independent native NMI/main pair. Muted preview only; no recorder,
 // synthetic gameplay state, audio queue or disk persistence side effects.
 bool AstHostAdvanceOpeningFrame(uint16 input);
+// Optional explicit SRAM output; no-op in the default read-only preview.
+// Call after successful native frames and on clean exit. False is terminal.
+bool AstHostFlushSave(bool final);
 #endif

@@ -113,3 +113,41 @@ cc -std=c11 -Wall -Wextra -Wno-unused-parameter -Werror \\
 This checks all 4,096 ordinary controller bit patterns, opposite-direction
 filtering, wrong phases, seeded-runtime rejection and both failed phase calls.
 It is deliberately not a ROM comparison or SDL build.
+
+## Explicit cartridge SRAM output (D26; draft)
+
+The opening preview remains read-only unless the caller explicitly supplies
+`--save-out FILE`. This option is rejected for either kind of boot check.
+A different output must be absent at launch; updating an existing file
+requires the exact same path as `--sram FILE`. The input is never overwritten
+implicitly. Selecting a later episode with a loaded earlier save permits
+original native carry logic; the host does not edit episode or identity bytes.
+A newly committed image must have the selected episode, identity and avatar.
+
+After each successful native frame and at clean exit, the host may persist
+the complete checksum-valid cartridge image. It never creates a save from
+working WRAM or repairs a checksum. Unchanged images cause no disk writes.
+An intermediate invalid image is skipped; an invalid image at clean exit
+reports failure and retains the last valid disk save. Sequential external
+changes, removal or appearance of the destination are rejected. A write or
+durability error terminates the preview with nonzero status; a successful
+replacement whose directory flush failed is reported distinctly. The
+underlying API is single-writer, not an interprocess locking protocol.
+No implicit file naming, directories or ALTTP save-state commands are added.
+
+ROM-free POSIX storage contract test (independently constructed valid
+cartridge-format fixtures, real disk I/O; no SDL or native boot claim):
+
+```sh
+mkdir -p /tmp/ast-save-session-empty
+cc -std=c11 -Wall -Wextra -Werror -I. -iquote src \
+  tests/ast/ast_save_session_test.c src/ast_save.c \
+  -Wl,--wrap=rename,--wrap=fsync -o /tmp/ast-save-session-test
+/tmp/ast-save-session-test /tmp/ast-save-session-empty
+```
+
+The test covers all 56 episode/identity/avatar combinations, carry, exact
+readback including high SRAM, no-op writes, invalid destination, external
+replacement/removal/appearance and pre/post-rename fsync failures. The host
+frame-loop integration and Windows file-I/O implementation still require
+actual desktop and private combined gates.
