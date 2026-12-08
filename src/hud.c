@@ -22,6 +22,9 @@ static void Hud_ReorderItem(int direction);
 static void Hud_Update_Magic();
 static void Hud_Update_Inventory();
 static void Hud_Update_Hearts();
+static void AstMenuDrawItems(void);
+static void AstMenuDrawSelection(void);
+static void AstMenuNormal(void);
 
 const uint8 kMaxBombsForLevel[] = { 10, 15, 20, 25, 30, 35, 40, 50 };
 const uint8 kMaxArrowsForLevel[] = { 30, 35, 40, 45, 50, 55, 60, 70 };
@@ -636,6 +639,7 @@ uint8 *GetCurrentItemButtonPtr(int i) {
 }
 
 void Hud_NormalMenu() {  // 8ddf15
+  if (ZeldaAstOriginalCampaign()) { AstMenuNormal(); return; }
   timer_for_flashing_circle++;
   if (!BYTE(joypad1H_last))
     BYTE(hud_tmp1) = 0;
@@ -729,6 +733,8 @@ static bool ast_hud_ready;
 
 static unsigned AstHudRead16(const uint8 *p) { return p[0] | p[1] << 8; }
 
+#include "ast_inventory.inc"
+
 bool ZeldaConfigureAstHud(const uint8 *rom, size_t size, unsigned week) {
   ast_hud_ready = false;
   if (!rom || size != 0x100000 || week < 1 || week > 4) return false;
@@ -751,6 +757,7 @@ bool ZeldaConfigureAstHud(const uint8 *rom, size_t size, unsigned week) {
     memcpy(ast_hud_icons[i], bank + p - 0x8000, end-p);
   }
   #undef AST_HUD_ROM
+  if (!AstMenuConfigure(bank, delta)) return false;
   ast_hud_ready = true;
   return true;
 }
@@ -1070,6 +1077,7 @@ static void CopyTilesForSwitchLR(int switch_lr) {
 static const uint8 kSwitchLR_palettes[] = { 7, 3, 4, 4 };
 
 void Hud_DrawYButtonItems() {  // 8de3d9
+  if (ZeldaAstOriginalCampaign()) { AstMenuDrawItems(); return; }
   uint16 *dst = uvram_screen.row[0].col;
   int x = kNewStyleInventory ? 0 : 1;
 
@@ -1226,6 +1234,7 @@ void Hud_DrawProgressIcons_Crystals() {  // 8dea62
 }
 
 void Hud_DrawSelectedYButtonItem() {  // 8deb3a
+  if (ZeldaAstOriginalCampaign()) { AstMenuDrawSelection(); return; }
   static const uint16 kHudBottlesItemText[128] = {
     0x24f5, 0x24f5, 0x24f5, 0x24f5, 0x24f5, 0x24f5, 0x24f5, 0x24f5, 0x255c, 0x2564, 0x2562, 0x2557, 0x2561, 0x255e, 0x255e, 0x255c,
     0x24f5, 0x24f5, 0x24f5, 0x24f5, 0x24f5, 0x24f5, 0x24f5, 0x24f5, 0x2551, 0x255e, 0x2563, 0x2563, 0x255b, 0x2554, 0x24f5, 0x24f5,
