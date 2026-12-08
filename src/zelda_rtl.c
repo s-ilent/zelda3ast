@@ -269,6 +269,7 @@ static struct {
   uint16 masks[4][60], delays[4][60];
   AstEventTables event_tables;
   AstScoreTables score_tables;
+  AstEndingExitProgram ending_exit;
   uint16 glyph_index[513];
   uint8 save_defaults[62], save_defaults_debug[62];
   uint16 start_identity_masks[7], start_signature, start_thresholds[4][2];
@@ -341,7 +342,8 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   if (!rom || (size != 0x400000 && size != 0x100000) || week < 1 || week > 4) return false;
   bool original = size == 0x100000;
   if (original && (!AstBroadcast_ExtractEventTables(rom, size, &ast_campaign.event_tables) ||
-                   !AstBroadcast_ExtractScoreTables(rom, size, &ast_campaign.score_tables))) return false;
+                   !AstBroadcast_ExtractScoreTables(rom, size, &ast_campaign.score_tables) ||
+                   !AstBroadcast_ExtractEndingExit(rom, size, &ast_campaign.ending_exit))) return false;
   const uint8 *p = rom + AstCampaignRomOffset(roots[week - 1]);
   if (memcmp(p, "\x8b\x4b\xab\xac\xb2\x02\xb9", 7) ||
       p[9] != 0x85 || p[10] != 2 || p[11] != 0xb9 ||
@@ -427,12 +429,12 @@ static unsigned AstSaveGet(unsigned off) { return AstCampaignRead16(g_zenv.sram 
 void ZeldaAstCommitWorkingSave(void) {
   // Original $80:8996: update the per-room byte, commit the 0x500-byte
   // working save, then calculate the wrapping byte sum over three 4 KiB banks.
-  if (g_ram[0x40c] != 0xff) g_ram[0xf37e + (g_ram[0x40c] >> 1)] = g_ram[0xf371];
-  memcpy(g_zenv.sram + 0x2000, g_ram + 0xf000, 0x500);
-  AstSaveSet(4, 0); AstSaveSet(2, 0xffff);
-  uint16 checksum = 0;
-  for (unsigned i = 0; i < 0x3000; i++) checksum += g_zenv.sram[i];
-  AstSaveSet(4, checksum); AstSaveSet(2, checksum ^ 0xffff);
+  AstBroadcast_CommitWorkingSave(g_ram, g_zenv.sram);
+}
+
+bool ZeldaAstPrepareEpisodeExit(const AstBroadcastIo *io) {
+  return ZeldaAstOriginalCampaign() && AstBroadcast_EndingCommit(g_ram, g_zenv.sram,
+      g_zenv.sram_size, &ast_campaign.ending_exit, io);
 }
 
 static void AstSaveClearResult(void) {

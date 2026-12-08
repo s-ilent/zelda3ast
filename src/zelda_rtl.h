@@ -59,6 +59,9 @@ void ZeldaAstBuildGlyphIndex(void);
 const uint8 *ZeldaAstGlyphRecord(unsigned glyph);
 void ZeldaAstInitializeSave(void);
 void ZeldaAstCommitWorkingSave(void);
+struct AstBroadcastIo;
+// Original terminal save boundary. Host owns shutdown, disk persistence and handoff.
+bool ZeldaAstPrepareEpisodeExit(const struct AstBroadcastIo *io);
 void ZeldaAstPrepareSavePresentation(void);
 bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week);
 bool ZeldaAstFinalizeInitialState(void);

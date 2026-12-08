@@ -757,3 +757,59 @@ bool AstBroadcast_EndingApplyActorCue(const AstEndingTables *tables, AstEndingAc
   }
   return true;
 }
+
+// Original $80:8996 data effects, shared by normal and terminal saves.
+// The ordinary native caller does not publish CPU scratch; the ending
+// boundary does, because no subsequent game operation overwrites it.
+uint16_t AstBroadcast_CommitWorkingSave(uint8_t *ram, uint8_t *sram) {
+  if (ram[0x40c] != 0xff) ram[0xf37e + (ram[0x40c] >> 1)] = ram[0xf371];
+  memcpy(sram + 0x2000, ram + 0xf000, 0x500);
+  WriteWord(sram + 4, 0); WriteWord(sram + 2, 0xffff);
+  uint16_t checksum = 0;
+  for (unsigned i = 0; i < 0x3000; i++) checksum += sram[i];
+  WriteWord(sram + 4, checksum); WriteWord(sram + 2, checksum ^ 0xffff);
+  return checksum;
+}
+
+bool AstBroadcast_ExtractEndingExit(const uint8_t *rom, size_t size, AstEndingExitProgram *out) {
+  if (!rom || size != 0x100000 || !out) return false;
+  const uint8_t *p = EndingTable(rom, 0x9c, 0xd18d, 0x74);
+  // Validate the original copy loop and its source/destination/length.
+  if (memcmp(p + 0x19, "\xa2\x3f\xbf", 3) || p[0x1e] != 0x9c ||
+      memcmp(p + 0x1f, "\x9f\x00\xc0\x7f\xca\x10\xf5", 7)) return false;
+  const uint8_t *code = EndingTable(rom, 0x9c, ReadWord(p + 0x1c), 64);
+  if (!code || code[0] != 0xa9 || code[1] || code[34] != 0xa9 || code[35] != 0x80 ||
+      memcmp(code + 60, "\x5c\x40\xff\x00", 4)) return false;
+  // Verify all fourteen original mapping writes. Native never executes
+  // this program; copy it only to preserve the original WRAM boundary.
+  unsigned seen = 0;
+  for (unsigned i = 0; i < 14; i++) {
+    const uint8_t *s = code + 2 + i * 4 + (i >= 8 ? 2 : 0);
+    if (s[0] != 0x8f || s[1] || s[2] != 0x50 || s[3] < 1 || s[3] > 14 || (seen & (1u << s[3]))) return false;
+    seen |= 1u << s[3];
+  }
+  memcpy(out->code, code, sizeof(out->code));
+  return true;
+}
+
+bool AstBroadcast_EndingCommit(uint8_t *ram, uint8_t *sram, size_t sram_size,
+                               const AstEndingExitProgram *program, const AstBroadcastIo *io) {
+  if (!ram || !sram || sram_size < 0x3000 || !program || !io || !io->write ||
+      ram[0x10] != 0x17 || ram[0x11] != 0x24) return false;
+  // $9C:D18D through the jump into WRAM. The host must stop frame/NMI
+  // dispatch after success, persist the committed save and own the handoff.
+  // CPU interrupt state and physical bank remapping have no native analogue.
+  io->write(io->context, 0x4200, 0);
+  ram[0x1f00] = 0x80;
+  io->write(io->context, 0x2100, 0x80);
+  ram[0x1f23] = 0;
+  io->write(io->context, 0x420c, 0);
+  io->write(io->context, 0x420b, 0);
+  uint16_t checksum = AstBroadcast_CommitWorkingSave(ram, sram);
+  WriteWord(ram, sram[0x2000]);
+  WriteWord(ram + 2, checksum);
+  memcpy(ram + 0x1c000, program->code, sizeof(program->code));
+  ram[0x37] = 0x13;
+  ram[0x35] = 0;
+  return true;
+}

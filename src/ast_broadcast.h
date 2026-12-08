@@ -96,4 +96,15 @@ bool AstBroadcast_EndingApplyActorCue(const AstEndingTables *tables, AstEndingAc
 // or actor consumer before continuing. No live dispatcher integration yet.
 AstEndingAction AstBroadcast_EndingTimedStep(uint8_t *ram, const AstEndingTables *tables, const AstBroadcastIo *io);
 
+// Shared original save data effects. Caller supplies the existing 12 KiB
+// BS-X SRAM view and 128 KiB WRAM. Returns the wrapping checksum.
+uint16_t AstBroadcast_CommitWorkingSave(uint8_t *ram, uint8_t *sram);
+typedef struct AstEndingExitProgram { uint8_t code[64]; } AstEndingExitProgram;
+bool AstBroadcast_ExtractEndingExit(const uint8_t *rom, size_t size, AstEndingExitProgram *out);
+// Terminal submodule $24 only. Requires an explicit register-write sink;
+// success means the host must stop gameplay and persist the working save.
+// Stops at the original WRAM jump, before the BS-X mapper/BIOS continuation.
+bool AstBroadcast_EndingCommit(uint8_t *ram, uint8_t *sram, size_t sram_size,
+                               const AstEndingExitProgram *program, const AstBroadcastIo *io);
+
 #endif
