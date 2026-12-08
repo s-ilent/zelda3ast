@@ -3578,7 +3578,57 @@ bool CheckYButtonPress() {  // 87b073
   return true;
 }
 
+// Original debit entry is relocated by five bytes in weeks 3/4. Read the
+// actual indexed table operands rather than using the ALTTP costs.
+static uint8 ast_magic_costs[27];
+static bool ast_magic_ready;
+
+bool ZeldaConfigureAstPlayerMagic(const uint8 *rom, size_t size, unsigned week) {
+  ast_magic_ready = false;
+  if (!rom || size != 0x100000 || week < 1 || week > 4) return false;
+  const uint8 *bank = rom + 7 * 0x8000;
+  const uint8 *p = bank + 0x3083 - (week >= 3 ? 5 : 0);
+  if (memcmp(p, "\x86\x02\xbd", 3) ||
+      memcmp(p + 5, "\x18\x6f\x7d\xf3\x7e\xaa\xbd", 7) ||
+      memcmp(p + 14, "\x85\x00\xaf\x70\xf3\x7e", 6)) return false;
+  unsigned index = p[3] | p[4] << 8, costs = p[12] | p[13] << 8;
+  if (index < 0x8000 || index > 0xfff7 || costs < 0x8000 || costs > 0xffe5) return false;
+  for (unsigned i = 0; i < 9; i++)
+    if (bank[index - 0x8000 + i] != i * 3) return false;
+  for (unsigned i = 0; i < sizeof(ast_magic_costs); i++) {
+    uint8 cost = bank[costs - 0x8000 + i];
+    if (!cost || cost > 32) return false;
+    ast_magic_costs[i] = cost;
+  }
+  ast_magic_ready = true;
+  return true;
+}
+
+static uint8 AstPlayerMagicCost(uint8 x) {
+  if (!ast_magic_ready || x >= 9 || g_ram[0xf37d] >= 3)
+    Die("Invalid AST magic cost context");
+  return ast_magic_costs[x * 3 + g_ram[0xf37d]];
+}
+
+static bool AstPlayerMagicWaived(void) {
+  return (g_ram[0x2b2] & 4) && g_ram[0x1e1a];
+}
+
 bool LinkCheckMagicCost(uint8 x) {  // 87b0ab
+  if (ZeldaAstOriginalCampaign()) {
+    uint8 cost = AstPlayerMagicCost(x);
+    uint8 magic = g_ram[0xf370];
+    if (magic && (uint8)(magic - cost) < 0x80) {
+      if (!AstPlayerMagicWaived()) g_ram[0xf370] = magic - cost;
+      return true;
+    }
+    if (x != 3) {
+      Ancilla_Sfx2_Near(60);
+      dialogue_message_index = 82;
+      Main_ShowTextMessage();
+    }
+    return false;
+  }
   uint8 cost = kLinkItem_MagicCosts[x * 3 + link_magic_consumption];
   uint8 a = link_magic_power;
   if (a && (a -= cost) < 0x80) {
@@ -3594,6 +3644,13 @@ bool LinkCheckMagicCost(uint8 x) {  // 87b0ab
 }
 
 void Refund_Magic(uint8 x) {  // 87b0e9
+  if (ZeldaAstOriginalCampaign()) {
+    if (!AstPlayerMagicWaived()) {
+      uint8 magic = g_ram[0xf370] + AstPlayerMagicCost(x);
+      g_ram[0xf370] = magic >= 128 ? 128 : magic;
+    }
+    return;
+  }
   uint8 cost = kLinkItem_MagicCosts[x * 3 + link_magic_consumption];
 
   int new_magic = link_magic_power + cost;
