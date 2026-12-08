@@ -17,11 +17,6 @@ import tempfile
 import time
 import zipfile
 
-from full_gate_cases import execute_full, sha
-from matching_control import instrument, prepare_legacy_probe
-from pristine_control import export_upstream, install_headless_loader, extract_assets
-from verification_integrity import failure_summary
-
 SOURCE_DIRS = ('assets', 'other', 'snes', 'src', 'third_party')
 PROBES = ('original_overworld_properties_probe', 'original_overworld_exit_probe',
           'original_overworld_map_probe', 'original_overworld_collision_probe',
@@ -35,6 +30,10 @@ TEST_FILES = frozenset(name + '.c' for name in PROBES) | frozenset((
 def require(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
 
 
 def git_hash(kind, data):
@@ -158,6 +157,12 @@ def main():
             manifest_data = args.manifest.read_bytes()
             report['export_manifest_sha256'] = sha(manifest_data)
             copy_verified(source, src, here, json.loads(manifest_data), report)
+            # Import only from the fresh, authenticated copy (no stale bytecode).
+            sys.path.insert(0, str(here))
+            from full_gate_cases import execute_full
+            from matching_control import instrument, prepare_legacy_probe
+            from pristine_control import export_upstream, install_headless_loader, extract_assets
+            from verification_integrity import failure_summary
             (out / 'source-export-manifest.json').write_bytes(manifest_data)
             hashes = json.loads((here / 'input-hashes.json').read_text())
             report.update(expected_rom_sha256=hashes, validated_rom_sha256={},
