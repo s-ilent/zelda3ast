@@ -9,6 +9,7 @@ static struct {
   uint8 event_actor_home[4], event_actor_mask[4], event_actor_location[32], event_actor_indoors[32];
   uint8 event_actor_prep_gfx, event_actor_active_gfx, event_actor_active_delay;
   uint8 weather_npc_body[128], weather_npc_extra[24], weather_npc_accessory[16];
+  uint8 weather_npc_alternate[26 * 32];
   uint16 weather_npc_hidden_x[2], weather_npc_hidden_y[2];
   uint16 dungeon[144], overworld[3][80];
 } ast_sprites;
@@ -120,6 +121,21 @@ static bool AstConfigureCustomActors(const uint8 *rom) {
   memcpy(ast_sprites.weather_npc_body,d-0xa8,128);
   memcpy(ast_sprites.weather_npc_extra,d-0x28,24);
   memcpy(ast_sprites.weather_npc_accessory,d-0x10,16);
+  // $9F alternate draw: four packed 8-byte OAM records per frame.
+  unsigned alt_addr = AstRead16(w+0x20);
+  if (w[0x1f]!=0x20 || alt_addr<0x8340 || alt_addr>0xffdb) return false;
+  const uint8 *alt=rom+AstRomOffset(0x9f0000|alt_addr);
+  if (memcmp(alt,"\x8b\x4b\xab\xa9\x04\x85\x06\x64\x07\xc2\x20\xbd\xc0\x0d\x29\xff\x00\x0a\x0a\x0a\x0a\x0a\x69",23) ||
+      memcmp(alt+0x19,"\x85\x08\xe2\x20\x22\x38\xd6\x85\x22\x93\xcd\x86\xab\x60",14)) return false;
+  unsigned table=AstRead16(alt+0x17);
+  if (table<0x8000 || table+sizeof(ast_sprites.weather_npc_alternate)!=alt_addr) return false;
+  const uint8 *records=rom+AstRomOffset(0x9f0000|table);
+  for (unsigned i=0;i<sizeof(ast_sprites.weather_npc_alternate);i+=8) {
+    if (AstRead16(records+i)!=(uint16)(int16)(int8)records[i] ||
+        AstRead16(records+i+2)!=(uint16)(int16)(int8)records[i+2] ||
+        records[i+6]!=0 || (records[i+7]!=0 && records[i+7]!=2)) return false;
+  }
+  memcpy(ast_sprites.weather_npc_alternate,records,sizeof(ast_sprites.weather_npc_alternate));
   for (unsigned i=0;i<2;i++) {
     const uint8 *p=w+(i?0x946:0x87);
     if (p[20]!=0x60) return false;

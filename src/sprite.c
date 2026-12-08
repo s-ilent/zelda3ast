@@ -4139,6 +4139,24 @@ static void AstWeatherNpcDraw(int k) {
   WORD(g_ram[4])=Sprite_GetX(k)+(int8)(oam[5].x-(uint8)info.x);
   Sprite_CorrectOamEntries(k,5,0xff);
 }
+// Alternate four-piece scripted animation, followed by the original shadow.
+static void AstWeatherNpcDrawAlternate(int k) {
+  unsigned g = sprite_graphics[k];
+  if (g >= 26) Die("AST invalid weather NPC alternate graphics index");
+  const uint8 *p = ast_sprites.weather_npc_alternate + g*32;
+  DrawMultipleData tiles[4];
+  for (unsigned i=0;i<4;i++,p+=8) {
+    tiles[i].x=(int8)AstRead16(p);
+    tiles[i].y=(int8)AstRead16(p+2);
+    tiles[i].char_flags=AstRead16(p+4);
+    tiles[i].ext=p[7];
+  }
+  PrepOamCoordsRet info;
+  Sprite_DrawMultiplePlayerDeferred(k,tiles,4,&info);
+  WORD(g_ram[4])=info.flags<<8;
+  SpriteDraw_Shadow(k,&info);
+}
+
 void Sprite_AstRunWeatherNpc(int k) {
   if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign() || sprite_type[k]!=0x36)
     Die("AST weather NPC configuration unavailable");
@@ -4146,10 +4164,11 @@ void Sprite_AstRunWeatherNpc(int k) {
   unsigned ai=sprite_ai_state[k];
   if (((ai==0 && g_ram[0x4db]==2) || (ai==4 && g_ram[0x4db]==1)) && main_module_index!=0x0a)
     ai=++sprite_ai_state[k];
+  if (ai>=8) Die("AST invalid weather NPC AI state");
   bool draw=player_is_indoors ? (ai==4 || ai==5) : (ai==0 || ai==1);
   bool no_draw=player_is_indoors ? ai==0 : ai==4;
   if (draw) AstWeatherNpcDraw(k);
-  else if (!no_draw) Die("AST weather NPC alternate draw not ported");
+  else if (!no_draw) AstWeatherNpcDrawAlternate(k);
   if (main_module_index==0x17) Die("AST weather NPC ending behavior not ported");
   if (Sprite_ReturnIfInactive(k)) return;
   if (no_draw) {
@@ -4158,18 +4177,32 @@ void Sprite_AstRunWeatherNpc(int k) {
     Sprite_SetY(k,ast_sprites.weather_npc_hidden_y[i]);
     return;
   }
-  // The two visible departure initializers share the original lock,
-  // animation reset and state advance; indoor departure starts a different route.
-  if (ai == (player_is_indoors ? 5 : 1)) {
-    flag_is_link_immobilized = 1;
-    sprite_x_vel[k] = player_is_indoors ? 0x10 : 0xf0;
-    sprite_y_vel[k] = 0x10;
-    sprite_delay_main[k] = player_is_indoors ? 0 : 5;
-    sprite_A[k] = player_is_indoors ? 7 : 0;
-    sprite_B[k] = sprite_graphics[k] = 0;
+  // All four original route initializers and both completion handlers.
+  if (ai==1 || ai==5) {
+    flag_is_link_immobilized=1;
+    if (ai==1) {
+      sprite_x_vel[k]=player_is_indoors ? 0x10 : 0xf0;
+      sprite_y_vel[k]=player_is_indoors ? 0xf0 : 0x10;
+      sprite_delay_main[k]=player_is_indoors ? 9 : 5;
+      sprite_A[k]=0;
+      if (player_is_indoors) sprite_D[k]=3;
+    } else {
+      sprite_x_vel[k]=sprite_y_vel[k]=0x10;
+      sprite_delay_main[k]=0;
+      sprite_A[k]=player_is_indoors ? 7 : 9;
+      if (!player_is_indoors) sprite_D[k]=2;
+    }
+    sprite_B[k]=sprite_graphics[k]=0;
     sprite_ai_state[k]++;
     return;
   }
+  if (ai==3 || ai==7) {
+    flag_is_link_immobilized=0;
+    sprite_A[k]=sprite_B[k]=sprite_graphics[k]=0;
+    sprite_ai_state[k]=(ai+1)&7;
+    return;
+  }
+  if ((ai==2 || ai==6) && (sprite_A[k]&1)==(player_is_indoors!=0) && sprite_delay_main[k]) return;
   Die("AST weather NPC active interaction not ported");
 }
 
