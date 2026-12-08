@@ -5,6 +5,7 @@ No source ROMs or generated assets are included in this checkpoint.
 import argparse, csv, hashlib, os, shutil, subprocess, sys, tempfile, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from track_a_gate import PROBES as A_PROBES, WRAPPED as A_WRAPPED
 from probe_registry import REGISTRY, validate, PREFIX_MARKERS, validate_prefix
 from reference_control import execute as execute_reference
 from lifetime_audit import prepare as prepare_lifetime, parse as parse_lifetime, summarize as summarize_lifetime, validate_discard_code
@@ -214,7 +215,7 @@ with tempfile.TemporaryDirectory() as tmp:
         results=execute_matching(t/'matching-candidate',t/'matching-upstream',src,base,assets,base_assets,chapters,args.matching_frames,args.chapter or list(range(1,14)),report,capture,save_report)
         report['counts']=dict(chapters=len(results),matched_frames=sum(r['frames'] for r in results),complete_chapters=sum(r['complete'] for r in results))
         report['status']='PASS';save_report();sys.exit(0)
-    names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','original_overworld_loading_reconcile_probe','original_overworld_transition_probe','original_overworld_scroll_transition_probe','compare_probe'),
+    names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','compare_probe')+tuple(A_PROBES),
            'base':('original_overworld_exit_probe','original_overworld_collision_probe','compare_probe'),
            'restored-controls':('compare_probe',),
            'restored-matching':('restored_matching_probe',),
@@ -225,7 +226,7 @@ with tempfile.TemporaryDirectory() as tmp:
            'replay':(scenario.probe,)}
     selected=names[args.suite] if args.suite in names else tuple(p.name for p in registered)
     for name in selected:
-        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else ['-I'+str(here),str(replay_probe)] if args.suite=='replay' else [str(legacy_probe if name=='compare_probe' else here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(list(scenario.link_flags) if args.suite=='replay' else REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_loading_reconcile_probe') else ['-Wl,--wrap=zelda_apu_write'] if name=='restored_presentation_probe' else ['-Wl,--wrap=cpu_runOpcode'] if name=='restored_title_pages_probe' else [])+['-o',str(t/name)],cwd=src)
+        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else ['-I'+str(here),str(replay_probe)] if args.suite=='replay' else [str(legacy_probe if name=='compare_probe' else here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(list(scenario.link_flags) if args.suite=='replay' else REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe')+A_WRAPPED else ['-Wl,--wrap=zelda_apu_write'] if name=='restored_presentation_probe' else ['-Wl,--wrap=cpu_runOpcode'] if name=='restored_title_pages_probe' else [])+['-o',str(t/name)],cwd=src)
     print('compiled',len(selected),'selected probes',flush=True)
     report['build_and_setup_seconds']=round(time.monotonic()-started,3)
     save_report()
@@ -330,165 +331,6 @@ with tempfile.TemporaryDirectory() as tmp:
         report['status']='FAIL' if failures else 'PASS';save_report()
         print('historical suite',report['status'],total,'rows',passed,'cases passed',len(failures),'failed',flush=True)
         sys.exit(1 if failures else 0)
-    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[];load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[];scroll_transition=[];transition_frames=[]
-    prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
-    for w in (range(5) if args.suite=='full' else (0,)):
-        orig=t/f'original{w}.bs' if w else src/'zelda3.sfc'
-        r=capture(f'overworld-exit-w{w}',[str(t/'original_overworld_exit_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=90)
-        rows=read_csv(r.stdout);require_rows(rows,248 if w else 304,('wram_outside_stack','vram','cgram','oam'),f'overworld-exit-w{w}');validate_exit_identities(rows,w);routine.extend(rows)
-        label=f'overworld-collision-w{w}'
-        r=capture(label,[str(t/'original_overworld_collision_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=90)
-        cr=read_csv(r.stdout)
-        expected_collision={'fine':16384 if w else 15008,'coarse':4096 if w else 3824}
-        assert [(x['stage'],int(x['layout'])) for x in cr]==[(k,l) for l in range(2) for k in expected_collision],(label,'fixture sequence')
-        assert all(int(x['week'])==w and int(x['cases'])==expected_collision[x['stage']] and int(x['steps'])>0 for x in cr),(label,'case counts')
-        collision.extend(cr)
-        if not w:continue
-        label=f'overworld-scroll-w{w}'
-        r=capture(label,[str(t/'original_overworld_scroll_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=120)
-        sr=read_csv(r.stdout)
-        expected_scroll={'scroll':4608,'scroll_upload':1600,'transition':2304,'transition_upload':2304,'chain_map':392,'chain_scroll':3136,'chain_scroll_upload':1664}
-        require_rows(sr,16008,('wram_outside_scratch','sram','vram','cgram','oam'),label)
-        assert {stage:sum(x['stage']==stage for x in sr) for stage in expected_scroll}==expected_scroll,(label,'stage counts')
-        assert all(int(x['week'])==w for x in sr),(label,'episode')
-        assert len({(x['screen'],x['stage'],x['fixture']) for x in sr})==len(sr),(label,'duplicate fixture')
-        scroll.extend(sr)
-        label=f'overworld-map-w{w}'
-        r=capture(label,[str(t/'original_overworld_map_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
-        mr=read_csv(r.stdout)
-        require_rows(mr,8082,('wram_outside_scratch','sram','vram','cgram','oam'),label)
-        expected=[(w,sc,f,stage) for all_ in (0,1) for sc in range(64) if not all_ or (sc<56 and sc%8!=7) for f in (0,1) for stage in (('four','tilemap','upload') if all_ else ('one',))]
-        expected += [(w,sc,f,'event') for sc in range(64) for f in range(2)]
-        expected += [(w,sc,f,stage) for sc in range(64) if sc<56 and sc%8!=7 for f in range(16) for stage in ('screen','screen_upload')]
-        expected += [(w,sc,f,stage) for sc in range(64) for f in range(6) for stage in (('overlay','overlay_upload','chain_screen','chain_upload') if sc<56 and sc%8!=7 else ('overlay','overlay_upload'))]
-        expected += [(w,sc,f*18+step,'spotlight') for sc in range(64) for f in range(4) for step in range(18)]
-        assert [(int(x['week']),int(x['screen']),int(x['fixture']),x['stage']) for x in mr]==expected,(label,'fixture sequence')
-        maps.extend(mr)
-        r=capture(f'overworld-properties-w{w}',[str(t/'original_overworld_properties_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
-        rows=read_csv(r.stdout)
-        require_rows(rows,{1:4683,2:3920,3:3605,4:1515}[w],('wram_outside_scratch','sram','vram','cgram','oam'),f'overworld-properties-w{w}')
-        for x in rows:
-            assert x['native_x']==x['reference_x'] and x['native_y']==x['reference_y'] and x['ref_pc']=='808088',('first coordinate/PC divergence',x)
-        validate_room_identities(rows,w)
-        for identity in range(1,8):
-            rr=[x for x in rows if int(x['identity'])==identity]
-            assert rr[-1]['module']=='4' and rr[-1]['submodule']=='0' and sum(x['module']=='11' for x in rr)==18
-        rooms.extend(rows)
-        pr=[dict(zip(prefix_keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_FINAL,')];assert len(pr)==7 and all(all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in pr);validate_prefix_identities(pr,w);prefix.extend(pr)
-        label=f'overworld-loading-w{w}'
-        r=capture(label,[str(t/'original_overworld_loading_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
-        prior=read_csv(r.stdout)
-        require_rows(prior,{1:4683,2:3920,3:3605,4:1515}[w],('wram_outside_scratch','sram','vram','cgram','oam'),label)
-        validate_room_identities(prior,w)
-        assert all(x['native_x']==x['reference_x'] and x['native_y']==x['reference_y'] and x['ref_pc']=='808088' for x in prior)
-        keys='week identity stage steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam module submodule'.split()
-        chain=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
-        loaded=[x for x in chain if x['stage'].startswith('frame')]
-        walking=[x for x in chain if x['stage'] in ('iris','walkout')]
-        moving=[x for x in chain if x['stage']=='movement']
-        tf=[x for x in chain if x['stage'] in ('edge','transition')]
-        assert len(chain)==len(loaded)+len(walking)+len(moving)+len(tf)
-        require_rows(tf,133 if w==1 else 0,('wram_outside_scratch','sram','vram','cgram','oam'),label)
-        if w==1:
-            assert [(int(x['week']),int(x['identity']),x['stage'],int(x['module']),int(x['submodule'])) for x in tf]==[(1,i,stage,9,n) for i in range(1,8) for stage,n in [('edge',1)]+[('transition',min(6,j+2)) for j in range(18)]]
-            assert all(int(x['steps'])>0 for x in tf)
-        transition_frames.extend(tf)
-        count={1:162,2:124,3:0,4:0}[w]
-        require_rows(moving,7*count,('wram_outside_scratch','sram','vram','cgram','oam'),label)
-        assert [(int(x['week']),int(x['identity']),int(x['module']),int(x['submodule'])) for x in moving]==[(w,i,9,0) for i in range(1,8) for f in range(count)]
-        assert all(int(x['steps'])>0 for x in moving)
-        movement.extend(moving)
-        mk='week identity frame input applied prev_x prev_y x y prev_scroll_x prev_scroll_y scroll_x scroll_y stripe'.split()
-        mp=[dict(zip(mk,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_MOVE,')]
-        assert [(int(x['week']),int(x['identity']),int(x['frame'])) for x in mp]==[(w,i,f) for i in range(1,8) for f in range(count)]
-        assert all(int(x['stripe']) in (0,1) for x in mp)
-        for i in range(1,8):
-            rr=[x for x in mp if int(x['identity'])==i]
-            assert all((a['x'],a['y'],a['scroll_x'],a['scroll_y'])==(b['prev_x'],b['prev_y'],b['prev_scroll_x'],b['prev_scroll_y']) for a,b in zip(rr,rr[1:]))
-        movement_positions.extend(mp)
-        require_rows(walking,238 if w<=2 else 0,('wram_outside_scratch','sram','vram','cgram','oam'),label)
-        if w<=2:
-            assert [(int(x['week']),int(x['identity']),x['stage']) for x in walking]==[(w,i,stage) for i in range(1,8) for stage in ['iris']*18+['walkout']*16]
-            for i in range(1,8):
-                rr=[x for x in walking if int(x['identity'])==i]
-                assert [(int(x['module']),int(x['submodule'])) for x in rr[17:]]==[(9,10)]*16+[(9,0)]
-                assert all(int(x['module'])==16 and int(x['submodule']) in (0,1) for x in rr[:17])
-            assert all(int(x['steps'])>0 for x in walking)
-        iris_walkout.extend(walking)
-        require_rows(loaded,21,('wram_outside_scratch','sram','vram','cgram','oam'),label)
-        assert [(int(x['week']),int(x['identity']),x['stage'],int(x['module']),int(x['submodule'])) for x in loaded]==[(w,i,f'frame{f}',m,n) for i in range(1,8) for f,(m,n) in enumerate(((8,1),(8,2),(16,0)))],(label,'fixture sequence')
-        assert all(int(x['steps'])>0 for x in loaded)
-        load_frames.extend(loaded)
-        label=f'overworld-transition-w{w}'
-        r=capture(label,[str(t/'original_overworld_transition_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
-        tr=read_csv(r.stdout)
-        require_rows(tr,9608,('wram_outside_scratch','sram','vram','cgram','oam'),label)
-        assert all(int(x['week'])==w and int(x['steps'])>0 for x in tr)
-        expected=[(area,'edge',d*4+f) for area in range(64) for d in range(4) if not ((d==0 and area%8==7) or (d==1 and area%8==0) or (d==2 and area>=56) or (d==3 and area<8)) for f in range(4)]
-        expected += [(sc,'special',i*2+f) for i in range(4) for sc in range(65) for f in range(2)]
-        expected += [(k,'portal',f) for k in range(16) for f in range(128)]
-        expected += [(mode,'rain',f*8+e*4+phase) for mode in range(3) for f in range(256) for e in range(2) for phase in range(4)]
-        assert [(int(x['screen']),x['stage'],int(x['fixture'])) for x in tr]==expected
-        transitions.extend(tr)
-        el=[dict(zip(('week','stage','cases','steps'),x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('ENTRANCE,')]
-        assert [(int(x['week']),x['stage'],int(x['cases'])) for x in el]==[(w,'tiles',1024),(w,'positions',7569)]
-        assert all(int(x['steps'])>0 for x in el)
-        entrance_lookups.extend(el)
-        label=f'overworld-scroll-transition-w{w}'
-        r=capture(label,[str(t/'original_overworld_scroll_transition_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
-        st=read_csv(r.stdout)
-        expected_scroll_transition={'rebuild':784,'initial':784,'initial_upload':784,'aux':128,'aux_upload0':128,'aux_finish':128,'aux_upload1':128,'map_gfx':98,'map_gfx_upload':98,'reload':768,'camera':14336,'scroll_rebuild':182,'scroll_initial':182,'scroll_initial_upload':182,'scroll_start':182,'scroll_start_upload':91,'scroll_run':5824,'scroll_run_upload':2912,'scroll_ease':1554,'scroll_ease_upload':758,'start':768,'ease':6528,'finalize':980}
-        require_rows(st,38307,('wram_outside_scratch','sram','vram','cgram','oam'),label)
-        assert {stage:sum(x['stage']==stage for x in st) for stage in expected_scroll_transition}==expected_scroll_transition
-        assert len({(x['screen'],x['stage'],x['fixture']) for x in st})==len(st)
-        assert all(int(x['week'])==w and int(x['steps'])>0 for x in st)
-        scroll_transition.extend(st)
-        print('week',w,'frames',len(rows),'outdoor-property cases',len(pr),'loading frames',len(loaded),flush=True)
-    write_rows(out/'original-overworld-exit-comparison.csv',routine)
-    if args.suite=='full':
-        write_rows(out/'original-room-exit-comparison.csv',rooms);write_rows(out/'original-overworld-properties-comparison.csv',prefix)
-        write_rows(out/'original-overworld-map-comparison.csv',maps)
-        write_rows(out/'original-overworld-scroll-comparison.csv',scroll)
-        write_rows(out/'original-overworld-loading-comparison.csv',load_frames)
-        write_rows(out/'original-overworld-iris-walkout-comparison.csv',iris_walkout)
-        assert sum((x['prev_x'],x['prev_y'])!=(x['x'],x['y']) for x in movement_positions)==1729
-        assert sum(int(x['stripe']) for x in movement_positions)==77
-        write_rows(out/'original-overworld-movement-comparison.csv',movement)
-        write_rows(out/'original-overworld-movement-positions.csv',movement_positions)
-        write_rows(out/'original-overworld-transition-comparison.csv',transitions)
-        write_rows(out/'original-overworld-entrance-lookups.csv',entrance_lookups)
-        write_rows(out/'original-overworld-scroll-transition-comparison.csv',scroll_transition)
-        write_rows(out/'original-overworld-screen-transition-frames.csv',transition_frames)
-    write_rows(out/'original-overworld-collision-comparison.csv',collision)
-    control={r['test']:r['control_sha256'] for r in csv.DictReader((here/'ast81-regression.csv').open())}
-    reg=[];env=dict(os.environ);env.pop('AST53_US_COMPARE',None);env.pop('AST61_FIXTURE',None);env.pop('AST53_DETAIL',None)
-    def check(name,data):
-        h=sha(data);assert h==control[name],(name,h,control[name]);reg.append(dict(test=name,candidate_sha256=h,control_sha256=control[name],result='PASS'))
-    for name,n in [('us-native.raw',120),('us-diff.raw',10)]:
-        e=dict(env)
-        if n==10:e['AST53_US_COMPARE']='1'
-        data=capture(name,[str(t/'compare_probe'),str(src/'zelda3.sfc'),str(assets),str(n)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=e,timeout=90).stdout
-        if args.pristine_upstream:
-            raw=capture('pristine-'+name,[str(t/'pristine_compare_probe'),str(base/'zelda3.sfc'),str(base_assets),str(n)],stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=e,timeout=90).stdout
-            live=dict(test=name,upstream_sha256=sha(raw),candidate_sha256=sha(data),retained_sha256=control[name])
-            diff=first_trace_difference(data,raw)
-            live['first_difference']=diff
-            live['status']='PASS' if data==raw and sha(raw)==control[name] else 'FAIL'
-            report['pristine_upstream'].setdefault('traces',[]).append(live)
-            save_report()
-            assert data==raw,(name,'pristine trace divergence',diff)
-            assert sha(raw)==control[name],(name,'pristine trace differs from retained control',sha(raw),control[name])
-        check(name,data)
-    for w in (range(1,5) if args.suite=='full' else ()):
-        with zipfile.ZipFile(corpus/f'ast{w}.zip') as z:
-            b=z.read(next(n for n in z.namelist() if n.endswith('.smc')));b=b[len(b)%32768:]
-        assert sha(b)==hashes[f'restored_w{w}'];report['validated_rom_sha256'][f'restored_w{w}']=sha(b);p=t/'restored.sfc';p.write_bytes(b)
-        for f in ('cold','carry'):
-            e=dict(env)
-            if f=='carry':e['AST61_FIXTURE']=f
-            data=capture(f'restored-w{w}-{f}',[str(t/'compare_probe'),str(p),str(assets),'post-logo'],capture_output=True,env=e,timeout=90).stdout
-            check(f'smoke-{w}-{f}.csv',data)
-    write_rows(out/'ast83-regression.csv',reg)
-    report['counts']=dict(room_frames=len(rooms),exit_cases=len(routine),property_cases=len(prefix),traces=len(reg),map_cases=len(maps),collision_cases=sum(int(x['cases']) for x in collision),scroll_cases=len(scroll),loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups),scroll_transition_cases=len(scroll_transition),screen_transition_frames=sum(x['stage']=='transition' for x in transition_frames),screen_transition_edges=sum(x['stage']=='edge' for x in transition_frames))
-    report['status']='PASS';save_report()
-    print('selected tests passed',args.suite,len(rooms),len(routine),len(prefix),len(reg),len(maps),flush=True)
+    from full_gate_cases import execute_full
+    execute_full(args,t,src,assets,out,hashes,report,capture,save_report,here,corpus,
+                 base if args.pristine_upstream else None,base_assets if args.pristine_upstream else None)

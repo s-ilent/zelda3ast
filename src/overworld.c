@@ -246,6 +246,8 @@ static PlayerHandlerFunc *const kModule_PreOverworld[3] = {
 };
 static uint8 ast_ow_map8_attr[512], ast_ow_map16_attr[4096];
 static uint16 ast_ow_entrance_tiles[2][32], ast_ow_entrance_pos[87], ast_ow_entrance_area[87];
+static uint8 ast_ow_entrance_id[87];
+static uint16 ast_ow_entrance_message[4], ast_ow_small_door[2], ast_ow_door_anim[56];
 static uint16 ast_ow_special_tile[4], ast_ow_special_screen[4], ast_ow_special_dir[4], ast_ow_special_exit[4];
 static uint16 ast_ow_switch_mask[4], ast_ow_switch_off[256];
 static int16 ast_ow_switch_delta[4];
@@ -639,7 +641,7 @@ void Module0F_SpotlightClose() {  // 829982
     Spotlight_ConfigureTableAndControl();
 
   if (!player_is_indoors) {
-    if (BYTE(overworld_screen_index) == 0xf)
+    if (!ZeldaAstOriginalCampaign() && BYTE(overworld_screen_index) == 0xf)
       draw_water_ripples_or_grass = 1;
     link_speed_setting = 6;
     Link_HandleVelocity();
@@ -648,7 +650,7 @@ void Module0F_SpotlightClose() {  // 829982
 
   int i = link_direction_facing >> 1;
   if (!player_is_indoors)
-    i = (which_entrance == 0x43) ? 1 : 0;
+    i = (which_entrance == (ZeldaAstOriginalCampaign() ? 0x30 : 0x43)) ? 1 : 0;
 
   link_direction = link_direction_last = kTab[i];
   Link_HandleMovingAnimation_FullLongEntry();
@@ -761,7 +763,7 @@ void ResetAncillaAndCutscene() {  // 829e6e
 }
 
 void Module09_Overworld() {  // 82a475
-  if (ZeldaAstOriginalCampaign() && submodule_index > 8 && submodule_index != 10)
+  if (ZeldaAstOriginalCampaign() && submodule_index > 8 && submodule_index != 10 && submodule_index != 12)
     Die("AST overworld submodule not ported");
   kOverworldSubmodules[submodule_index]();
 
@@ -1130,6 +1132,8 @@ bool ZeldaConfigureAstOverworldExits(const uint8 *rom, size_t size) {
   for (unsigned i=0;i<87;i++) {
     ast_ow_entrance_area[i]=AstOwWord(rom,0x9bb4d8+2*i);
     ast_ow_entrance_pos[i]=AstOwWord(rom,0x9bb586+2*i);
+    ast_ow_entrance_id[i]=*AstOwPtr(rom,0x9bb634+i);
+    if (ast_ow_entrance_id[i]>=93) return false;
   }
   for (unsigned i=0;i<4;i++) {
     ast_ow_switch_mask[i]=AstOwWord(rom,0x82a45a+2*i);
@@ -1139,6 +1143,18 @@ bool ZeldaConfigureAstOverworldExits(const uint8 *rom, size_t size) {
     ast_ow_special_dir[i]=AstOwWord(rom,special-16+2*i);
     ast_ow_special_exit[i]=AstOwWord(rom,special-8+2*i);
     if (ast_ow_special_tile[i]>=512 || (ast_ow_special_dir[i]!=1 && ast_ow_special_dir[i]!=2 && ast_ow_special_dir[i]!=4 && ast_ow_special_dir[i]!=8)) return false;
+  }
+  // Original entrance activation and door animation tables/immediates.
+  if (*AstOwPtr(rom,0x9bb703)!=0xa9 || *AstOwPtr(rom,0x9bb70a)!=0xa9 ||
+      memcmp(AstOwPtr(rom,0x9bb833), "\xbf\x34\xb6\x9b",4) ||
+      memcmp(AstOwPtr(rom,0x82abda), "\xb9\x1c\xab",3)) return false;
+  ast_ow_small_door[0]=AstOwWord(rom,0x9bb704);
+  ast_ow_small_door[1]=AstOwWord(rom,0x9bb70b);
+  if (ast_ow_small_door[0]>=4096 || ast_ow_small_door[1]>=4096) return false;
+  for (unsigned i=0;i<4;i++) ast_ow_entrance_message[i]=AstOwWord(rom,0x9bb68b+2*i);
+  for (unsigned i=0;i<56;i++) {
+    ast_ow_door_anim[i]=AstOwWord(rom,0x82ab1c+2*i);
+    if (ast_ow_door_anim[i]>=4096) return false;
   }
   // Original transition camera routine $82:BE8A reads these word tables.
   for (unsigned i=0;i<4;i++) {
@@ -1430,22 +1446,29 @@ void Overworld_DoMapUpdate32x32_conditional() {  // 82ad7b
 void Overworld_DoMapUpdate32x32() {  // 82ad85
   int i = num_memorized_tiles >> 1;
   int j = door_open_closed_counter >> 1;
+  const uint16 *tiles = kDoorAnimTiles;
+  if (ZeldaAstOriginalCampaign()) {
+    if (j+3>=countof(ast_ow_door_anim) || (big_rock_starting_address & 1) ||
+        big_rock_starting_address>=0x2000-0x82 || (num_memorized_tiles & 1) || num_memorized_tiles>0x1f8)
+      Die("AST invalid door animation state");
+    tiles = ast_ow_door_anim;
+  }
   uint16 pos, tile;
 
   memorized_tile_addr[i] = pos = big_rock_starting_address;
-  memorized_tile_value[i] = tile = kDoorAnimTiles[j + 0];
+  memorized_tile_value[i] = tile = tiles[j + 0];
   Overworld_DrawMap16_Persist(pos, tile);
 
   memorized_tile_addr[i + 1] = pos = big_rock_starting_address + 2;
-  memorized_tile_value[i + 1] = tile = kDoorAnimTiles[j + 1];
+  memorized_tile_value[i + 1] = tile = tiles[j + 1];
   Overworld_DrawMap16_Persist(pos, tile);
 
   memorized_tile_addr[i + 2] = pos = big_rock_starting_address + 0x80;
-  memorized_tile_value[i + 2] = tile = kDoorAnimTiles[j + 2];
+  memorized_tile_value[i + 2] = tile = tiles[j + 2];
   Overworld_DrawMap16_Persist(pos, tile);
 
   memorized_tile_addr[i + 3] = pos = big_rock_starting_address + 0x82;
-  memorized_tile_value[i + 3] = tile = kDoorAnimTiles[j + 3];
+  memorized_tile_value[i + 3] = tile = tiles[j + 3];
   Overworld_DrawMap16_Persist(pos, tile);
   vram_upload_data[vram_upload_offset >> 1] = 0xffff;
   num_memorized_tiles += 8;
@@ -3825,9 +3848,9 @@ void Overworld_UseEntrance() {  // 9bbbf4
     if (a == 0x40e9) {
       pos -= 2;
 do_draw:
-      if (ZeldaAstOriginalCampaign()) Die("AST entrance door terrain edit not ported");
-      Overworld_DrawMap16_Persist(pos + 0, 0xDA4);
-      Overworld_DrawMap16_Persist(pos + 2, 0xDA6);
+      if (ZeldaAstOriginalCampaign() && (pos >= 0x1ffe || (pos & 1))) Die("AST invalid small-door position");
+      Overworld_DrawMap16_Persist(pos + 0, ZeldaAstOriginalCampaign() ? ast_ow_small_door[0] : 0xDA4);
+      Overworld_DrawMap16_Persist(pos + 2, ZeldaAstOriginalCampaign() ? ast_ow_small_door[1] : 0xDA6);
       sound_effect_2 = 21;
       nmi_load_bg_from_vram = 1;
       return;
@@ -3835,11 +3858,10 @@ do_draw:
     if (a == 0x4149 || a == 0x4169) {
       pos -= 2;
 is_149_or_169:
-      if (ZeldaAstOriginalCampaign()) Die("AST entrance big-door animation not ported");
       door_open_closed_counter = 0;
       if (a & 0x20) {
         // 0x169
-        if ((sram_progress_indicator & 0xf) >= 3)
+        if (((ZeldaAstOriginalCampaign() ? g_ram[0xf3c7] : sram_progress_indicator) & 0xf) >= 3)
           goto after;
         door_open_closed_counter = 24;
       }
@@ -3860,7 +3882,31 @@ after:
   int lx = LookupInOwEntranceTab2(pos);
   if (lx < 0)
     return;
-  if (ZeldaAstOriginalCampaign()) Die("AST entrance activation not ported");
+  if (ZeldaAstOriginalCampaign()) {
+    // Original $9B:B7C5–B84D. Follower identity and dropped state are
+    // relocated. The fourth-episode follower exception is an original rule.
+    unsigned follower = g_ram[0xf3ce], episode = WORD(g_ram[0x2b2]);
+    bool allowed = !follower || follower == 5 || follower == 9 || follower == 14 ||
+        ((follower == 7 || follower == 8) && lx >= 30) ||
+        (episode == 6 && follower == 1 && (overworld_area_index != 10 ||
+         g_ram[0xf37c] == 0x7f || g_ram[0xf37c] == 0xff));
+    if (!g_ram[0xf3d5] && (link_pose_for_item == 1 || !allowed)) {
+      if (!big_key_door_message_triggered) {
+        if ((episode & 1) || episode >= 8) Die("AST invalid episode message index");
+        big_key_door_message_triggered = 1;
+        dialogue_message_index = ast_ow_entrance_message[episode >> 1];
+        Main_ShowTextMessage();
+      }
+      return;
+    }
+    if (link_player_handler_state == kPlayerState_RecoilWall) return;
+    which_entrance = ast_ow_entrance_id[lx];
+    link_auxiliary_state = link_incapacitated_timer = 0;
+    ZeldaSetMainModule(15);
+    ZeldaSetSavedMainModule(6);
+    submodule_index = subsubmodule_index = 0;
+    return;
+  }
 
   if (!follower_dropped && (link_pose_for_item == 1 || !CanEnterWithTagalong(kOverworld_Entrance_Id[lx] - 1))) {
     if (!big_key_door_message_triggered) {

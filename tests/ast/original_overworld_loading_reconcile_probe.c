@@ -240,6 +240,41 @@ int main(int argc, char **argv) {
       if(!CheckOpening(sn,minsp,week,id,f<18?"iris":"walkout",fs))return 1;
       }
       assert(ZeldaGetMainModule()==9 && !submodule_index);
+#ifdef AST95_REENTRY
+    assert(week<=2);
+    for(unsigned n=0;n<80;n++){
+      c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      sn->portAutoRead[0]=0x0800;unsigned fs=0;
+      while(!(c->k==0x80&&c->pc==0x8088&&c->sp==0x1ff)){assert(++fs<5000000);cpu_runOpcode(c);for(unsigned k=0;k<3;k++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+      ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
+      while(!(c->k==0x80&&c->pc==0x8088&&c->sp==0x1ff)){assert(++fs<5000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      ZeldaRunFrameInternal(0x0010,1);
+      char stage[16];snprintf(stage,sizeof(stage),"reentry%u",n);
+      if(!CheckOpening(sn,minsp,week,id,stage,fs))return 1;
+      if(ZeldaGetMainModule()==15)break;
+      assert(ZeldaGetMainModule()==9 && submodule_index==0);
+    }
+    assert(ZeldaGetMainModule()==15 && which_entrance==(week==1?31:7));
+    for(unsigned n=0;n<18;n++){
+      c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      sn->portAutoRead[0]=0;unsigned fs=0;
+      while(!(c->k==0x80&&c->pc==0x8088&&c->sp==0x1ff)){assert(++fs<5000000);cpu_runOpcode(c);for(unsigned k=0;k<3;k++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+      ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
+      while(!(c->k==0x80&&c->pc==0x8088&&c->sp==0x1ff)){assert(++fs<5000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      ZeldaRunFrameInternal(0,1);
+      char stage[16];snprintf(stage,sizeof(stage),"close%u",n);
+      if(!CheckOpening(sn,minsp,week,id,stage,fs))return 1;
+    }
+    assert(ZeldaGetMainModule()==6);
+    unsigned ds=RunWithApu(sn,0x82,0x8259,0x829f,&minsp);
+    ZeldaAstDungeonEntryPrefix();
+    if(!CheckOpening(sn,minsp,week,id,"dungeon_entrance",ds))return 1;
+    assert(player_is_indoors && dungeon_room_index==dungeon_room_index2);
+
+#endif
+#ifndef AST95_REENTRY
       for(unsigned f=0;f<(week==1?162:124);f++) {
         assert(ZeldaGetMainModule()==9 && !submodule_index);
         unsigned lf=f+37;
@@ -298,6 +333,7 @@ int main(int argc, char **argv) {
           assert(ZeldaGetMainModule()==9 && submodule_index==(n<5?n+2:6));
         }
       }
+#endif
     }
     fprintf(stderr,"ROOM_EXIT_PASS %u %u\n",week,id);
   }

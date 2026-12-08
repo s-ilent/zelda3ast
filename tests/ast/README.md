@@ -948,3 +948,70 @@ remain mandatory, with map_cases=32328 and collision_cases=201504;
 the release validator additionally requires scroll_cases=64032.
 See [AST88 notes](../../docs/ast/AST88-NOTES.md).
 These are routine/chain tests, not player-driven full-frame parity.
+
+## Check evidence against a merge candidate (Track E)
+
+After committing the candidate and running the mandatory full gate, check the private results against the exact candidate commit:
+
+```sh
+python3 tests/ast/verify_gate_report.py /path/to/private/results --candidate HEAD
+python3 -m unittest discover -s tests/ast -p test_verify_gate_report.py
+```
+
+The checker reads Git blobs from the specified commit, not the index or the working tree. It rejects stale or dirty-input fingerprints, incomplete or focused runs, wrong ROM manifests, reduced case counts, missing strict matching metadata, and altered raw compatibility traces. It intentionally fails closed if the full gate contract changes; update the checker and its tests alongside such changes. Results stay private. This is a consistency check, not an attestation, a fresh differential run, or permission to merge without the mandatory gate. It does not replay or independently validate every differential comparison row.
+
+### Full gate from an authenticated source export
+
+When Git transport is unavailable in an agent environment, the documented
+equivalent of the mandatory full gate is:
+
+```sh
+python3 tests/ast/run_export_gate.py PRIVATE_CORPUS PRIVATE_RESULTS CANDIDATE_MANIFEST.json
+```
+
+The normal checkout command remains supported. Both entrypoints use the
+same `full_gate_cases.py` comparison and validation code. The export runner
+also supports `--suite base`, `--jobs N`, and `--pristine-upstream PATH`.
+The base-only selection is diagnostic, not the mandatory full gate.
+
+Recover the five source directories (`assets`, `other`, `snes`, `src`,
+`third_party`) and the thirteen mandatory test files listed by
+`run_export_gate.TEST_FILES`, retaining their repository-relative paths.
+The JSON manifest is **obtained from independently queried Git metadata for
+the exact candidate**, not constructed by hashing an arbitrary local export:
+
+- `commit`: candidate's full commit SHA.
+- `tree`: root tree SHA returned for that commit.
+- `source_trees`: map of the five directory names to their Git tree SHAs.
+- `files`: map of repository-relative paths to Git blob SHAs, including
+  every file under the five source directories and every mandatory test.
+- `executables`: list of those paths whose Git mode is 100755 (omit or use
+  an empty list if none). Regular modes 100644 and 100755 are supported;
+  do not export symlinks or submodules as regular files.
+
+Use Git's commit/tree objects or the repository connector's Git commit and
+recursive tree metadata; reject a truncated listing. A verified previous
+source snapshot can be reused when its directory tree hashes match the new
+candidate, retrieving changed blobs as needed. The runner reconstructs
+all five engine trees and verifies every blob before copying only the
+authenticated paths into a private temporary build. Optional test modules,
+untracked files and generated assets are not inputs. The same strict
+snesrev instrumentation, ROM hashes, compile flags, probe link wrappers,
+fixture identities, row counts, comparison fields and retained hashes apply.
+
+Reports mark `source_kind: verified-export` and
+`test_files_scope: mandatory-inputs`, distinguish the declared commit from a
+local checkout HEAD, and retain the manifest and raw outputs privately.
+Before merging, independently bind these identities to the exact candidate
+using `verify_gate_report.py --repo CHECKOUT --candidate COMMIT` when a Git
+checkout is available; otherwise cross-check the manifest and report
+against a fresh authoritative Git tree query. A self-generated manifest
+or a claimed source HEAD alone is not candidate verification. An export
+run is not a substitute for track-specific tests. Keep both entrypoints
+in sync when adding mandatory build inputs or coverage; add the new
+comparison to the shared module and update the evidence checker.
+
+ROM-free controls:
+```sh
+python3 -m unittest discover -s tests/ast -p 'test_export_gate.py'
+```
