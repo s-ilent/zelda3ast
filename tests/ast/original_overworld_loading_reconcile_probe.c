@@ -50,8 +50,9 @@ int main(int argc, char **argv) {
   assert(argc==5 || (argc==6 && !strcmp(argv[5],"roundtrip")));
   bool roundtrip=argc==6;
 #else
-  assert(argc==5 || (argc==6 && !strcmp(argv[5],"extended")));
-  bool extended=argc==6;
+  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening"))));
+  bool extended=argc==6 && !strcmp(argv[5],"extended");
+  bool direct_opening=argc==6 && !strcmp(argv[5],"direct-opening");
 #endif
   size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
   unsigned week=atoi(argv[3]); assert(os==0x100000 && week>=1 && week<=4);
@@ -218,6 +219,39 @@ int main(int argc, char **argv) {
     for(int i=0;i<4;i++) fprintf(stderr," %04x",dung_exit_door_addresses[i]);fputc('\n',stderr);
 
 
+#ifndef AST95_REENTRY
+    if (direct_opening) {
+      // Original AST89 isolated stage boundaries, following the same natural
+      // room exit fixture as the ordinary full-frame gate. No reseeding.
+      c->k=0x82;c->pc=0x83aa;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      steps=0;while(c->k!=0x82 || c->pc!=0x83c3 || c->sp!=0x1ff){assert(++steps<10000);cpu_runOpcode(c);if(c->sp<minsp)minsp=c->sp;}
+      ZeldaAstOverworldExitPrefix();
+      while(c->k!=0x82 || c->pc!=0x846a || c->sp!=0x1ff){assert(++steps<2000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      ZeldaAstOverworldGraphicsPrefix();
+      while(c->k!=0x82 || c->pc!=0x848f || c->sp!=0x1ff){assert(++steps<2000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      ZeldaAstOverworldPalettePrefix();
+      while(c->k!=0x82 || c->pc!=0x84b2 || c->sp!=0x1ff){assert(++steps<2000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      ZeldaAstOverworldActorPrefix();
+      while(c->k!=0x82 || c->pc!=0x852b || c->sp!=0x1ff){assert(++steps<2000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      ZeldaAstOverworldFinalizeProperties();
+      assert(flag_which_music_type && ref_ram[0x136]);
+      unsigned ss=RunWithApu(sn,0x82,0x852b,0x8548,&minsp);
+      ZeldaAstFinishOverworldSpc();
+      assert(!flag_which_music_type && !ref_ram[0x136]);
+      assert(!memcmp(g_zenv.player->ram+0x36d0,sn->apu->ram+0x36d0,45) && !memcmp(sn->apu->ram+0x36d0,orig+0xd1efd+4,45));
+      if(!CheckOpening(sn,minsp,week,id,"spc",ss))return 1;
+      ss=RunWithApu(sn,0x82,0xad7e,0xaf37,&minsp); PreOverworld_LoadOverlays();
+      if(!CheckOpening(sn,minsp,week,id,"overlay",ss))return 1;
+      ss=RunWithApu(sn,0x80,0x8f8a,0x9030,&minsp); NMI_UpdateSubscreenOverlay();
+      if(!CheckOpening(sn,minsp,week,id,"overlay_upload",ss))return 1;
+      ss=RunWithApu(sn,0x82,0xe219,0xe224,&minsp); Module08_02_LoadAndAdvance();
+      if(!CheckOpening(sn,minsp,week,id,"screen",ss))return 1;
+      ss=RunWithApu(sn,0x80,0x8f8a,0x9030,&minsp); NMI_UpdateSubscreenOverlay();
+      if(!CheckOpening(sn,minsp,week,id,"screen_upload",ss))return 1;
+      assert(ZeldaGetMainModule()==16);
+      continue;
+    }
+#endif
     for(unsigned lf=0;lf<3;lf++) {
       assert(ZeldaGetMainModule()==8 && submodule_index==lf);
       c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
