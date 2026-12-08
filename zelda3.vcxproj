@@ -439,6 +439,7 @@
     <ClCompile Include="src\tile_detect.c" />
     <ClCompile Include="src\util.c" />
     <ClCompile Include="src\zelda_cpu_infra.c" />
+    <ClCompile Include="src\ast_broadcast.c" />
     <ClCompile Include="src\zelda_rtl.c" />
   </ItemGroup>
   <ItemGroup>
@@ -743,6 +744,7 @@
     <ClInclude Include="src\util.h" />
     <ClInclude Include="src\variables.h" />
     <ClInclude Include="src\zelda_cpu_infra.h" />
+    <ClInclude Include="src\ast_broadcast.h" />
     <ClInclude Include="src\zelda_rtl.h" />
   </ItemGroup>
   <ItemGroup>
