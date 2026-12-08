@@ -2756,3 +2756,145 @@ void CrystalCutscene_InitializePolyhedral() {  // 9ecdd9
   TM_copy = 0x16;
 }
 
+
+// Original scene loader entry $82:862A, up to the scene selector $8632.
+// Native VRAM writes reuse the shared tilemap clear, not emulated DMA.
+bool ZeldaAstEndingSceneBegin(void) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17 || subsubmodule_index != 0) return false;
+  EnableForceBlank();
+  zelda_ppu_write(INIDISP, 0x80);
+  EraseTileMaps_normal();
+  WORD(g_ram[0]) = WORD(g_ram[2]) = 0x7f;
+  return true;
+}
+
+bool ZeldaAstExtractEndingSceneMessages(const uint8 *rom, size_t size, AstEndingSceneMessages *out) {
+  if (!rom || size != 0x100000 || !out) return false;
+  const uint8 *bank = rom + 2 * 0x8000;
+  const uint8 *p = bank + 0x708;
+  if (p[0] != 0xbf || p[3] != 0x82 || p[4] != 0x8d || p[5] != 0xf0 || p[6] != 0x1c ||
+      p[9] != 0x22 || p[10] != 0xd5 || p[11] != 0x9b || p[12] != 0x8e ||
+      bank[0x719] != 0xa9 || bank[0x71c] != 0x8d || bank[0x71d] != 0xf0 || bank[0x71e] != 0x1c)
+    return false;
+  unsigned address = p[1] | p[2] << 8;
+  if (address < 0x8000 || address > 0x10000 - 0x16) return false;
+  AstEndingSceneMessages result;
+  for (unsigned i = 0; i < 3; i++) {
+    const uint8 *q = bank + address - 0x8000 + 0x10 + 2 * i;
+    result.message[i] = q[0] | q[1] << 8;
+  }
+  result.message[3] = bank[0x71a] | bank[0x71b] << 8;
+  *out = result;
+  return true;
+}
+
+// $82:86EC through $872B. Only after the shared world and actor graphics
+// setup has returned. This actually invokes the ending message initializer.
+bool ZeldaAstEndingSceneFinishGraphics(const AstEndingSceneMessages *messages) {
+  unsigned ep = g_ram[0x2b2];
+  if (!messages || !ZeldaAstOriginalCampaign() || main_module_index != 0x17 ||
+      subsubmodule_index != 0 || ep > 6 || (ep & 1)) return false;
+  if (ep == 6 || g_ram[0x1e81] == (ep == 4 ? 3 : 2)) {
+    dialogue_message_index = messages->message[ep >> 1];
+    if (!ZeldaAstInitializeEndingDialogue()) return false;
+  }
+  BGMODE_copy = 9;
+  subsubmodule_index++;
+  return true;
+}
+
+// Original loader continuations, not replacements for the overlay/map calls.
+// Invoke only after $82:AD83 or $82:E1B9 respectively has actually returned.
+bool ZeldaAstEndingSceneFinishMapStage(void) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17) return false;
+  if (subsubmodule_index == 1) {
+    music_control = sound_effect_ambient = 0;
+    subsubmodule_index++;
+  } else if (subsubmodule_index == 2) {
+    submodule_index += 2;
+    WORD(g_ram[0xc8]) = 0;
+    subsubmodule_index = 0;
+  } else return false;
+  return true;
+}
+
+// Original final-week animation tables. Resolve operands in the actual
+// animation routine rather than assume the restored ROM's data layout.
+bool ZeldaAstExtractEndingPoseTables(const uint8 *rom, size_t size, AstEndingPoseTables *out) {
+  if (!rom || size != 0x100000 || !out) return false;
+  const uint8 *bank = rom + 0x1d * 0x8000;
+  const unsigned op[] = {0xefb5, 0xefbb, 0xeff9};
+  const uint8 *table[3];
+  for (unsigned i = 0; i < 3; i++) {
+    const uint8 *p = bank + op[i] - 0x8000;
+    unsigned addr = p[1] | p[2] << 8, len = i == 2 ? 2 : 15;
+    if (p[0] != (i == 2 ? 0xb9 : 0xbd) || addr < 0x8000 || addr > 0x10000 - len)
+      return false;
+    table[i] = bank + addr - 0x8000;
+  }
+  AstEndingPoseTables result;
+  memcpy(result.frames, table[0], sizeof(result.frames));
+  memcpy(result.delay, table[1], sizeof(result.delay));
+  memcpy(result.layer, table[2], sizeof(result.layer));
+  *out = result;
+  return true;
+}
+
+bool ZeldaAstEndingPoseStep(const AstEndingPoseTables *tables) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17 || !tables) return false;
+  if (submodule_index == 0x2a) {
+    // $9C:CC62 saves these two bytes around $9D:F428.
+    uint8 pendants = link_which_pendants, keys = link_num_keys;
+    link_direction_facing = 2;
+    player_unk1 = 1;
+    some_animation_timer = 5;
+    link_which_pendants = link_num_keys = 0;
+    Link_AstResetEndingProperties();
+    player_on_somaria_platform = draw_water_ripples_or_grass = link_is_bunny_mirror = 0;
+    bitmask_of_dragstate = flag_is_ancilla_to_pick_up = link_auxiliary_state = 0;
+    link_incapacitated_timer = link_give_damage = link_is_transforming = link_speed_setting = 0;
+    link_need_for_poof_for_transform = 0;
+    if (link_item_moon_pearl) link_is_bunny = 0;
+    link_timer_tempbunny = 0;
+    sound_effect_1 = Link_CalculateSfxPan() | 0x27;
+    if (link_bottle_info[0] != 6 && link_bottle_info[1] != 6 &&
+        link_bottle_info[2] != 6 && link_bottle_info[3] != 6)
+      index_of_changable_dungeon_objs[0] = index_of_changable_dungeon_objs[1] = 0;
+    link_which_pendants = pendants;
+    link_num_keys = keys;
+    submodule_index += 2;
+  } else if (submodule_index == 0x2c) {
+    // $9C:CC86 wraps $9D:EF9C. Validate table and layer access before mutation.
+    unsigned index = link_var30d;
+    uint8 next_timer = some_animation_timer - 1;
+    bool advance = sign8(next_timer);
+    unsigned next_index = index + advance;
+    if (index >= 15 || next_index > 15 ||
+        (next_index == 13 && link_visibility_status != 12 && link_is_on_lower_level > 1)) return false;
+    some_animation_timer = next_timer;
+    if (advance && next_index != 15) {
+      link_var30d = next_index;
+      some_animation_timer_steps = tables->frames[next_index];
+      some_animation_timer = tables->delay[next_index];
+      if (next_index == 14) {
+        submodule_index += 2;
+        music_control = 0x14;
+        g_ram[0x1e8c] = 0;
+      }
+    }
+    if (link_var30d == 13 && link_visibility_status != 12) {
+      // Original writes a reserved OAM entry and its size byte.
+      uint16 y = link_y_coord + 16 - BG2VOFS_copy2;
+      uint16 x = link_x_coord + 7 - BG2HOFS_copy2;
+      WORD(g_ram[0]) = y;
+      WORD(g_ram[2]) = x;
+      g_ram[0x9d0] = x;
+      g_ram[0x9d1] = y;
+      g_ram[0x9d2] = 0xaa;
+      g_ram[0x9d3] = tables->layer[link_is_on_lower_level] | 2;
+      g_ram[0xa94] = 2;
+    }
+  } else return false;
+  WORD(g_ram[0x1e83])--;
+  return true;
+}
