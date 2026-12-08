@@ -38,7 +38,7 @@ def git(repo, *args):
     return subprocess.check_output(['git', '--no-replace-objects', '-C', str(repo), *args])
 
 
-def committed_inputs(repo, ref):
+def committed_inputs(repo, ref, test_names=None):
     """Read candidate blobs, never the working directory or index."""
     commit = git(repo, 'rev-parse', '--verify', '--end-of-options', ref + '^{commit}').decode().strip()
     source, tests, contents = {}, {}, {}
@@ -50,7 +50,8 @@ def committed_inputs(repo, ref):
         path = name.decode()
         source_file = path.startswith(SOURCE_ROOTS)
         test_file = (path.startswith('tests/ast/') and '/' not in path[len('tests/ast/'):]
-                     and Path(path).suffix in TEST_SUFFIXES)
+                     and Path(path).suffix in TEST_SUFFIXES
+                     and (test_names is None or Path(path).name in test_names))
         if not (source_file or test_file):
             continue
         require(kind == 'blob' and mode in ('100644', '100755'),
@@ -67,14 +68,57 @@ def committed_inputs(repo, ref):
     return commit, fingerprint, tests, contents
 
 
+def verify_export_manifest(results, repo, commit, report, test_names):
+    raw = (results / 'source-export-manifest.json').read_bytes()
+    require(sha(raw) == report.get('export_manifest_sha256'), 'Export manifest hash differs')
+    manifest = json.loads(raw)
+    tree = git(repo, 'rev-parse', commit + '^{tree}').decode().strip()
+    source_trees = {root[:-1]: git(repo, 'rev-parse', commit + ':' + root[:-1]).decode().strip()
+                    for root in SOURCE_ROOTS}
+    require(manifest['commit'] == commit and manifest['tree'] == report.get('source_commit_tree') == tree,
+            'Export commit/tree differs from candidate')
+    require(manifest['source_trees'] == report.get('source_trees') == source_trees,
+            'Export source trees differ from candidate')
+    files, executable = {}, set()
+    tests = {'tests/ast/' + name for name in test_names}
+    def relevant(path):
+        return path.startswith(SOURCE_ROOTS) or path in tests
+    for entry in git(repo, 'ls-tree', '-r', '-z', commit).split(b'\0'):
+        if not entry:
+            continue
+        meta, name = entry.split(b'\t', 1)
+        mode, kind, oid = meta.decode().split()
+        path = name.decode()
+        if relevant(path):
+            require(kind == 'blob' and mode in ('100644', '100755'), 'Unsupported export input mode')
+            files[path] = oid
+            if mode == '100755':
+                executable.add(path)
+    require({path: oid for path, oid in manifest['files'].items() if relevant(path)} == files,
+            'Export blob identities differ from candidate')
+    require({path for path in manifest.get('executables', []) if relevant(path)} == executable,
+            'Export executable modes differ from candidate')
+
+
 def verify(results, repo, ref='HEAD'):
     report = json.loads((results / 'verification-report.json').read_text())
     require(report.get('suite') == 'full' and report.get('mandatory_gate') is True
             and report.get('status') == 'PASS', 'Not a completed passing mandatory full gate')
-    commit, fingerprint, tests, contents = committed_inputs(repo, ref)
+    test_names = None
+    if report.get('source_kind') == 'verified-export':
+        from run_export_gate import TEST_FILES
+        require(report.get('test_files_scope') == 'mandatory-inputs', 'Missing export test scope')
+        test_names = TEST_FILES
+    else:
+        require(report.get('source_kind') is None and report.get('test_files_scope') is None,
+                'Unknown gate evidence source/scope')
+    commit, fingerprint, tests, contents = committed_inputs(repo, ref, test_names)
     require(report.get('source_head') == commit, 'Report HEAD differs from candidate commit')
     require(report.get('source_files_sha256') == fingerprint, 'Source fingerprint differs from committed candidate')
     require(report.get('test_files_sha256') == tests, 'Test fingerprints differ from committed candidate')
+    if test_names is not None:
+        require(set(tests) == set(test_names), 'Missing committed mandatory test files')
+        verify_export_manifest(results, repo, commit, report, test_names)
     expected = json.loads(contents['input-hashes.json'])
     require(report.get('expected_rom_sha256') == expected, 'ROM manifest differs from candidate')
     require(report.get('validated_rom_sha256') == {key: expected[key] for key in ROM_KEYS},
