@@ -118,10 +118,31 @@ int main(int argc, char **argv) {
     }
     assert(submodule_index==0x2e&&music_control==0x14);
   }
+  // Original elder state $15 follows three ROM-backed waypoints and returns
+  // to standing state $14. Exercise the complete wrapper, including drawing
+  // before movement, with both integer and fractional starting positions.
+  unsigned move_start=cases;
+  for (variant=0;variant<16;variant++) {
+    Init(sn,1,variant&1,variant%3,0,variant);
+    BG2HOFS_copy2=0;BG2VOFS_copy2=0x80;
+    link_x_coord=0x40;link_y_coord=0x100;
+    submodule_index=8;WORD(g_ram[0x1e83])=0x700;g_ram[0x2b2]=0;
+    int j=Sprite_AstSpawnScripted(0,0x16);assert(j>=0);
+    Sprite_SetX(j,0x58+(variant&3)*8);Sprite_SetY(j,0x90+(variant>>2)*8);
+    sprite_x_subpixel[j]=variant*17;sprite_y_subpixel[j]=255-variant*17;
+    sprite_subtype2[j]=21;Seed(sn);
+    for(tick=0;sprite_subtype2[j]==21;tick++) {
+      if(tick>=512){fprintf(stderr,"elder timeout variant=%u position=%04x,%04x waypoint=%u active=%u\n",variant,Sprite_GetX(j),Sprite_GetY(j),sprite_E[j],sprite_state[j]);abort();}frame_counter=sn->ram[0x1a]=tick;
+      assert(ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));Run(sn,0x9ccad6,0,false);
+    }
+    assert(sprite_subtype2[j]==20&&sprite_E[j]==3);
+    assert(Sprite_GetX(j)==0x70&&Sprite_GetY(j)==0x140);
+  }
+  printf("elder movement sequences=16 frames=%u\n",cases-move_start);
   // Unimplemented loader/terminal entries are rejected without mutation.
   Init(sn,1,0,0,0,0);submodule_index=4;Seed(sn);
   assert(!ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));assert(!memcmp(g_ram,sn->ram,0x20000));
   submodule_index=0x24;Seed(sn);assert(!ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));assert(!memcmp(g_ram,sn->ram,0x20000));
-  printf("week=%u isolated=%u scenes=%u scene_frames=%u poses=12 pose_frames=%u calls=%u instructions=%llu\n",week,isolated,sequences,frames,cases-pose_start,cases,steps);
+  printf("week=%u isolated=%u scenes=%u scene_frames=%u poses=12 pose_frames=%u calls=%u instructions=%llu\n",week,isolated,sequences,frames,move_start-pose_start,cases,steps);
   snes_free(sn);
 }

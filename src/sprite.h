@@ -191,6 +191,8 @@ void Sprite_MoveZ(int k);
 ProjectSpeedRet Sprite_ProjectSpeedTowardsLink(int k, uint8 vel);
 void Sprite_ApplySpeedTowardsLink(int k, uint8 vel);
 ProjectSpeedRet Sprite_ProjectSpeedTowardsLocation(int k, uint16 x, uint16 y, uint8 vel);
+bool Sprite_AstMoveToTarget(int k, uint16 x, uint16 y, uint8 speed);
+bool Sprite_AstEndingElderTarget(unsigned index, uint16 *x, uint16 *y);
 uint8 Sprite_DirectionToFaceLink(int k, PointU8 *coords_out);
 PairU8 Sprite_IsRightOfLink(int k);
 PairU8 Sprite_IsBelowLink(int k);

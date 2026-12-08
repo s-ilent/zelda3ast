@@ -7,6 +7,7 @@ static struct {
   void *counter_context;
   uint8 props[8][243], bank9[32768], damage[0x800];
   uint16 dungeon[144], overworld[3][80];
+  uint16 ending_elder_x[3], ending_elder_y[3];
 } ast_sprites;
 static unsigned AstRead16(const uint8 *p) { return p[0] | p[1] << 8; }
 static unsigned AstRead24(const uint8 *p) { return AstRead16(p) | p[2] << 16; }
@@ -108,6 +109,19 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   if (ptr < 0x8000) return false;
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
+  if (!restored) {
+    // Original state $15 loads two three-word waypoint tables at $85:E82F.
+    const uint8 *route = rom + AstRomOffset(0x85e82f);
+    if (memcmp(route, "\xbd\x90\x0e\x0a\xa8\xc2\x20\xb9", 8) ||
+        memcmp(route + 10, "\x8d\x62\x1e\xb9", 4) ||
+        memcmp(route + 16, "\x8d\x64\x1e", 3)) return false;
+    unsigned x = AstRead16(route + 8), y = AstRead16(route + 14);
+    if (x < 0x8000 || x > 0xfffa || y < 0x8000 || y > 0xfffa) return false;
+    for (unsigned i = 0; i < 3; i++) {
+      ast_sprites.ending_elder_x[i] = AstRead16(rom + AstRomOffset(0x850000 | x) + 2*i);
+      ast_sprites.ending_elder_y[i] = AstRead16(rom + AstRomOffset(0x850000 | y) + 2*i);
+    }
+  }
   memcpy(ast_sprites.bank9,b,32768);
   ast_sprites.week=week; ast_sprites.weather_hook=hook; ast_sprites.enabled=true;
   return true;

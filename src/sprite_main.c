@@ -6615,11 +6615,16 @@ bool ZeldaAstRunOpeningElder(int k) {
   unsigned state = sprite_subtype2[k];
   if (state >= 22 || sprite_graphics[k] + sprite_C[k] >= 12) return false;
   if (main_module_index == 0x17) {
-    // The original ending draws first, then dispatches state $14 at
-    // $85:E819, which publishes the standing animation for the next call.
-    if (state != 20) return false;
+    // Original $85:E819/$E82C: draw before publishing the next animation.
+    uint16 x, y;
+    if (state == 21) {
+      if (!Sprite_AstEndingElderTarget(sprite_E[k], &x, &y)) return false;
+    } else if (state != 20) return false;
     ZeldaAstDrawOpeningElder(k);
-    sprite_graphics[k] = frame_counter >> 5 & 1;
+    if (state == 21 && Sprite_AstMoveToTarget(k, x, y, 16)) {
+      if (++sprite_E[k] == 3) sprite_subtype2[k]--;
+    }
+    sprite_graphics[k] = frame_counter >> (state == 21 ? 4 : 5) & 1;
     return true;
   }
   sprite_graphics[k] = frame_counter >> 5 & 1;
