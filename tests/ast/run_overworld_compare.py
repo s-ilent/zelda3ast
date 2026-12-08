@@ -214,7 +214,7 @@ with tempfile.TemporaryDirectory() as tmp:
         results=execute_matching(t/'matching-candidate',t/'matching-upstream',src,base,assets,base_assets,chapters,args.matching_frames,args.chapter or list(range(1,14)),report,capture,save_report)
         report['counts']=dict(chapters=len(results),matched_frames=sum(r['frames'] for r in results),complete_chapters=sum(r['complete'] for r in results))
         report['status']='PASS';save_report();sys.exit(0)
-    names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','original_overworld_loading_reconcile_probe','original_overworld_transition_probe','compare_probe'),
+    names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','original_overworld_loading_reconcile_probe','original_overworld_transition_probe','original_overworld_scroll_transition_probe','compare_probe'),
            'base':('original_overworld_exit_probe','original_overworld_collision_probe','compare_probe'),
            'restored-controls':('compare_probe',),
            'restored-matching':('restored_matching_probe',),
@@ -330,7 +330,7 @@ with tempfile.TemporaryDirectory() as tmp:
         report['status']='FAIL' if failures else 'PASS';save_report()
         print('historical suite',report['status'],total,'rows',passed,'cases passed',len(failures),'failed',flush=True)
         sys.exit(1 if failures else 0)
-    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[];load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[]
+    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[];load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[];scroll_transition=[];transition_frames=[]
     prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
     for w in (range(5) if args.suite=='full' else (0,)):
         orig=t/f'original{w}.bs' if w else src/'zelda3.sfc'
@@ -386,7 +386,13 @@ with tempfile.TemporaryDirectory() as tmp:
         loaded=[x for x in chain if x['stage'].startswith('frame')]
         walking=[x for x in chain if x['stage'] in ('iris','walkout')]
         moving=[x for x in chain if x['stage']=='movement']
-        assert len(chain)==len(loaded)+len(walking)+len(moving)
+        tf=[x for x in chain if x['stage'] in ('edge','transition')]
+        assert len(chain)==len(loaded)+len(walking)+len(moving)+len(tf)
+        require_rows(tf,133 if w==1 else 0,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        if w==1:
+            assert [(int(x['week']),int(x['identity']),x['stage'],int(x['module']),int(x['submodule'])) for x in tf]==[(1,i,stage,9,n) for i in range(1,8) for stage,n in [('edge',1)]+[('transition',min(6,j+2)) for j in range(18)]]
+            assert all(int(x['steps'])>0 for x in tf)
+        transition_frames.extend(tf)
         count={1:162,2:124,3:0,4:0}[w]
         require_rows(moving,7*count,('wram_outside_scratch','sram','vram','cgram','oam'),label)
         assert [(int(x['week']),int(x['identity']),int(x['module']),int(x['submodule'])) for x in moving]==[(w,i,9,0) for i in range(1,8) for f in range(count)]
@@ -428,6 +434,15 @@ with tempfile.TemporaryDirectory() as tmp:
         assert [(int(x['week']),x['stage'],int(x['cases'])) for x in el]==[(w,'tiles',1024),(w,'positions',7569)]
         assert all(int(x['steps'])>0 for x in el)
         entrance_lookups.extend(el)
+        label=f'overworld-scroll-transition-w{w}'
+        r=capture(label,[str(t/'original_overworld_scroll_transition_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
+        st=read_csv(r.stdout)
+        expected_scroll_transition={'rebuild':784,'initial':784,'initial_upload':784,'aux':128,'aux_upload0':128,'aux_finish':128,'aux_upload1':128,'map_gfx':98,'map_gfx_upload':98,'reload':768,'camera':14336,'scroll_rebuild':182,'scroll_initial':182,'scroll_initial_upload':182,'scroll_start':182,'scroll_start_upload':91,'scroll_run':5824,'scroll_run_upload':2912,'scroll_ease':1554,'scroll_ease_upload':758,'start':768,'ease':6528,'finalize':980}
+        require_rows(st,38307,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        assert {stage:sum(x['stage']==stage for x in st) for stage in expected_scroll_transition}==expected_scroll_transition
+        assert len({(x['screen'],x['stage'],x['fixture']) for x in st})==len(st)
+        assert all(int(x['week'])==w and int(x['steps'])>0 for x in st)
+        scroll_transition.extend(st)
         print('week',w,'frames',len(rows),'outdoor-property cases',len(pr),'loading frames',len(loaded),flush=True)
     write_rows(out/'original-overworld-exit-comparison.csv',routine)
     if args.suite=='full':
@@ -442,6 +457,8 @@ with tempfile.TemporaryDirectory() as tmp:
         write_rows(out/'original-overworld-movement-positions.csv',movement_positions)
         write_rows(out/'original-overworld-transition-comparison.csv',transitions)
         write_rows(out/'original-overworld-entrance-lookups.csv',entrance_lookups)
+        write_rows(out/'original-overworld-scroll-transition-comparison.csv',scroll_transition)
+        write_rows(out/'original-overworld-screen-transition-frames.csv',transition_frames)
     write_rows(out/'original-overworld-collision-comparison.csv',collision)
     control={r['test']:r['control_sha256'] for r in csv.DictReader((here/'ast81-regression.csv').open())}
     reg=[];env=dict(os.environ);env.pop('AST53_US_COMPARE',None);env.pop('AST61_FIXTURE',None);env.pop('AST53_DETAIL',None)
@@ -472,6 +489,6 @@ with tempfile.TemporaryDirectory() as tmp:
             data=capture(f'restored-w{w}-{f}',[str(t/'compare_probe'),str(p),str(assets),'post-logo'],capture_output=True,env=e,timeout=90).stdout
             check(f'smoke-{w}-{f}.csv',data)
     write_rows(out/'ast83-regression.csv',reg)
-    report['counts']=dict(room_frames=len(rooms),exit_cases=len(routine),property_cases=len(prefix),traces=len(reg),map_cases=len(maps),collision_cases=sum(int(x['cases']) for x in collision),scroll_cases=len(scroll),loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups))
+    report['counts']=dict(room_frames=len(rooms),exit_cases=len(routine),property_cases=len(prefix),traces=len(reg),map_cases=len(maps),collision_cases=sum(int(x['cases']) for x in collision),scroll_cases=len(scroll),loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups),scroll_transition_cases=len(scroll_transition),screen_transition_frames=sum(x['stage']=='transition' for x in transition_frames),screen_transition_edges=sum(x['stage']=='edge' for x in transition_frames))
     report['status']='PASS';save_report()
     print('selected tests passed',args.suite,len(rooms),len(routine),len(prefix),len(reg),len(maps),flush=True)

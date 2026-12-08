@@ -2236,8 +2236,7 @@ void ZeldaAstLoadDialogueBuffer(void) {
 }
 
 // Original $8E:98F7, normal dialogue only (not attract/death dialogue).
-void ZeldaAstInitializeDialogue(void) {
-  if (!ZeldaAstOriginalCampaign() || ZeldaGetMainModule() != 14) Die("Unsupported AST text context");
+static void AstInitializeDialogueCommon(void) {
   Attract_DecompressStoryGFX();
   memcpy(&text_msgbox_topleft_copy, kText_InitializationData, 32);
   RenderText_SetDefaultWindowPosition();
@@ -2247,6 +2246,17 @@ void ZeldaAstInitializeDialogue(void) {
   dialogue_msg_read_pos = 0;
   text_next_position = 0;
   nmi_subroutine_index = nmi_disable_core_updates = 2;
+}
+
+void ZeldaAstInitializeDialogue(void) {
+  if (!ZeldaAstOriginalCampaign() || ZeldaGetMainModule() != 14) Die("Unsupported AST text context");
+  AstInitializeDialogueCommon();
+}
+
+bool ZeldaAstInitializeEndingDialogue(void) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17) return false;
+  AstInitializeDialogueCommon();
+  return true;
 }
 
 // Composite 16 plane bytes across two adjacent SNES tiles ($8E:9F7A).
@@ -2335,7 +2345,7 @@ static void AstTextScroll(void) {
   }
 }
 
-void ZeldaAstDrawDialogueCharacter(void) {
+static void AstDrawDialogueCharacter(bool ending) {
   for (unsigned iterations = 0;; iterations++) {
     if (iterations >= 512 || dialogue_msg_read_pos >= 0x600) Die("Invalid AST text progression");
     AstTextNormalizeCursor();
@@ -2364,7 +2374,7 @@ void ZeldaAstDrawDialogueCharacter(void) {
       if (text_wait_countdown2) {
         if (--text_wait_countdown2 == 1) sound_effect_2 = 36;
       } else if (cmd == 0x7e ? ((filtered_joypad_H | filtered_joypad_L) & 0xc0) :
-                 (main_module_index != 0x17 && (filtered_joypad_H | filtered_joypad_L))) {
+                 (ending || (main_module_index != 0x17 && (filtered_joypad_H | filtered_joypad_L)))) {
         if (cmd == 0x7e) dialogue_msg_read_pos++;
         else text_render_state = 4;
         text_wait_countdown2 = 28;
@@ -2375,6 +2385,33 @@ void ZeldaAstDrawDialogueCharacter(void) {
     break;
   }
   nmi_subroutine_index = nmi_disable_core_updates = 2;
+}
+
+void ZeldaAstDrawDialogueCharacter(void) {
+  AstDrawDialogueCharacter(false);
+}
+
+// Ending text uses its own original state table at $8E:9BE5. In particular,
+// state 4 waits for the scripted hide cue; it does not restore the game module.
+bool ZeldaAstRenderEndingDialogue(void) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17) return false;
+  switch (text_render_state) {
+  case 0: RenderText_Draw_Border(); break;
+  case 1: case 4: case 6: break;
+  case 2: RenderText_Draw_CharacterTilemap(); break;
+  case 3: AstDrawDialogueCharacter(true); break;
+  case 5:
+    RenderText_DrawBorderInitialize();
+    vram_upload_data[0] = swap16(text_msgbox_topleft_copy);
+    vram_upload_data[1] = 0x2e42;
+    vram_upload_data[2] = 0x387f;
+    vram_upload_data[3] = 0xffff;
+    nmi_load_bg_from_vram = 1;
+    text_render_state++;
+    break;
+  default: return false;
+  }
+  return true;
 }
 
 void RenderText() {  // 8ec440

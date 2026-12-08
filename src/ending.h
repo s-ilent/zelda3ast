@@ -90,3 +90,21 @@ void Credits_FadeAndDisperseTriangles();
 void Credits_FadeInTheEnd();
 void Credits_HangForever();
 void CrystalCutscene_InitializePolyhedral();
+
+// Original ending scene loader boundaries. The common world/overlay/map
+// construction must execute between these operations; no live dispatch yet.
+typedef struct AstEndingSceneMessages {
+  uint16 message[4];
+} AstEndingSceneMessages;
+bool ZeldaAstEndingSceneBegin(void);
+bool ZeldaAstExtractEndingSceneMessages(const uint8 *rom, size_t size, AstEndingSceneMessages *out);
+bool ZeldaAstEndingSceneFinishGraphics(const AstEndingSceneMessages *messages);
+bool ZeldaAstEndingSceneFinishMapStage(void);
+
+// Original final-week pose table, extracted from $9D:EF9C operands.
+typedef struct AstEndingPoseTables {
+  uint8 frames[15], delay[15], layer[2];
+} AstEndingPoseTables;
+bool ZeldaAstExtractEndingPoseTables(const uint8 *rom, size_t size, AstEndingPoseTables *out);
+// Isolated original $9C:CC62/$CC86 bodies; caller owns actor/OAM postamble.
+bool ZeldaAstEndingPoseStep(const AstEndingPoseTables *tables);

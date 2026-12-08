@@ -6520,8 +6520,8 @@ void Link_ResetProperties_B() {  // 87f1e6
   Link_ResetProperties_C();
 }
 
-void Link_ResetProperties_C() {  // 87f1fa
-  if (enhanced_features0 & kFeatures0_MiscBugFixes) {
+static void Link_ResetPropertiesCore(bool original_ast) {
+  if (!original_ast && (enhanced_features0 & kFeatures0_MiscBugFixes)) {
     // Fix save menu lockout when dying after medallion cast (#126)
     flag_custom_spell_anim_active = 0;
   }
@@ -6532,7 +6532,8 @@ void Link_ResetProperties_C() {  // 87f1fa
   tile_coll_flag = 0;
   link_force_hold_sword_up = 0;
   link_sword_delay_timer = 0;
-  tiledetect_misc_tiles = 0;
+  if (original_ast) BYTE(tiledetect_misc_tiles) = 0;
+  else tiledetect_misc_tiles = 0;
   link_item_in_hand = 0;
   link_position_mode = 0;
   link_debug_value_1 = 0;
@@ -6560,6 +6561,19 @@ void Link_ResetProperties_C() {  // 87f1fa
   flag_is_sprite_to_pick_up = 0;
   link_need_for_pullforrupees_sprite = 0;
   link_is_near_moveable_statue = 0;
+  if (original_ast) {
+    // Original $87:F22D clears these additional broadcast fields.
+    g_ram[0x2b8] = g_ram[0x1e8a] = 0;
+  }
+}
+
+void Link_ResetProperties_C() {  // 87f1fa
+  Link_ResetPropertiesCore(false);
+}
+
+void Link_AstResetEndingProperties(void) {
+  assert(ZeldaAstOriginalCampaign());
+  Link_ResetPropertiesCore(true);
 }
 
 bool Link_CheckForEdgeScreenTransition() {  // 87f439
