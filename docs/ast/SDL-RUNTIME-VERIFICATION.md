@@ -105,3 +105,55 @@ Final rendered frames and input/movement counts match the muted runs.
 Re-run the current mandatory private original/restoration/ALTTP gate
 on the exact integrated source, not only the desktop smoke test.
 Do not call the opening preview a complete playable campaign.
+
+## Connected desktop gameplay regression (D29)
+
+Use the actual independently booted desktop executable, built with exported
+symbols (-rdynamic on Linux). The new repository-owned
+`tests/ast/desktop_route_probe.c` uses SDL_PushEvent and RenderReadPixels,
+not native frame or controller function calls. Each process starts fresh
+with original ROM input, selects its actual SDL configuration in a private
+empty directory and must exit normally without writing save/config files.
+The observer reads only native state to choose navigation inputs; no WRAM,
+SRAM, VRAM, CPU or reference state is injected. The coordinate targets and
+expected rooms/screens are test-route assertions, not production gates.
+
+```sh
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
+  -shared -fPIC -I. $(sdl2-config --cflags) \
+  tests/ast/desktop_route_probe.c -ldl $(sdl2-config --libs) \
+  -o PRIVATE_BUILD/desktop_route_probe.so
+python3 tests/ast/run_desktop_routes.py PRIVATE_BUILD PRIVATE_ASSET_PACK \
+  PRIVATE_BUILD/desktop_route_probe.so PRIVATE_RESULTS
+python3 tests/ast/run_desktop_routes.py PRIVATE_BUILD PRIVATE_ASSET_PACK \
+  PRIVATE_BUILD/desktop_route_probe.so PRIVATE_RESULTS --audio
+```
+
+The runtime-only kit is also supported: replace sdl2-config flags with
+-I KIT/include (without a space between -I and the actual path) and
+-l:libSDL2-2.0.so.0 as in the SDK workaround above. The normal executable
+must be built from the exact authenticated candidate with -rdynamic.
+No SDL mocks, no fallback to headless probes. For slow environments,
+run `--weeks 1` through `--weeks 4` separately.
+
+The muted matrix covers all four episodes, all seven identities, both
+avatars, both input devices and two routes. The first route walks out
+and performs 80 further frames of directional exploration; the second
+walks away, turns back, re-enters the same building and resumes indoor
+movement for 32 frames. Week 4 must retain Zelda as follower across the
+entire route. Keyboard and controller records, including the complete
+rendered frame sequence digest, must match for each equivalent case.
+
+Exact D28 engine 2810750: 224/224 muted route runs, 185,388 presented
+frames, 183,820 nonblack frames, 45,696 SDL input events, 10,864 observed
+outdoor movement frames, 3,584 post-return indoor movement frames. The
+new test's eight paced round trips (identity 1, both avatars, every
+episode) pass with 6,706 rendered frames, 6,908 actual SDL callbacks,
+7,073,792 PCM values and 1,616,212 nonzero values. Callback counts must
+increase across outdoor and returned indoor stages; actual counts are
+asynchronous. Each audio run's complete rendered image sequence matches
+the muted controller run. No physical audio or original-console pixel/PCM
+parity claimed. These are connected start-building routes, not evidence
+of every dungeon or screen being playable. The exact native engine is
+unchanged, so D28's 68-case mandatory-gate evidence remains applicable
+to the same five engine-directory hashes and unchanged mandatory probes.
