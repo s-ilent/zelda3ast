@@ -1245,16 +1245,45 @@ void SpcPlayer_GenerateSamples(SpcPlayer *p) {
   }
 }
 
+// The four original AST revisions select $9A:9EFD, one byte inside
+// the actual $9A:9EFC block header. Preserve the resulting transfer, not
+// a corrected ALTTP bank or data from a restoration ROM.
+bool SpcPlayer_ExtractAstOverworldBank(const uint8 *rom, size_t size,
+                                       AstOverworldSpcBank *bank) {
+  if (!rom || !bank || size != 0x100000)
+    return false;
+  const uint8 *routine = rom + 0x095f;
+  if (routine[0] != 0xa9 || routine[2] != 0x85 || routine[3] != 0 ||
+      routine[4] != 0xa9 || routine[6] != 0x85 || routine[7] != 1 ||
+      routine[8] != 0xa9 || routine[10] != 0x85 || routine[11] != 2 ||
+      routine[12] != 0x78 || routine[13] != 0x20 ||
+      routine[14] != 0xd4 || routine[15] != 0x88 ||
+      routine[16] != 0x58 || routine[17] != 0x6b)
+    return false;
+  unsigned address = routine[1] | routine[5] << 8 | routine[9] << 16;
+  if (address != 0x9a9efd)
+    return false;
+  size_t offset = ((address >> 16) & 127) * 32768u + (address & 32767);
+  if (offset + sizeof(bank->stream) > size)
+    return false;
+  const uint8 *data = rom + offset;
+  if (data[0] != 45 || data[1] || data[2] != 0xd0 || data[3] != 0x36 ||
+      data[49] || data[50] || data[51] || data[52])
+    return false;
+  memcpy(bank->stream, data, sizeof(bank->stream));
+  return true;
+}
+
 void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data) {
   Dsp_Write(p, EVOLL, 0);
   Dsp_Write(p, EVOLR, 0);
   Dsp_Write(p, KOF, 0xff);
 
   for (;;) {
-    int numbytes = *(uint16 *)(data);
+    int numbytes = data[0] | data[1] << 8;
     if (numbytes == 0)
       break;
-    int target = *(uint16 *)(data + 2);
+    int target = data[2] | data[3] << 8;
     data += 4;
     do {
       p->ram[target++ & 0xffff] = *data++;
@@ -1267,6 +1296,14 @@ void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data) {
   p->port3_active = 0;
   p->is_chan_on = 0;
   p->input_ports[0] = p->input_ports[1] = p->input_ports[2] = p->input_ports[3] = 0;
+}
+
+void SpcPlayer_UploadAstOverworldBank(SpcPlayer *p, const AstOverworldSpcBank *bank) {
+  SpcPlayer_Upload(p, bank->stream);
+  // Original SPC $0A2B returns to the normal port-0 read ($08C7).
+  // $FF was a synchronous transfer command, not a queued music request.
+  p->new_value_from_snes[0] = 0;
+  p->last_value_from_snes[0] = 0;
 }
 
 // =======================================

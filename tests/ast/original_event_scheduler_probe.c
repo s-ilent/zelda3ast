@@ -1,0 +1,180 @@
+// Original bank $8C activation/update; actual supported handlers and explicit
+// RTS stubs ONLY at unsupported callback boundaries in the traversal test.
+#include "snes/cpu.h"
+#include "snes/snes.h"
+#include "src/ast_broadcast.h"
+#include <assert.h>
+static uint8_t ram[0x20000], native_ram[0x20000], rom[0x100000];
+static unsigned stubpc, pc, minsp;
+static bool supported[4][2][16];
+static AstEventTables tables;
+static unsigned act_root, update_root, handlers[4][2][16], masks[4][60], delays[4][60], jumps[4];
+typedef struct Trace { unsigned bit, mask, delay, count; } Trace;
+static Trace rt[16], nt[16];
+static unsigned rn, nn;
+void HookedFunctionRts(int l) { (void)l; abort(); }
+static unsigned Offset(unsigned a) { return ((a >> 16) & 127) * 32768u + (a & 32767); }
+static unsigned Get(const uint8_t *p, unsigned a) { return p[a] | p[a + 1] << 8; }
+static void Put(uint8_t *p, unsigned a, unsigned v) { p[a] = v; p[a + 1] = v >> 8; }
+static unsigned Word(unsigned a) { assert((a & 65535) >= 0x8000); return Get(rom, Offset(a)); }
+static unsigned BankWord(unsigned a) { return Word(0x8c0000 | a); }
+uint8_t snes_cpuRead(Snes *s, uint32_t a) {
+  (void)s; unsigned b = a >> 16, o = a & 65535;
+  if (stubpc && a == stubpc) return 0x60;
+  if (b == 0x7e || b == 0x7f) return ram[a - 0x7e0000];
+  if ((b & 127) < 0x40 && o < 0x2000) return ram[o];
+  assert(o >= 0x8000 && Offset(a) < sizeof(rom)); return rom[Offset(a)];
+}
+void snes_cpuWrite(Snes *s, uint32_t a, uint8_t v) {
+  (void)s; unsigned b = a >> 16, o = a & 65535;
+  if (b == 0x7e || b == 0x7f) { ram[a - 0x7e0000] = v; return; }
+  assert((b & 127) < 0x40 && o < 0x2000); ram[o] = v;
+}
+static Trace Record(uint8_t *p, unsigned bit) {
+  Trace t = {bit, Get(p, 0x4d7), Get(p, 0x4d9), Get(p, 0x1e20 + 2 * (15 - bit))}; return t;
+}
+static unsigned Run(unsigned entry, unsigned x, bool local, int activation, unsigned ep) {
+  Cpu c = {0}; c.i = 1; c.k = 0x8c; c.db = local ? 0x8c : 0x80;
+  c.pc = entry; c.x = x; c.sp = local ? 0x1fd : 0x1fc; minsp = c.sp;
+  Put(ram, local ? 0x1fe : 0x1fd, 0x7fff); if (!local) ram[0x1ff] = 1;
+  unsigned n = 0; rn = 0;
+  while (!(c.k == (local ? 0x8c : 1) && c.pc == 0x8000) && n < 5000) {
+    pc = c.k << 16 | c.pc; cpu_runOpcode(&c); n++;
+    if (c.sp < minsp) minsp = c.sp;
+    if (!local && pc == (0x8c0000 | (activation ? act_root + 0x56 : jumps[ep]))) {
+      unsigned bit = 15 - c.x / 2;
+      assert(c.x <= 30 && !(c.x & 1) && rn < 16 && c.pc == handlers[ep][activation][bit]);
+      rt[rn++] = Record(ram, bit);
+      if (!supported[ep][activation][bit]) {
+        stubpc = c.k << 16 | c.pc; cpu_runOpcode(&c); stubpc = 0; n++;
+      }
+    }
+  }
+  assert(n < 5000 && c.sp == 0x1ff); return n;
+}
+static bool TestHandler(uint8_t *p, unsigned bit, bool activation, void *context) {
+  unsigned ep = Get(p, 0x2b2) / 2; (void)context;
+  assert(nn < 16); nt[nn++] = Record(p, bit);
+  bool ok = AstBroadcast_NativeEvent(p, bit, activation, &tables);
+  assert(ok == supported[ep][activation][bit]);
+  return true; // reference also stubs unsupported bodies, test traversal ONLY
+}
+static void Compare(bool full) {
+  assert(rn == nn && !memcmp(rt, nt, rn * sizeof(Trace)));
+  assert(!memcmp(ram + 0x4d7, native_ram + 0x4d7, 10));
+  assert(!memcmp(ram, native_ram, 2));
+  assert(!memcmp(ram + 0x10, native_ram + 0x10, 3));
+  assert(ram[0x12d] == native_ram[0x12d]);
+  assert(!memcmp(ram + 0x1e00, native_ram + 0x1e00, 0x60));
+  assert(!memcmp(ram + 0xf36e, native_ram + 0xf36e, 7));
+  assert(!memcmp(ram + 0xf420, native_ram + 0xf420, 2));
+  if (full) {
+    // Original activation uses direct-page pointers $02..05; native uses
+    // extracted data. Only these and the actual CPU call stack are excluded.
+    for (unsigned i = 0; i < sizeof(ram); i++) {
+      if ((i >= 2 && i < 6) || (i > minsp && i <= 0x1ff)) continue;
+      if (ram[i] != native_ram[i]) { fprintf(stderr, "WRAM %05x: %02x != %02x\n", i, ram[i], native_ram[i]); abort(); }
+    }
+  }
+}
+static void Init(unsigned ep, unsigned minute, unsigned pattern) {
+  memset(ram, 0, sizeof(ram)); Put(ram, 0x2b2, ep * 2); ram[0x1ffff] = minute;
+  for (unsigned i = 0; i < 16; i++) {
+    unsigned a = (pattern + i) % 4;
+    Put(ram, 0x1e00 + i * 2, (pattern >> 2) & 1);
+    Put(ram, 0x1e20 + i * 2, a == 2 ? 2 : a == 3 ? 1 : 0);
+    Put(ram, 0x1e40 + i * 2, a == 1 || a == 2 ? 1 : 0);
+  }
+  ram[0xf36e] = 40; ram[0xf36f] = 24;
+  memcpy(native_ram, ram, sizeof(ram));
+}
+int main(int argc, char **argv) {
+  assert(argc == 3); FILE *f = fopen(argv[1], "rb");
+  assert(f && fread(rom, 1, sizeof(rom), f) == sizeof(rom) && fgetc(f) == EOF); fclose(f);
+  assert(AstBroadcast_ExtractEventTables(rom, sizeof(rom), &tables));
+  unsigned actual = atoi(argv[2]) - 1; assert(actual < 4);
+  act_root = Word(0x808aad); update_root = Word(0x808aba);
+  unsigned ht = BankWord(act_root + 0x4d), mt = BankWord(act_root + 7), dt = BankWord(act_root + 12), ut = BankWord(update_root + 7);
+  unsigned cases = 0, rejected = 0; unsigned long long steps = 0;
+  for (unsigned e = 0; e < 4; e++) {
+    unsigned h = BankWord(ht + 2 * e); jumps[e] = BankWord(ut + 2 * e) + 17;
+    assert(BankWord(jumps[e] + 1) == h + 32);
+    for (unsigned m = 0; m < 60; m++) { masks[e][m] = BankWord(BankWord(mt + 2 * e) + 2 * m); delays[e][m] = BankWord(BankWord(dt + 2 * e) + 2 * m); }
+    for (unsigned a = 0; a < 2; a++) for (unsigned b = 0; b < 16; b++) {
+      unsigned x = 2 * (15 - b); handlers[e][a][b] = BankWord(h + x + (a ? 0 : 32));
+      for (unsigned m = 0; m < 60; m++) for (unsigned pattern = 0; pattern < 8; pattern++) {
+        Init(e, m, pattern); Put(ram, 0x4d9, pattern == 7 ? 65535 : pattern);
+        if (pattern & 4) { ram[0xf420] = 1; ram[0xf421] = 32; ram[0xf36e] = 160; ram[0xf36f] = 120; }
+        memcpy(native_ram, ram, sizeof(ram));
+        bool ok = AstBroadcast_NativeEvent(native_ram, b, a, &tables);
+        if (!m && !pattern) supported[e][a][b] = ok;
+        assert(ok == supported[e][a][b]);
+        if (!ok) { assert(!memcmp(ram, native_ram, sizeof(ram))); rejected++; continue; }
+        steps += Run(handlers[e][a][b], x, true, 0, e); nn = 0; Compare(true); cases++;
+      }
+    }
+  }
+  printf("direct,%u,%llu,rejected=%u\n", cases, steps, rejected);
+  // Target the actual weather state machine rather than only the default
+  // zero-module fixtures in the original traversal matrix.
+  static const unsigned modes[][4] = {
+    {0,0,0,0}, {4,0,0,0}, {12,0,0,0}, {5,0,0,0}, {5,1,0,0},
+    {7,0,0,0}, {7,1,0,0}, {10,7,0,0}, {10,10,0,7}, {10,10,0,8},
+    {10,10,0,9}, {10,10,0,0}, {10,10,0,0x107}, {10,0,5,0},
+    {10,2,7,0}, {10,0,3,0}, {3,0,0,0}, {22,1,0,0},
+  };
+  static const unsigned weather_values[] = {0,1,2,3,0x7fff,0x8000,0xffff};
+  cases = 0; steps = 0;
+  for (unsigned e = 0; e < 2; e++) for (unsigned m = 0; m < 60; m++)
+    for (unsigned mode = 0; mode < sizeof(modes)/sizeof(*modes); mode++)
+      for (unsigned w = 0; w < sizeof(weather_values)/sizeof(*weather_values); w++) {
+        Init(e, m, w); ram[0x10] = modes[mode][0]; ram[0x11] = modes[mode][1];
+        ram[0x12] = 0x5a; ram[0x10c] = modes[mode][2];
+        Put(ram, 0x200, modes[mode][3]); Put(ram, 0x4db, weather_values[w]);
+        Put(ram, 0, 0x1234); Put(ram, 0x4dd, 0x1234); Put(ram, 0x4df, 0x5678);
+        ram[0x12d] = 0x77; ram[0x12e] = 0x88;
+        memcpy(native_ram, ram, sizeof(ram));
+        assert(AstBroadcast_NativeEvent(native_ram, 2, false, &tables));
+        steps += Run(handlers[e][0][2], 26, true, 0, e); nn = 0; Compare(true); cases++;
+      }
+  printf("weather_branches,%u,%llu\n", cases, steps);
+  // Exercise the full cross-bank word read, including high WRAM mirror byte.
+  static const unsigned stage_counts[] = {0,1,2,0x100,0xffff};
+  cases = 0; steps = 0;
+  for (unsigned e = 0; e < 4; e++) for (unsigned m = 0; m < 60; m++)
+    for (unsigned high = 0; high < 3; high++)
+      for (unsigned c = 0; c < sizeof(stage_counts)/sizeof(*stage_counts); c++) {
+        Init(e, m, c); ram[0] = high == 2 ? 255 : high;
+        Put(ram, 0x1e30, stage_counts[c]); Put(ram, 0x1e10, 0xbeef);
+        memcpy(native_ram, ram, sizeof(ram));
+        assert(AstBroadcast_NativeEvent(native_ram, 7, false, &tables));
+        steps += Run(handlers[e][0][7], 16, true, 0, e); nn = 0; Compare(true); cases++;
+      }
+  printf("stage_boundaries,%u,%llu\n", cases, steps);
+  cases = 0; steps = 0;
+  for (unsigned e = 0; e < 4; e++) for (unsigned m = 0; m < 60; m++) for (unsigned p = 0; p < 8; p++) {
+    Init(e, m, p); steps += Run(act_root, 0, false, 1, e); nn = 0;
+    assert(AstBroadcast_ActivateEvents(native_ram, masks[e][m], delays[e][m], TestHandler, NULL)); Compare(true); cases++;
+    // Synchronize neither state: compare the subsequent update independently.
+    steps += Run(update_root, 0, false, 0, e); nn = 0;
+    assert(AstBroadcast_UpdateEvents(native_ram, TestHandler, NULL)); Compare(false); cases++;
+  }
+  printf("traversal,%u,%llu\n", cases, steps);
+  // Consecutive synthetic minute transitions with original clock poll count
+  // not assumed to equal a physical frame; unsupported callbacks stubbed.
+  memset(ram, 0, sizeof(ram)); Put(ram, 0x2b2, actual * 2); ram[0xf36e] = 40; ram[0xf36f] = 24;
+  memcpy(native_ram, ram, sizeof(ram)); cases = 0; steps = 0;
+  for (unsigned m = 0; m < 60; m++) {
+    ram[0x1ffff] = native_ram[0x1ffff] = m;
+    steps += Run(act_root, 0, false, 1, actual); nn = 0;
+    assert(AstBroadcast_ActivateEvents(native_ram, masks[actual][m], delays[actual][m], TestHandler, NULL)); Compare(false); cases++;
+    for (unsigned i = 0; i < 3600; i++) {
+      steps += Run(update_root, 0, false, 0, actual); nn = 0;
+      assert(AstBroadcast_UpdateEvents(native_ram, TestHandler, NULL)); Compare(false); cases++;
+    }
+    if (!actual && m >= 48 && m <= 52) assert(native_ram[0xf36e] == 160);
+    if (!actual && m >= 53) assert(native_ram[0xf36e] == 40);
+  }
+  printf("partial_trace,%u,%llu\n", cases, steps);
+  return 0;
+}
