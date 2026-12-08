@@ -151,3 +151,19 @@ readback including high SRAM, no-op writes, invalid destination, external
 replacement/removal/appearance and pre/post-rename fsync failures. The host
 frame-loop integration and Windows file-I/O implementation still require
 actual desktop and private combined gates.
+
+### Private original-save compatibility test
+
+```sh
+python3 tests/ast/run_save_original_compare.py PRIVATE_CORPUS
+```
+
+Authenticates all four original ROMs and independently executes the original
+terminal-save routine from $9C:D18D through the WRAM jump $7F:C000 (no BIOS
+continuation). Two controlled save fixtures per episode/identity/avatar,
+56 disk sessions and 112 original commits. Four shutdown writes, return SP,
+cartridge copy, checksum, identity fields and exact 16 KiB disk readback are
+checked, including opaque high SRAM. The shared 65816 reference and host
+storage are exercised; neither native gameplay nor native carry, physical
+mapper behavior or the SDL host loop is tested by this probe. The original
+ROM and temporary saves remain private and are deleted with the test directory.
