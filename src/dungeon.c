@@ -2261,7 +2261,7 @@ enum { kAstRoomCount = 0x90 };
 static bool ast_room_ready;
 static uint8 ast_custom_attr[22][128], ast_animated_tiles[24];
 static uint8 ast_room_bank[0x8000];
-static uint16 ast_room_headers[kAstRoomCount], ast_room_layouts[kAstRoomCount];
+static uint16 ast_room_headers[kAstRoomCount], ast_room_layouts[kAstRoomCount], ast_room_secrets[kAstRoomCount];
 static uint16 ast_room_doors[kAstRoomCount][17];
 static DungPalInfo ast_room_palettes[41];
 static uint16 ast_room_chest_masks[6];
@@ -2299,6 +2299,25 @@ bool ZeldaConfigureAstDungeonRooms(const uint8 *rom, size_t size) {
   if (headers < 0x8000 || headers > 0x10000 - kAstRoomCount * 2 ||
       (palettes & 0xffff) < 0x8000 || (palettes & 0xffff) > 0x10000 - sizeof(ast_room_palettes)) return false;
   memcpy(ast_room_bank, rom + AstRoomOffset(0x9f8000), sizeof(ast_room_bank));
+  // Original RevealPotItem ($81:DC3D) reads a per-room directory in $9F.
+  const uint8 *secret = rom + AstRoomOffset(0x81dc4c);
+  if (secret[0] != 0xbf || secret[3] != 0x9f ||
+      memcmp(secret + 4, "\x85\x00\xa9\x9f\x00\x85\x02", 7)) return false;
+  unsigned secrets = AstRoomRead(secret + 1, 2);
+  if (secrets < 0x8000 || secrets > 0x10000 - kAstRoomCount * 2) return false;
+  for (unsigned i = 0; i < kAstRoomCount; i++) {
+    unsigned addr = AstRoomRead(ast_room_bank + secrets - 0x8000 + i * 2, 2);
+    if (addr < 0x8000) return false;
+    unsigned off = addr - 0x8000;
+    ast_room_secrets[i] = off;
+    // At most 16 entries are representable in the room's reveal bitmask.
+    for (unsigned j = 0;; j++, off += 3) {
+      if (off + 2 > sizeof(ast_room_bank)) return false;
+      unsigned pos = AstRoomRead(ast_room_bank + off, 2);
+      if (pos == 0xffff) break;
+      if (j >= 16 || off + 3 > sizeof(ast_room_bank) || (pos & 0xc001)) return false;
+    }
+  }
   if (rom[AstRoomOffset(0x818877)] != 0xc9 || rom[AstRoomOffset(0x8188a2)] != 0xe0) return false;
   ast_room_block_bytes = AstRoomRead(rom+AstRoomOffset(0x818878),2);
   ast_room_torch_bytes = AstRoomRead(rom+AstRoomOffset(0x8188a3),2);
@@ -5428,8 +5447,9 @@ void Dungeon_ProcessTorchesAndDoors() {  // 81ce70
           dialogue_message_index = 0x7a;
           Main_ShowTextMessage();
         }
-      } else if (door_type >= kDoorType_SmallKeyDoor && door_type < 0x2c && door_type != 0x2a && link_num_keys != 0) {
-        link_num_keys -= 1;
+      } else if (door_type >= kDoorType_SmallKeyDoor && door_type < 0x2c && door_type != 0x2a && (ZeldaAstOriginalCampaign() ? g_ram[0xf371] : link_num_keys) != 0) {
+        if (ZeldaAstOriginalCampaign()) g_ram[0xf371]--;
+        else link_num_keys--;
 has_key_for_door:
         door_animation_step_indicator = 0;
         dung_cur_door_pos = pos;
@@ -5878,6 +5898,8 @@ uint8 Dungeon_LiftAndReplaceLiftable(Point16U *pt) {  // 81d9ec
   attr &= 0xf;
   uint16 rt = dung_replacement_tile_state[attr];
 
+  if (ZeldaAstOriginalCampaign() && (rt & 0xf0f0) != 0x1010)
+    Die("Unsupported original AST liftable tile class");
   if ((rt & 0xf0f0) == 0x1010) {
     dung_misc_objs_index = attr * 2;
     RevealPotItem(xy, dung_object_tilemap_pos[attr]);
@@ -5942,7 +5964,13 @@ void ManipBlock_Something(Point16U *pt) {  // 81db41
 void RevealPotItem(uint16 pos6, uint16 pos4) {  // 81e6b2
   BYTE(dung_secrets_unk1) = 0;
 
-  const uint8 *src_ptr = kDungeonSecrets + WORD(kDungeonSecrets[dungeon_room_index * 2]);
+  const uint8 *src_ptr;
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_room_ready || dungeon_room_index >= kAstRoomCount) Die("AST pot secrets not configured");
+    src_ptr = ast_room_bank + ast_room_secrets[dungeon_room_index];
+  } else {
+    src_ptr = kDungeonSecrets + WORD(kDungeonSecrets[dungeon_room_index * 2]);
+  }
 
   int index = 0;
   for (;;) {
@@ -7192,7 +7220,8 @@ void Dungeon_InterRoomTrans_State15() {  // 828bae
     BYTE(door_animation_step_indicator) = 0;
     submodule_index = 5;
   }
-  Dungeon_PlayMusicIfDefeated();
+  // The original AST caller computes a song ID without queuing it.
+  if (!ZeldaAstOriginalCampaign()) Dungeon_PlayMusicIfDefeated();
 }
 
 void Dungeon_PlayMusicIfDefeated() {  // 828bd7
@@ -7228,6 +7257,11 @@ void Module07_03_OverlayChange() {  // 828c05
 }
 
 void Module07_04_UnlockDoor() {  // 828c0a
+  if (ZeldaAstOriginalCampaign()) {
+    unsigned slot = dung_which_key_x2 >> 1;
+    if (slot >= 16 || (door_type_and_slot[slot] & 0xfe) != kDoorType_SmallKeyDoor)
+      Die("Unsupported original AST locked-door type");
+  }
   Dungeon_OpeningLockedDoor_Combined(false);
 }
 
@@ -8605,7 +8639,8 @@ void Dungeon_IntraRoomTrans_State5() {  // 82c170
     return;
   if (byte_7E004E == 2 || byte_7E004E == 4)
     is_standing_in_doorway = 0;
-  // todo: write to tiledetect_diag_state
+  // Original clears the high byte of the diagonal tile-detection state.
+  if (ZeldaAstOriginalCampaign()) g_ram[0x6f] = 0;
   BYTE(force_move_any_direction) = 0;
   byte_7E004E = 0;
   overworld_screen_transition = 0;

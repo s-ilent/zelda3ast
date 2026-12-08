@@ -324,37 +324,21 @@ static void KillAghanim_Func12() {
   savegame_map_icons_indicator = 6;
 }
 
-// Bounded scripted bed-to-elder path, not dialogue dispatch.
-static bool AstCanRunStartingRoomWakeup(void) {
-  return submodule_index == 0 && subsubmodule_index == 0 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
-      g_ram[0x2b2] < 6 && !(g_ram[0x2b2] & 1) &&
-      link_player_handler_state == kPlayerState_AsleepInBed && player_sleep_in_bed_state <= 4 &&
-      !g_ram[0xf3ce] && !(joypad1H_last & 0xf0) && !joypad1L_last;
-}
-
-// Bounded normal dungeon control: original awake starting rooms, D-pad only.
-static bool AstCanRunStartingRoomAnnouncement(void) {
-  return submodule_index == 0 && subsubmodule_index == 0 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
-      link_player_handler_state == kPlayerState_Ground && !g_ram[0xf3ce] &&
-      flag_is_link_immobilized && link_pose_for_item == 2;
-}
-
-static bool AstCanRunStartingRoomMovement(void) {
-  return submodule_index == 0 && subsubmodule_index == 0 && player_is_indoors &&
-      (dungeon_room_index == 0x4e || dungeon_room_index == 0x60 || dungeon_room_index == 0x0e ||
-       (dungeon_room_index == 0x61 && (g_ram[0xf404] & 2) && !player_sleep_in_bed_state)) &&
-      link_player_handler_state == kPlayerState_Ground && !link_auxiliary_state &&
-      !link_give_damage && !link_cape_mode && !link_is_running && !link_item_in_hand &&
-      !link_state_bits && !link_position_mode && !flag_custom_spell_anim_active &&
-      !g_ram[0xf3ce] && !(joypad1H_last & 0xf0) && !joypad1L_last;
+// Admit implemented dungeon operations, not rooms or test fixtures.
+static bool AstDungeonOperationSupported(void) {
+  switch (submodule_index) {
+  case 0: case 4: case 5: case 10: case 22: return true;
+  case 1: return subsubmodule_index < 8;
+  case 2: return subsubmodule_index < 16;
+  case 15: return subsubmodule_index < 2;
+  default: return false;
+  }
 }
 
 void Module_MainRouting() {  // 8080b5
   uint8 module = ZeldaGetMainModule();
   // Original world and ordinary dungeon loaders share the room-load body.
-  // Landing wipe, scripted wake-up and bounded awake starting-room movement are verified.
+  // Dungeon operation dispatch is independent of the current room and episode.
   if (ZeldaAstOriginalCampaign() && module == 5) {
     ZeldaAstWorldLoadModule();
     return;
@@ -364,7 +348,7 @@ void Module_MainRouting() {  // 8080b5
     AstLoadDungeonRoomAndActors();
     return;
   }
-  if (ZeldaAstOriginalCampaign() && module == 7 && ((submodule_index == 15 && subsubmodule_index <= 1) || AstCanRunStartingRoomMovement() || AstCanRunStartingRoomWakeup() || AstCanRunStartingRoomAnnouncement())) {
+  if (ZeldaAstOriginalCampaign() && module == 7 && AstDungeonOperationSupported()) {
     Module07_Dungeon();
     return;
   }
@@ -397,17 +381,8 @@ void Module_MainRouting() {  // 8080b5
     Module09_Overworld();
     return;
   }
-  // Original observed opening conversation messages only; other dialogue stays guarded.
-  if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
-      !g_ram[0xf3ce] &&
-      ((player_sleep_in_bed_state == 4 && (dialogue_message_index == 17 || dialogue_message_index == 129 || dialogue_message_index == 242)) ||
-       (flag_is_link_immobilized && link_pose_for_item == 2 && dialogue_message_index == 0x41) ||
-       (link_player_handler_state == kPlayerState_Ground &&
-        ((dungeon_room_index == 0x61 && dialogue_message_index == 0xa9) ||
-         (dungeon_room_index == 0x4e && (dialogue_message_index == 0x82 || dialogue_message_index == 0x84)) ||
-         (dungeon_room_index == 0x60 && (dialogue_message_index == 0xf3 || dialogue_message_index == 0xf4))))) &&
-      (messaging_module == 0 || (messaging_module == 1 && text_render_state <= 4))) {
+  // Shared dialogue module, with unsupported text commands guarded by its consumer.
+  if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors) {
     Module0E_Interface();
     return;
   }
