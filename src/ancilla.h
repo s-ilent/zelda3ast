@@ -18,6 +18,9 @@ typedef struct AncillaRadialProjection {
   uint8 r0, r2, r4, r6;
 } AncillaRadialProjection;
 
+bool ZeldaAstConfigureReceiptUpdate(const uint8 *rom, size_t size);
+bool ZeldaAstRunReceiptUpdate(int k, bool (*receive_heart)(void), bool (*boss_exit)(void));
+
 uint16 Ancilla_GetX(int k);
 uint16 Ancilla_GetY(int k);
 void Ancilla_SetX(int k, uint16 x);

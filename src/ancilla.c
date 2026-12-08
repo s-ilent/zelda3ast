@@ -1,4 +1,5 @@
 #include "ancilla.h"
+#include "ast_receipt_tick.h"
 #include "variables.h"
 #include "sprite.h"
 #include "hud.h"
@@ -3412,6 +3413,69 @@ void Ancilla35_MasterSwordReceipt(int k) {  // 88c25f
     Ancilla_SetOam(oam, pt.x + kSwordCeremony_X[j], pt.y + kSwordCeremony_Y[j],
                    kSwordCeremony_Char[j], kSwordCeremony_Flags[j] & ~0x30 | 4 | HIBYTE(oam_priority_value), 0);
   }
+}
+
+// Original $88:C20D update uses the common engine's motion, tile and save
+// operations. Nested receipt and boss exit are supplied by their owning
+// integrations. No dispatcher eligibility is implied by this entry point.
+static AstReceiptLifecycle ast_receipt_lifecycle;
+static AstReceiptRender ast_receipt_render;
+static bool ast_receipt_update_ready;
+
+bool ZeldaAstConfigureReceiptUpdate(const uint8 *rom, size_t size) {
+  ast_receipt_update_ready = AstReceiptLifecycle_Init(&ast_receipt_lifecycle, rom, size) &&
+      AstReceiptRender_Init(&ast_receipt_render, rom, size);
+  return ast_receipt_update_ready;
+}
+
+typedef struct AstReceiptUpdateContext {
+  bool (*receive_heart)(void);
+  bool (*boss_exit)(void);
+} AstReceiptUpdateContext;
+
+static bool AstReceiptEngineMoveY(void *context, unsigned slot) {
+  (void)context;
+  Ancilla_MoveY(slot);
+  return true;
+}
+static bool AstReceiptEngineDecode(void *context, unsigned frame) {
+  (void)context;
+  WriteTo4BPPBuffer_at_7F4000(frame);
+  return true;
+}
+static bool AstReceiptEngineArmor(void *context) {
+  (void)context;
+  ZeldaAstReceiptArmorPalette();
+  return true;
+}
+static bool AstReceiptEngineHeart(void *context) {
+  AstReceiptUpdateContext *c = context;
+  return c->receive_heart && c->receive_heart();
+}
+static bool AstReceiptEngineBossExit(void *context) {
+  AstReceiptUpdateContext *c = context;
+  return c->boss_exit && c->boss_exit();
+}
+static bool AstReceiptEngineSave(void *context, uint16_t *checksum) {
+  (void)context;
+  ZeldaAstCommitWorkingSave();
+  *checksum = AstLifecycleWord(g_zenv.sram + 4);
+  return true;
+}
+
+bool ZeldaAstRunReceiptUpdate(int k, bool (*receive_heart)(void), bool (*boss_exit)(void)) {
+  if (!ZeldaAstOriginalCampaign() || !ast_receipt_update_ready || k < 0 || k >= 5) return false;
+  AstReceiptUpdateContext context = {receive_heart, boss_exit};
+  const AstReceiptConsumers ops = {
+    &context, AstReceiptEngineMoveY, AstReceiptEngineDecode, AstReceiptEngineHeart,
+    AstReceiptEngineArmor, AstReceiptEngineBossExit, AstReceiptEngineSave,
+  };
+  unsigned item = ancilla_item_to_link[k], method = ancilla_step[k];
+  bool reads_apu = flag_is_link_immobilized != 2 &&
+      (!submodule_index || submodule_index == 0x2b || submodule_index == 9) &&
+      (method == 0 || method == 3) && item >= 0x37 && item <= 0x39 && ancilla_aux_timer[k] == 2;
+  return AstReceiptTick(&ast_receipt_lifecycle, &ast_receipt_render, &ops,
+      g_ram, g_zenv.sram, k, reads_apu && zelda_read_apui00() != 0);
 }
 
 void Ancilla22_ItemReceipt(int k) {  // 88c38a
