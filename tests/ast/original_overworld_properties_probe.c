@@ -27,7 +27,7 @@ int main(int argc, char **argv) {
   assert(argc==5 || argc==6);
   unsigned sword_mode = argc==6 ? atoi(argv[5]) : 0;
   assert(argc==5 || (sword_mode>=1 && sword_mode<=3));
-  size_t os,as;  uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
+  size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
   unsigned week=atoi(argv[3]); assert(os==0x100000 && week>=1 && week<=4);
   assert(ZeldaInstallAssetPack(assets,as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
   assert(Sprite_ConfigureAst(orig,os,week,false));
