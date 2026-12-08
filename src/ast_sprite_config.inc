@@ -6,6 +6,7 @@ static struct {
   uint8 (*counter_sample)(void *);
   void *counter_context;
   uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
+  uint8 buzzblob_walk[3][8], recoil_masks[32];
   uint8 secret[5][23];
   uint8 event_actor_home[4], event_actor_mask[4], event_actor_location[32], event_actor_indoors[32];
   uint8 event_actor_prep_gfx, event_actor_active_gfx, event_actor_active_delay;
@@ -203,6 +204,24 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
     const uint8 *op = rom + AstRomOffset(0x86cac8);
     if (op[0] != 0xbd || AstRead16(op+1) != 0xca5f || op[3] != 0x91 || op[4] != 0x90) return false;
     memcpy(ast_sprites.buzzblob_chars, rom + AstRomOffset(0x86ca5f), sizeof(ast_sprites.buzzblob_chars));
+    // Original $86:CA39 selects X, Y and hold time via three indexed operands.
+    const uint8 *buzz = rom + AstRomOffset(0x86ca39);
+    if (memcmp(buzz, "\x22\xd7\xb9\x8d\x29\x07\xa8", 7) || buzz[25] != 0x60) return false;
+    static const unsigned buzz_dest[] = {0x0d50, 0x0d40, 0x0df0};
+    for (unsigned i = 0; i < 3; i++) {
+      const uint8 *p = buzz + 7 + 6*i;
+      unsigned addr = AstRead16(p+1);
+      if (p[0] != 0xb9 || p[3] != 0x9d || AstRead16(p+4) != buzz_dest[i] || addr < 0x8000 || addr > 0xfff8)
+        return false;
+      memcpy(ast_sprites.buzzblob_walk[i], rom + AstRomOffset(0x860000 | addr), 8);
+    }
+    // The original recoil routine indexes the mask with the whole positive
+    // timer byte >> 2; include its actual adjacent ROM bytes as well.
+    const uint8 *recoil = rom + AstRomOffset(0x86f1e7);
+    if (memcmp(recoil, "\x4a\x4a\xa8\xa5\x1a\x39", 6)) return false;
+    unsigned mask = AstRead16(recoil+6);
+    if (mask < 0x8000 || mask > 0xffe0) return false;
+    memcpy(ast_sprites.recoil_masks, rom + AstRomOffset(0x860000 | mask), sizeof(ast_sprites.recoil_masks));
     // The original non-damaging contact path at $86:E37D calls a relocated
     // box decoder; its offsets use (flags4 & 31) - 1, not ALTTP's index.
     const uint8 *contact = rom + AstRomOffset(0x86e391);
