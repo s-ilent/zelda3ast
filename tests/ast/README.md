@@ -1043,3 +1043,23 @@ SPC payload. No reference-state copy or new exclusions. All existing mandatory
 checks remain required, including zero player OAM scratch differences.
 Both full entrypoints execute the new four processes through `track_a_gate.py`;
 the aggregate report is `original-overworld-opening-stages.csv`.
+
+## Mandatory starting-room sword regression
+
+The full checkout and verified-export gates now also execute the original
+starting-room sword regression from #113 using the existing room/property
+probe executable (no additional engine compilation). All four original
+weeks, seven identities and three sword levels are required: 84 fixtures,
+45,201 logical frames and 364,644,060 reference CPU steps. The original
+two-swing, sparkle, natural-exit and memory checks remain; ordered fixture
+and frame identities, positive step counts and final free-frame summaries
+are also checked. The reference returns at $80:8088; these are synthetic
+startup fixtures with logical NMI, not independent reset or physical parity.
+
+The evidence checker and release wrapper require the additional
+`sword_fixtures=84`, `sword_frames=45201` counts and all 12 execution labels.
+The existing ALTTP-only base selection and all previous full checks are
+unchanged. Private aggregate outputs are
+`starting-room-sword-frames.csv` and `starting-room-sword-summary.csv`;
+the standalone `run_starting_room_sword_compare.py` command remains available
+and now uses the same validator.

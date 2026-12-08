@@ -25,6 +25,9 @@ REQUIRED_CASES = (
 from track_a_gate import COUNTS as A_COUNTS, REQUIRED_CASES as A_CASES
 COUNTS.update(A_COUNTS)
 REQUIRED_CASES |= A_CASES
+from full_gate_cases import SWORD_COUNTS, SWORD_CASES
+COUNTS.update(SWORD_COUNTS)
+REQUIRED_CASES |= SWORD_CASES
 ROM_KEYS = {'us'} | {f'{kind}_w{w}' for kind in ('original', 'supplement', 'restored') for w in range(1, 5)}
 
 
