@@ -802,3 +802,40 @@ title sequence starts at $C1:F000 after the first logo; the save menu
 begins after $A4:8398. Both remain unsupported. The default three-stage
 release gate remains unchanged and passes; this new suite is optional
 until continuous presentation dispatch is supported.
+
+## Restoration title graphics continuation (E14)
+
+The existing restored-presentation suite now continues directly from
+the final first-logo poll at $A8:8138 to the title routine at $C1:F000,
+without another attachment. Three native steps reset and configure the
+PPU for mode 3 ($C1:F125), upload the $C1:E100 tilemap (3072 bytes) and
+$C1:EA00 palette (512 bytes; $C1:F16B), then upload the $C0:8000 graphics
+block (32768 bytes; $C1:F190). Data is extracted from the selected
+restoration ROM after operand-signature checks. The PPU implementation
+handles VRAM wrap at the map's $8000 word address. No new renderer,
+emulator or embedded asset data is introduced.
+
+All four episodes pass exact VRAM/CGRAM/OAM/SRAM comparison, the existing
+PPU field checks and additional object, window, mosaic, mode-7 matrix and
+color-math field checks. Native WRAM is unchanged; the reference's changes
+relative to the end of the logo are confined to its stack. The ten existing
+raw differences (eight stack bytes) remain at every title checkpoint.
+No existing matcher masks are changed. New tests reject premature title
+steps, extra calls, missing or reordered title checkpoints and altered
+raw difference counts or forced-blank state. Eight fixtures now produce
+852 checkpoints (12 new title graphics checkpoints). These are still
+bounded presentation steps, not matched logical gameplay frames or a
+claim about physical display timing.
+
+The next boundary is the title SPC upload ($C1:F190 onward). Its call
+to $80:8971 loads the encoded bank at $9B:8000 (12759 bytes); the later
+alternate path calls $80:895F for $9A:9EFC (13378 bytes). Both encoded
+streams were independently found byte-identical across the four original
+SoundLink and four restored ROMs. This is an opportunity to reuse Track C's
+shared SPC bank implementation, not evidence of audio parity. The title
+audio, display reveal, input-dependent progression, further presentation
+and save-screen entry remain unported in this continuation. The separate
+save-fade fixture still uses the previously documented reference-only
+preparation. Ordinary host scheduling and original reset integration
+remain outstanding. The presentation suite is optional and the three-stage
+release gate is unchanged.

@@ -911,6 +911,17 @@ bool EmuRunRestoredLogoReferenceStep(unsigned step, uint16 input_state) {
   return ran && CpuAddress(g_cpu) == after && (step < 2 || (g_cpu->x & 255) == step - 1);
 }
 
+bool EmuRunRestoredTitleGraphicsReferenceStep(unsigned step) {
+  static const uint32 boundaries[] = {0xa88138, 0xc1f125, 0xc1f16b, 0xc1f190};
+  if (!g_snes || g_reference != &kAstReference || g_ast_host_matching ||
+      step >= 3 || CpuAddress(g_cpu) != boundaries[step]) return false;
+  g_snes->input1->currentState = 0;
+  g_ast_stop_intro_pc = boundaries[step + 1];
+  bool ran = RunReferenceLoop(g_snes, true, false);
+  g_ast_stop_intro_pc = 0;
+  return ran && CpuAddress(g_cpu) == boundaries[step + 1];
+}
+
 bool EmuRunRestoredSaveFadeReferenceStep(unsigned step, uint16 input_state) {
   if (!g_snes || g_reference != &kAstReference || g_ast_host_matching ||
       step >= 16) return false;

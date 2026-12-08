@@ -20,6 +20,7 @@ bool EmuRunReferenceFrame(uint16 input_state, int run_what);
 void EmuShutdownReference(void);
 // Explicit first-restoration-logo poll boundary, not a matched game frame.
 bool EmuRunRestoredLogoReferenceStep(unsigned step, uint16 input_state);
+bool EmuRunRestoredTitleGraphicsReferenceStep(unsigned step);
 bool EmuRunRestoredSaveFadeReferenceStep(unsigned step, uint16 input_state);
 
 // Explicit development checkpoint: initialize the native runtime with

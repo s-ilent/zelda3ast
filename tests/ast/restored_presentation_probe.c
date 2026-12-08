@@ -36,8 +36,8 @@ int main(int argc,char **argv) {
   ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
   assert(EmuInitializeAstReference(rom,size)); unsigned week=rom[0x7fd2]-'0';
   assert(Sprite_ConfigureAst(rom,size,week,true) && ZeldaConfigureAstCampaign(rom,size,week));
-  assert(!ZeldaAstStepRestoredLogo() && !ZeldaAstStepRestoredSaveFade());
-  assert(!EmuRunRestoredLogoReferenceStep(0,0) && !EmuRunRestoredSaveFadeReferenceStep(0,0));
+  assert(!ZeldaAstStepRestoredLogo() && !ZeldaAstStepRestoredSaveFade() && !ZeldaAstStepRestoredTitleGraphics());
+  assert(!EmuRunRestoredLogoReferenceStep(0,0) && !EmuRunRestoredSaveFadeReferenceStep(0,0) && !EmuRunRestoredTitleGraphicsReferenceStep(0));
   assert(EmuRunReferenceFrame(0,1));
   unsigned seed_steps=1;
   if (save) {
@@ -74,6 +74,8 @@ int main(int argc,char **argv) {
   setvbuf(stdout,NULL,_IOLBF,0);
   puts("week,step,pc,hold_count,forced_blank,brightness,wram_raw,stack_raw,vram,cgram,oam,sram,audio_writes,audio_value");
   for(unsigned step=0;step<(save?16u:194u);++step) {
+    assert(!ZeldaAstStepRestoredTitleGraphics());
+    assert(!EmuRunRestoredTitleGraphicsReferenceStep(0));
     watch_audio=true;
     assert(save?ZeldaAstStepRestoredSaveFade():ZeldaAstStepRestoredLogo());
     watch_audio=false;
@@ -96,6 +98,35 @@ int main(int argc,char **argv) {
     assert(g_zenv.ppu->brightness==(save?step:step?15:0) && g_zenv.ppu->forcedBlank==(!save && step==0));
     printf("%u,%u,%02x%04x,%u,%u,%u,%u,%u,0,0,0,0,%u,%u\n",week,step,g_snes->cpu->k,g_snes->cpu->pc,save?step:step<2?0:step-1,g_zenv.ppu->forcedBlank,g_zenv.ppu->brightness,raw,stack,audio_writes,audio_value);
   }
+  if(!save) {
+    memcpy(ref_before,g_snes->ram,sizeof ref_before);
+    for(unsigned step=0;step<3;++step) {
+      assert(ZeldaAstStepRestoredTitleGraphics());
+      assert(EmuRunRestoredTitleGraphicsReferenceStep(step));
+      Ppu *a=g_zenv.ppu,*b=g_snes->ppu;
+      compare_ppu(a,b,false,tile_a,tile_b);
+      assert(a->mode==3 && a->forcedBlank && !a->brightness);
+      assert(a->objTileAdr1==b->objTileAdr1 && a->objTileAdr2==b->objTileAdr2 && a->objSize==b->objSize);
+      assert(a->oamAdr==b->oamAdr && a->oamSecondWrite==b->oamSecondWrite);
+      assert(a->mosaicEnabled==b->mosaicEnabled && a->mosaicSize==b->mosaicSize);
+      assert(!memcmp(a->m7matrix,b->m7matrix,sizeof a->m7matrix));
+      assert(a->windowsel==b->windowsel && !memcmp(a->screenWindowed,b->screenWindowed,sizeof a->screenWindowed));
+      assert(a->window1left==b->window1left && a->window1right==b->window1right && a->window2left==b->window2left && a->window2right==b->window2right);
+      assert(a->clipMode==b->clipMode && a->preventMathMode==b->preventMathMode && a->addSubscreen==b->addSubscreen);
+      assert(a->subtractColor==b->subtractColor && a->halfColor==b->halfColor && a->mathEnabled==b->mathEnabled);
+      assert(a->fixedColorR==b->fixedColorR && a->fixedColorG==b->fixedColorG && a->fixedColorB==b->fixedColorB);
+      assert(!memcmp(g_ram,native_before,sizeof native_before));
+      assert(!memcmp(g_zenv.sram,sram_before,sizeof sram_before) && !memcmp(g_zenv.sram,g_snes->cart->ram,sizeof sram_before));
+      unsigned raw=0,stack=0;
+      for(unsigned i=0;i<0x20000;++i) {
+        if(g_snes->ram[i]!=ref_before[i]) assert(i>=0x100 && i<0x200);
+        if(g_ram[i]!=g_snes->ram[i]) {++raw; if(i>=0x100 && i<0x200) ++stack;}
+      }
+      assert(raw==10 && stack==8 && !audio_writes);
+      printf("%u,%u,%02x%04x,192,1,0,%u,%u,0,0,0,0,0,0\n",week,194+step,g_snes->cpu->k,g_snes->cpu->pc,raw,stack);
+    }
+  }
+  assert(!ZeldaAstStepRestoredTitleGraphics() && !EmuRunRestoredTitleGraphicsReferenceStep(3));
   assert(!ZeldaAstStepRestoredLogo() && !EmuRunRestoredLogoReferenceStep(194,0));
   assert(!ZeldaAstStepRestoredSaveFade() && !EmuRunRestoredSaveFadeReferenceStep(16,0));
   assert(g_zenv.ast_intro_presentation_pending==!save && g_zenv.ast_intro_save_pending==save && !EmuAstMatchedFrames());
