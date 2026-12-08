@@ -925,3 +925,15 @@ original episode, 32,328 total (22,080 new). The original AST84 and AST85
 cases are retained. The release verifier requires map_cases=32328;
 earlier counts are historical. See [AST86 notes](../../docs/ast/AST86-NOTES.md).
 No changes to existing masks or ALTTP coverage.
+
+## Integrated AST87 passive collision attributes
+
+The full gate now also checks 201,504 passive fine/coarse collision lookups
+in the original four episodes and US ALTTP (40,960 per original, 37,664 US).
+The base suite retains the US collision cases; the full release validator
+requires collision_cases=201504 in addition to map_cases=32328 and all
+prior counts. Fixture order, episode, operation, layout and case counts
+are checked; the probe compares the actual accumulator, WRAM outside its
+two-byte lookup temporary, and unchanged SRAM/PPU memory. This is passive
+collision lookup verification, not continuous overworld movement.
+See [AST87 notes](../../docs/ast/AST87-NOTES.md).
