@@ -90,3 +90,11 @@ void Credits_FadeAndDisperseTriangles();
 void Credits_FadeInTheEnd();
 void Credits_HangForever();
 void CrystalCutscene_InitializePolyhedral();
+
+// Original final-week pose table, extracted from $9D:EF9C operands.
+typedef struct AstEndingPoseTables {
+  uint8 frames[15], delay[15], layer[2];
+} AstEndingPoseTables;
+bool ZeldaAstExtractEndingPoseTables(const uint8 *rom, size_t size, AstEndingPoseTables *out);
+// Isolated original $9C:CC62/$CC86 bodies; caller owns actor/OAM postamble.
+bool ZeldaAstEndingPoseStep(const AstEndingPoseTables *tables);
