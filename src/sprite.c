@@ -4089,6 +4089,10 @@ void Sprite_KillSelf(int k) {  // 89f1f8
 }
 
 bool Sprite_IsAstConfigured(void) { return ast_sprites.enabled; }
+const uint8 *Sprite_GetAstBuzzblobChars(void) {
+  if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign()) Die("AST Buzzblob tile data unavailable");
+  return ast_sprites.buzzblob_chars;
+}
 
 // One sample represents the low byte read after latching the H counter.
 void Sprite_SetAstCounterSource(uint8 (*sample)(void *), void *context) {
