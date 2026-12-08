@@ -4,12 +4,13 @@ from full_gate_cases import ROOM_PROPERTY_FIELDS
 
 PROBES = ["original_overworld_loading_reconcile_probe","original_overworld_transition_probe","original_overworld_scroll_transition_probe","original_overworld_entrance_probe","original_overworld_reentry_reconcile_probe"]
 WRAPPED = ('original_overworld_loading_reconcile_probe','original_overworld_reentry_reconcile_probe')
-COUNTS = dict(loading_frames=84,iris_frames=252,walkout_frames=224,movement_frames=2002,transition_cases=38432,entrance_lookups=34372,scroll_transition_cases=153228,screen_transition_frames=126,screen_transition_edges=7,entrance_activation_cases=95840,reentry_frames=378,dungeon_entrance_prefixes=14)
+COUNTS = dict(loading_frames=84,iris_frames=252,walkout_frames=224,movement_frames=2002,transition_cases=38432,entrance_lookups=34372,scroll_transition_cases=153228,screen_transition_frames=126,screen_transition_edges=7,entrance_activation_cases=95840,reentry_frames=378,dungeon_entrance_prefixes=14,dungeon_roundtrip_frames=714,indoor_movement_frames=448)
 REQUIRED_CASES = ({f'overworld-{kind}-w{w}' for kind in ('loading','transition','scroll-transition','entrance-activation') for w in range(1,5)}
-                  | {f'overworld-reentry-w{w}' for w in (1,2)})
+                  | {f'overworld-reentry-w{w}' for w in (1,2)}
+                  | {f'overworld-roundtrip-w{w}' for w in (1,2)})
 
 def execute(t,assets,out,capture,require_rows,write_rows):
-    load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[];scroll_transition=[];transition_frames=[];entrance_activation=[];reentry=[]
+    load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[];scroll_transition=[];transition_frames=[];entrance_activation=[];reentry=[];roundtrips=[];inside=[]
     for w in range(1,5):
         orig=t/f'original{w}.bs'
         label=f'overworld-loading-w{w}'
@@ -103,6 +104,24 @@ def execute(t,assets,out,capture,require_rows,write_rows):
             assert [(int(x['identity']),x['stage']) for x in rr]==[(i,stage) for i in range(1,8) for stage in rs]
             assert all(int(x['week'])==w and int(x['steps'])>0 and (int(x['module']),int(x['submodule']))==rs[x['stage']] for x in rr)
             reentry.extend(rr)
+            label=f'overworld-roundtrip-w{w}'
+            r=capture(label,[str(t/'original_overworld_reentry_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc'),'roundtrip'],capture_output=True,text=True,timeout=480)
+            assert read_csv(r.stdout)==prior
+            rc2=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
+            reload=[x for x in rc2 if x['stage'].startswith('reload')]
+            assert [x for x in rc2 if not x['stage'].startswith('reload')]==[x for x in rc if x['stage']!='dungeon_entrance']
+            require_rows(reload,357,ROOM_PROPERTY_FIELDS,label)
+            assert [(int(x['week']),int(x['identity']),x['stage'],int(x['module']),int(x['submodule'])) for x in reload]==[(w,i,f'reload{j}',7,15 if j<18 else 0) for i in range(1,8) for j in range(51)]
+            assert all(int(x['steps'])>0 for x in reload)
+            ik='week identity frame input prev_x prev_y x y'.split()
+            ir=[dict(zip(ik,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('INSIDE96,')]
+            assert [(int(x['week']),int(x['identity']),int(x['frame']),int(x['input'])) for x in ir]==[(w,i,j,16 if j<16 else 32) for i in range(1,8) for j in range(32)]
+            for i in range(1,8):
+                ii=[x for x in ir if int(x['identity'])==i]
+                assert all((a['x'],a['y'])==(b['prev_x'],b['prev_y']) for a,b in zip(ii,ii[1:]))
+                assert any(int(x['y'])<int(x['prev_y']) for x in ii[:16]) and any(int(x['y'])>int(x['prev_y']) for x in ii[16:])
+            assert sum((x['prev_x'],x['prev_y'])!=(x['x'],x['y']) for x in ir)==217
+            roundtrips.extend(reload);inside.extend(ir)
     write_rows(out/'original-overworld-loading-comparison.csv',load_frames)
     write_rows(out/'original-overworld-iris-walkout-comparison.csv',iris_walkout)
     assert sum((x['prev_x'],x['prev_y'])!=(x['x'],x['y']) for x in movement_positions)==1729
@@ -115,6 +134,8 @@ def execute(t,assets,out,capture,require_rows,write_rows):
     write_rows(out/'original-overworld-screen-transition-frames.csv',transition_frames)
     write_rows(out/'original-overworld-entrance-activation.csv',entrance_activation)
     write_rows(out/'original-overworld-reentry-frames.csv',reentry)
-    actual=dict(loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups),scroll_transition_cases=len(scroll_transition),screen_transition_frames=sum(x['stage']=='transition' for x in transition_frames),screen_transition_edges=sum(x['stage']=='edge' for x in transition_frames),entrance_activation_cases=len(entrance_activation),reentry_frames=sum(x['stage']!='dungeon_entrance' for x in reentry),dungeon_entrance_prefixes=sum(x['stage']=='dungeon_entrance' for x in reentry))
+    write_rows(out/'original-overworld-dungeon-roundtrip.csv',roundtrips)
+    write_rows(out/'original-overworld-dungeon-movement.csv',inside)
+    actual=dict(loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups),scroll_transition_cases=len(scroll_transition),screen_transition_frames=sum(x['stage']=='transition' for x in transition_frames),screen_transition_edges=sum(x['stage']=='edge' for x in transition_frames),entrance_activation_cases=len(entrance_activation),reentry_frames=sum(x['stage']!='dungeon_entrance' for x in reentry),dungeon_entrance_prefixes=sum(x['stage']=='dungeon_entrance' for x in reentry),dungeon_roundtrip_frames=len(roundtrips),indoor_movement_frames=len(inside))
     assert actual==COUNTS
     return actual
