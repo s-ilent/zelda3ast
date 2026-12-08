@@ -462,7 +462,6 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   if (!ZeldaConfigureAstItemGraphics(rom, size) || !ZeldaConfigureAstInitialState(rom, size, week)) return false;
   if (original && (!ZeldaConfigureAstFollower(rom, size) || !ZeldaConfigureAstPlayerMagic(rom, size, week) || !ZeldaConfigureAstDialogue(rom, size) || !ZeldaConfigureAstAvatarGraphics(rom, size) || !ZeldaConfigureAstTilesets(rom, size) || !ZeldaConfigureAstWorldLoad(rom, size) || !ZeldaConfigureAstHud(rom, size, week) || !ZeldaConfigureAstDungeonRooms(rom, size) || !ZeldaConfigureAstOverworldExits(rom, size))) return false;
   if (original && !ZeldaConfigureAstOverworldSpc(rom, size)) return false;
-  if (original && !ZeldaConfigureAstOverworldSpc(rom, size)) return false;
   ast_campaign.configured = true;
   return true;
 }
