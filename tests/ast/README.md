@@ -896,3 +896,14 @@ release wrapper and its fresh pristine/chapter controls were not
 rerun in E15; the newly registered common CLI entry point has not
 been executed end-to-end. Re-run those on the actual combined
 checkout before integration.
+
+## Integrated AST84 map construction
+
+The mandatory full gate now also compiles the original_overworld_map_probe
+and runs all 422 ordered map-construction, tilemap and VRAM upload cases per
+episode (1,688 total). The base suite remains ALTTP-only. Release verification
+requires map_cases=1688 alongside the previous counts. All prior comparisons,
+strict matching callbacks and control traces are retained. This is isolated
+map construction, not continuous overworld dispatch. See
+[AST84 notes](../../docs/ast/AST84-NOTES.md) for the reference boundaries and
+fixture scope.

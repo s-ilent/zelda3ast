@@ -241,6 +241,9 @@
     <ClCompile Include="src\zelda_cpu_infra.c">
       <Filter>Zelda</Filter>
     </ClCompile>
+    <ClCompile Include="src\ast_broadcast.c">
+      <Filter>Zelda</Filter>
+    </ClCompile>
     <ClCompile Include="src\zelda_rtl.c">
       <Filter>Zelda</Filter>
     </ClCompile>
@@ -445,6 +448,9 @@
       <Filter>Zelda</Filter>
     </ClInclude>
     <ClInclude Include="src\zelda_cpu_infra.h">
+      <Filter>Zelda</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ast_broadcast.h">
       <Filter>Zelda</Filter>
     </ClInclude>
     <ClInclude Include="src\zelda_rtl.h">
