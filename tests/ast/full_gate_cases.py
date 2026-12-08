@@ -10,6 +10,11 @@ def require_rows(rows,count,fields,label):
         bad={k:row.get(k) for k in fields if row.get(k)!='0'}
         assert not bad,(label,'first divergence',index+1,bad,row)
     assert len(rows)==count,(label,'row count',len(rows),count)
+# After #86, the original player OAM pointer bytes $74/$75 match at
+# every mandatory frame/property boundary. Keep the separate diagnostic
+# column, but no longer permit nonzero values at those boundaries.
+ROOM_PROPERTY_FIELDS = ('wram_outside_scratch','player_oam_scratch','sram','vram','cgram','oam')
+
 def write_rows(path,rows):
     assert rows
     with path.open('w',newline='') as f:
@@ -53,7 +58,7 @@ def execute_full(args,t,src,assets,out,hashes,report,capture,save_report,here,co
         maps.extend(mr)
         r=capture(f'overworld-properties-w{w}',[str(t/'original_overworld_properties_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
         rows=read_csv(r.stdout)
-        require_rows(rows,{1:4683,2:3920,3:3605,4:1515}[w],('wram_outside_scratch','sram','vram','cgram','oam'),f'overworld-properties-w{w}')
+        require_rows(rows,{1:4683,2:3920,3:3605,4:1515}[w],ROOM_PROPERTY_FIELDS,f'overworld-properties-w{w}')
         for x in rows:
             assert x['native_x']==x['reference_x'] and x['native_y']==x['reference_y'] and x['ref_pc']=='808088',('first coordinate/PC divergence',x)
         validate_room_identities(rows,w)
@@ -61,7 +66,7 @@ def execute_full(args,t,src,assets,out,hashes,report,capture,save_report,here,co
             rr=[x for x in rows if int(x['identity'])==identity]
             assert rr[-1]['module']=='4' and rr[-1]['submodule']=='0' and sum(x['module']=='11' for x in rr)==18
         rooms.extend(rows)
-        pr=[dict(zip(prefix_keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_FINAL,')];assert len(pr)==7 and all(all(x[k]=='0' for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in pr);validate_prefix_identities(pr,w);prefix.extend(pr)
+        pr=[dict(zip(prefix_keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_FINAL,')];require_rows(pr,7,ROOM_PROPERTY_FIELDS,f'overworld-properties-prefix-w{w}');validate_prefix_identities(pr,w);prefix.extend(pr)
         print('week',w,'frames',len(rows),'outdoor-property cases',len(pr),flush=True)
     write_rows(out/'original-overworld-exit-comparison.csv',routine)
     if args.suite=='full':
