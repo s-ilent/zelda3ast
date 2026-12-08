@@ -90,3 +90,13 @@ void Credits_FadeAndDisperseTriangles();
 void Credits_FadeInTheEnd();
 void Credits_HangForever();
 void CrystalCutscene_InitializePolyhedral();
+
+// Original ending scene loader boundaries. The common world/overlay/map
+// construction must execute between these operations; no live dispatch yet.
+typedef struct AstEndingSceneMessages {
+  uint16 message[4];
+} AstEndingSceneMessages;
+bool ZeldaAstEndingSceneBegin(void);
+bool ZeldaAstExtractEndingSceneMessages(const uint8 *rom, size_t size, AstEndingSceneMessages *out);
+bool ZeldaAstEndingSceneFinishGraphics(const AstEndingSceneMessages *messages);
+bool ZeldaAstEndingSceneFinishMapStage(void);
