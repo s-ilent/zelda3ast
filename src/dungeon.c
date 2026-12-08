@@ -2265,6 +2265,7 @@ static uint16 ast_room_headers[kAstRoomCount], ast_room_layouts[kAstRoomCount], 
 static uint16 ast_room_doors[kAstRoomCount][17];
 static DungPalInfo ast_room_palettes[41];
 static uint16 ast_room_chest_masks[6];
+static unsigned ast_chest_directory, ast_chest_bytes;
 // Original door image offsets are +8 bytes relative to the ALTTP table.
 static uint16 ast_door_tiles[6442];
 static unsigned ast_room_block_bytes, ast_room_torch_bytes;
@@ -2317,6 +2318,19 @@ bool ZeldaConfigureAstDungeonRooms(const uint8 *rom, size_t size) {
       if (pos == 0xffff) break;
       if (j >= 16 || off + 3 > sizeof(ast_room_bank) || (pos & 0xc001)) return false;
     }
+  }
+  // OpenChestForItem scans the episode's original three-byte reward records.
+  const uint8 *chests = rom + AstRoomOffset(0x81df8b);
+  if (chests[0] != 0xe0 || chests[3] != 0xf0 || chests[4] != 0xe6 ||
+      chests[5] != 0xbf || chests[8] != 0x9f) return false;
+  ast_chest_bytes = AstRoomRead(chests+1,2);
+  unsigned chest_addr = AstRoomRead(chests+6,2);
+  if (!ast_chest_bytes || ast_chest_bytes%3 || chest_addr < 0x8000 ||
+      ast_chest_bytes > 0x10000-chest_addr) return false;
+  ast_chest_directory = chest_addr-0x8000;
+  for (unsigned i=0;i<ast_chest_bytes;i+=3) {
+    const uint8 *record=ast_room_bank+ast_chest_directory+i;
+    if ((AstRoomRead(record,2)&0x7fff)>=kAstRoomCount || record[2]>=0x51) return false;
   }
   if (rom[AstRoomOffset(0x818877)] != 0xc9 || rom[AstRoomOffset(0x8188a2)] != 0xe0) return false;
   ast_room_block_bytes = AstRoomRead(rom+AstRoomOffset(0x818878),2);
@@ -6078,8 +6092,13 @@ void Dungeon_DeleteRupeeTile(uint16 x, uint16 y) {  // 81e8bd
 // Also returns in scratch_0
 uint8 OpenChestForItem(uint8 tile, int *chest_position) {  // 81eb66
   static const uint16 kChestOpenMasks[] = { 0x100, 0x200, 0x400, 0x800, 0x1000, 0x2000 };
-  if (tile == 0x63)
+  bool original = ZeldaAstOriginalCampaign();
+  if (tile == 0x63) {
+    if (original) Die("Unsupported original AST minigame chest");
     return OpenMiniGameChest(chest_position);
+  }
+  if (original && (!ast_room_ready || tile<0x58 || tile>=0x5e))
+    Die("Invalid original AST chest selector");
 
   int chest_idx = tile - 0x58, chest_idx_org = chest_idx;
 
@@ -6088,6 +6107,7 @@ uint8 OpenChestForItem(uint8 tile, int *chest_position) {  // 81eb66
   const uint16 *ptr;
 
   if (loc >= 0x8000) {
+    if (original) Die("Unsupported original AST floor lock operation");
     // big key lock
     if (!(link_bigkey & kUpperBitmasks[cur_palace_index_x2 >> 1])) {
       dialogue_message_index = 0x7a;
@@ -6109,14 +6129,17 @@ uint8 OpenChestForItem(uint8 tile, int *chest_position) {  // 81eb66
   } else {
     const uint8 *chest_data;
     int i;
-    chest_data = kDungeonRoomChests;
-    for (i = 0; i < kDungeonRoomChests_SIZE; i += 3, chest_data += 3) {
+    chest_data = original ? ast_room_bank + ast_chest_directory : kDungeonRoomChests;
+    unsigned size = original ? ast_chest_bytes : kDungeonRoomChests_SIZE;
+    for (i = 0; i < size; i += 3, chest_data += 3) {
       chest_room = *(uint16 *)chest_data;
       if ((chest_room & 0x7fff) == dungeon_room_index && --chest_idx < 0) {
         data = chest_data[2];
         if (chest_room & 0x8000) {
-          if (!(link_bigkey & kUpperBitmasks[cur_palace_index_x2 >> 1])) {
-            dialogue_message_index = 0x7a;
+          if (original && (cur_palace_index_x2 >= 32 || (cur_palace_index_x2 & 1)))
+            Die("Invalid original AST palace index");
+          if (!((original ? WORD(g_ram[0xf368]) : link_bigkey) & kUpperBitmasks[cur_palace_index_x2 >> 1])) {
+            dialogue_message_index = original ? 0x74 : 0x7a;
             Main_ShowTextMessage();
             return 0xff;
           }
@@ -6125,7 +6148,7 @@ uint8 OpenChestForItem(uint8 tile, int *chest_position) {  // 81eb66
           return data;
         } else {
           dung_savegame_state_bits |= kChestOpenMasks[chest_idx_org];
-          ptr = SrcPtr(0x14A4);
+          ptr = DungeonRoomTileSrc(0x14A4);
           pos = loc >> 1;
 
           overworld_tileattr[pos + 0] = ptr[0];
@@ -6167,6 +6190,7 @@ afterStoreCrap:
             sound_effect_2 = 14;
 
           *chest_position = loc & 0x7fff;
+          if (original) scratch_0 = *chest_position;
           return data;
         }
       }
@@ -6177,7 +6201,7 @@ afterStoreCrap:
 
 void OpenBigChest(uint16 loc, int *chest_position) {  // 81ed05
   uint16 pos = loc >> 1;
-  const uint16 *src = SrcPtr(0x14C4);
+  const uint16 *src = DungeonRoomTileSrc(0x14C4);
 
   for (int i = 0; i < 4; i++) {
     dung_bg2[pos + XY(i, 0)] = src[0];
@@ -6188,6 +6212,7 @@ void OpenBigChest(uint16 loc, int *chest_position) {  // 81ed05
 
   Dungeon_PrepOverlayDma_nextPrep(0, loc);
   *chest_position = (loc + 2);
+  if (ZeldaAstOriginalCampaign()) scratch_0 = *chest_position;
   WORD(dung_bg2_attr_table[pos + XY(0, 0)]) = 0x2727;
   WORD(dung_bg2_attr_table[pos + XY(2, 0)]) = 0x2727;
   WORD(dung_bg2_attr_table[pos + XY(0, 1)]) = 0x2727;

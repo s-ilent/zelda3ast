@@ -1060,11 +1060,35 @@ void AncillaAdd_ItemReceipt(uint8 ain, uint8 yin, int chest_pos) {  // 8985e8
   Ancilla_SetXY(ancilla, x, y);
 }
 
+static uint8 ast_receipt_bottles[8], ast_receipt_potions[7];
+static bool ast_receipt_ready;
+
+bool ZeldaConfigureAstItemReceipt(const uint8 *rom, size_t size) {
+  ast_receipt_ready = false;
+  if (!rom || size != 0x100000) return false;
+  const uint8 *bank = rom + 9*0x8000;
+  // Original receipt scans these lists backwards; retain sentinel entries
+  // and their indices rather than normalizing the item/content mapping.
+  const uint8 *b = bank + 0x948, *p = bank + 0x976;
+  if (b[0]!=0xa2 || b[1]!=countof(ast_receipt_bottles)-1 || b[2]!=0xbd ||
+      p[0]!=0xa2 || p[1]!=countof(ast_receipt_potions)-1 || p[2]!=0xbd) return false;
+  unsigned ba=b[3]|b[4]<<8, pa=p[3]|p[4]<<8;
+  if (ba<0x8000 || ba>0x10000-sizeof(ast_receipt_bottles) ||
+      pa<0x8000 || pa>0x10000-sizeof(ast_receipt_potions)) return false;
+  memcpy(ast_receipt_bottles,bank+ba-0x8000,sizeof(ast_receipt_bottles));
+  memcpy(ast_receipt_potions,bank+pa-0x8000,sizeof(ast_receipt_potions));
+  ast_receipt_ready=true;
+  return true;
+}
+
 void ItemReceipt_GiveBottledItem(uint8 item) {  // 89893e
   static const uint8 kBottleList[7] = { 0x16, 0x2b, 0x2c, 0x2d, 0x3d, 0x3c, 0x48 };
   static const uint8 kPotionList[5] = { 0x2e, 0x2f, 0x30, 0xff, 0xe };
+  bool original = ZeldaAstOriginalCampaign();
+  if (original && !ast_receipt_ready) Die("Original AST receipt not configured");
   int j;
-  if ((j = FindInByteArray(kBottleList, item, 7)) >= 0) {
+  if ((j = FindInByteArray(original ? ast_receipt_bottles : kBottleList, item,
+                           original ? countof(ast_receipt_bottles) : countof(kBottleList))) >= 0) {
     for (int i = 0; i != 4; i++) {
       if (link_bottle_info[i] < 2) {
         link_bottle_info[i] = j + 2;
@@ -1072,7 +1096,8 @@ void ItemReceipt_GiveBottledItem(uint8 item) {  // 89893e
       }
     }
   }
-  if ((j = FindInByteArray(kPotionList, item, 5)) >= 0) {
+  if ((j = FindInByteArray(original ? ast_receipt_potions : kPotionList, item,
+                           original ? countof(ast_receipt_potions) : countof(kPotionList))) >= 0) {
     for (int i = 0; i != 4; i++) {
       if (link_bottle_info[i] == 2) {
         link_bottle_info[i] = j + 3;

@@ -429,6 +429,12 @@ bool ZeldaConfigureAstTilesets(const uint8 *rom, size_t size) {
     memcpy(ast_tilesets.packs[spr][i], rom + off, n);
     ast_tilesets.valid[spr][i] = true;
   }
+  // Original item tile offset table is identical to the shared layout.
+  const uint8 *item_op = rom + AstGfxRomOffset(0x8e8599);
+  if (item_op[0] != 0x7d) return false;
+  unsigned item_addr = item_op[1] | item_op[2]<<8;
+  if (item_addr < 0x8000 || item_addr > 0x10000-sizeof(kDecodeAnimatedSpriteTile_Tab) ||
+      memcmp(rom + AstGfxRomOffset(0x8e0000 | item_addr), kDecodeAnimatedSpriteTile_Tab, sizeof(kDecodeAnimatedSpriteTile_Tab))) return false;
   ast_tilesets.ready = true;
   return true;
 }
@@ -670,13 +676,21 @@ void WriteTo4BPPBuffer_at_7F4000(uint8 a) {  // 80d4db
   uint8 *src = &g_ram[0x14000] + kDecodeAnimatedSpriteTile_Tab[a];
   Expand3To4High(&g_ram[0x9000] + 0x2d40, src, g_ram, 2);
   Expand3To4High(&g_ram[0x9000] + 0x2d40 + 0x40, src + 0x180, g_ram, 2);
+  // Original expansion retains its last third-plane byte in $BD/$BE.
+  if (ZeldaAstOriginalCampaign()) WORD(g_ram[0xbd]) = g_ram[0xbdbe];
 }
 
 void DecodeAnimatedSpriteTile_variable(uint8 a) {  // 80d4ed
   uint8 y = (a == 0x23 || a >= 0x37) ? 0x5d :
             (a == 0xc || a >= 0x24) ? 0x5c : 0x5b;
-  Decomp_spr(&g_ram[0x14600], y);
-  Decomp_spr(&g_ram[0x14000], 0x5a);
+  if (ZeldaAstOriginalCampaign()) {
+    if (a >= countof(kDecodeAnimatedSpriteTile_Tab)) Die("Invalid original AST receipt graphic");
+    AstDecompressTileset(&g_ram[0x14600], true, y);
+    AstDecompressTileset(&g_ram[0x14000], true, 0x5a);
+  } else {
+    Decomp_spr(&g_ram[0x14600], y);
+    Decomp_spr(&g_ram[0x14000], 0x5a);
+  }
   WriteTo4BPPBuffer_at_7F4000(a);
 }
 
