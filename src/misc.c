@@ -1067,7 +1067,8 @@ static AstReceiptTables ast_receipt_tables;
 
 bool ZeldaConfigureAstItemReceipt(const uint8 *rom, size_t size) {
   ast_receipt_ready = false;
-  if (!AstReceiptTables_Init(&ast_receipt_tables, rom, size)) return false;
+  if (!AstReceiptTables_Init(&ast_receipt_tables, rom, size) ||
+      !ZeldaAstConfigureReceiptUpdate(rom, size)) return false;
   const uint8 *bank = rom + 9*0x8000;
   // Original receipt scans these lists backwards; retain sentinel entries
   // and their indices rather than normalizing the item/content mapping.
