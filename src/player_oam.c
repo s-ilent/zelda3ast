@@ -5,6 +5,33 @@
 #include "player.h"
 #include "misc.h"
 
+// Original Japanese player OAM publishes the selected bank-$8D pointer in
+// WRAM $74 and has a third sort mode. Keep those wire values ROM-backed.
+static uint16 ast_body_oam[2], ast_shadow_oam[2], ast_sort_oam[3];
+
+bool LinkOam_ConfigureAst(const uint8 *rom, size_t size) {
+  if (!rom || size != 0x100000) return false;
+  const uint8 *bank = rom + 13 * 32768;
+  const unsigned operands[] = {0xa94d, 0xaa93, 0xa207};
+  const unsigned lengths[] = {4, 4, 6};
+  uint16 values[3][3] = {0};
+  for (unsigned i = 0; i < 3; i++) {
+    const uint8 *p = bank + operands[i] - 0x8000;
+    unsigned addr = p[1] | p[2] << 8;
+    if (p[0] != (i == 2 ? 0xb9 : 0xbd) || addr < 0x8000 || addr > 0x10000 - lengths[i]) return false;
+    const uint8 *q = bank + addr - 0x8000;
+    for (unsigned j = 0; j < lengths[i] / 2; j++) {
+      values[i][j] = q[2*j] | q[2*j+1] << 8;
+      if (i < 2 && (values[i][j] < 0x8000 || values[i][j] > 0xfff4)) return false;
+      if (i == 2 && ((values[i][j] & 3) || values[i][j] > 0x1d0)) return false;
+    }
+  }
+  memcpy(ast_body_oam, values[0], sizeof(ast_body_oam));
+  memcpy(ast_shadow_oam, values[1], sizeof(ast_shadow_oam));
+  memcpy(ast_sort_oam, values[2], sizeof(ast_sort_oam));
+  return true;
+}
+
 static const int8 kPlayerOam_StairsOffsY[] = {
   0, -2, -3, 0, -2, -3, 0, 0, 0, 0, 0, 0, 0, -2, -3, 0,
   -2, -3, 0, 0, 0, 0, 0, 0,
@@ -773,8 +800,14 @@ void LinkOam_Main() {  // 8da18e
   uint8 ycoord = link_y_coord - BG2VOFS_copy2;
   player_oam_x_offset = player_oam_y_offset = 0x80;
   uint8 scratch_0_var = (draw_water_ripples_or_grass != 0);
+  if (ZeldaAstOriginalCampaign()) scratch_0 = scratch_0_var * 2;
   oam_priority_value = kPlayerOam_FloorOamPrio[link_is_on_lower_level];
-  sort_sprites_offset_into_oam_buffer = kPlayerOam_SortSpritesOffs[(uint8)sort_sprites_setting];
+  if (ZeldaAstOriginalCampaign()) {
+    if (sort_sprites_setting >= 3) abort();
+    sort_sprites_offset_into_oam_buffer = ast_sort_oam[sort_sprites_setting];
+  } else {
+    sort_sprites_offset_into_oam_buffer = kPlayerOam_SortSpritesOffs[(uint8)sort_sprites_setting];
+  }
 
   uint8 yt, rt;
 
@@ -794,7 +827,9 @@ void LinkOam_Main() {  // 8da18e
   }
   yt = draw_water_ripples_or_grass ? 10 : 0;
 
-  if (submodule_index == 14 && ZeldaGetMainModule() != 18 && ((yt = 10), link_actual_vel_x)) {
+  bool stairs_pose = ZeldaAstOriginalCampaign() ? main_module_index != 0x17 && main_module_index != 0x0e
+                                                : ZeldaGetMainModule() != 18;
+  if (submodule_index == 14 && stairs_pose && ((yt = 10), link_actual_vel_x)) {
     if (link_direction_facing != 4 && link_direction_facing != 6) {
       rt = kPlayerOam_Tab1[link_animation_steps];
       yt = which_staircase_index & 4 ? 0x1a : 0x19;
@@ -1067,6 +1102,7 @@ continue_after_set:
   }
 
   {
+    if (ZeldaAstOriginalCampaign()) scratch_1 = ast_body_oam[scratch_0_var];
     int oam_pos = ((scratch_0_var ? kLinkBody_oam_index_1 : kLinkBody_oam_index_0)[r4loc] + sort_sprites_offset_into_oam_buffer)>>2;
 
     int j = kLinkDmaGraphicsIndices[r2];
@@ -1122,8 +1158,10 @@ continue_after_set:
       WORD(p[8]) = 0x101;
       WORD(p[10]) = 0x101;
       // Clear the bit again for the shadow oam so it's not hidden?
-      if (shadow_oam_pos >= 0)
+      if (shadow_oam_pos >= 0) {
+        if (ZeldaAstOriginalCampaign()) scratch_1 = ast_shadow_oam[scratch_0_var];
         WORD(p[shadow_oam_pos]) = 0;
+      }
     }
   }
 
@@ -1269,7 +1307,8 @@ void LinkOam_DrawFootObject(int r4loc, uint8 oam_x, uint8 oam_y) {  // 8daed1
     WORD(oam[1].charnum) = 0xAE | oam_priority_value_2;
   } else {
     WORD(oam[0].charnum) = kLinkShadows_Chardata[yv * 2 + 0] & ~0x3000 | oam_priority_value_2;
-    WORD(oam[1].charnum) = kLinkShadows_Chardata[yv * 2 + 1] | oam_priority_value_2;
+    WORD(oam[1].charnum) = (kLinkShadows_Chardata[yv * 2 + 1] &
+        (ZeldaAstOriginalCampaign() ? 0xcfff : 0xffff)) | oam_priority_value_2;
 
   }
 
