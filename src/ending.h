@@ -99,8 +99,11 @@ typedef struct AstEndingSceneMessages {
 bool ZeldaAstEndingSceneBegin(void);
 struct AstEndingTables;
 bool ZeldaAstEndingSceneLoadPrefix(const struct AstEndingTables *tables);
+bool ZeldaAstEndingSceneAnimatedTiles(void);
+bool ZeldaAstEndingSceneSelectGraphics(const struct AstEndingTables *tables, uint8 *palette);
 bool ZeldaAstExtractEndingSceneMessages(const uint8 *rom, size_t size, AstEndingSceneMessages *out);
 bool ZeldaAstEndingSceneFinishGraphics(const AstEndingSceneMessages *messages);
+bool ZeldaAstEndingSceneLoadGraphics(const struct AstEndingTables *tables, const AstEndingSceneMessages *messages);
 bool ZeldaAstEndingSceneFinishMapStage(void);
 
 // Original final-week pose table, extracted from $9D:EF9C operands.

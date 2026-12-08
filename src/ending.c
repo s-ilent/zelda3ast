@@ -2771,7 +2771,7 @@ bool ZeldaAstEndingSceneBegin(void) {
 
 // Original $82:862A through $8662: force blank, clear tilemaps, select
 // the destination and execute the actual common/special placement caller.
-// The caller must stop here until the original graphics path is available.
+// This boundary is also used by the independent placement probe.
 bool ZeldaAstEndingSceneLoadPrefix(const AstEndingTables *tables) {
   if (!tables || !ZeldaAstOriginalCampaign() || main_module_index != 0x17 || subsubmodule_index != 0)
     return false;
@@ -2779,6 +2779,31 @@ bool ZeldaAstEndingSceneLoadPrefix(const AstEndingTables *tables) {
   if (ep>6 || (ep&1) || scene>3) return false;
   return ZeldaAstEndingSceneBegin() && AstBroadcast_EndingSceneSelect(g_ram, tables) &&
          ZeldaAstEndingPlaceScene();
+}
+
+// Original $82:8662 through $8682, after successful scene placement.
+bool ZeldaAstEndingSceneAnimatedTiles(void) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17 || subsubmodule_index != 0) return false;
+  unsigned sc = overworld_screen_index;
+  if (sc >= 64 && (sc < 0x80 || sc >= 0x90)) return false;
+  sound_effect_ambient = 0;
+  music_control = 0xf1;
+  unsigned t = sc & ~0x40;
+  DecompressAnimatedOverworldTiles(t == 3 || t == 5 || t == 7 ? 0x58 : 0x5a);
+  return true;
+}
+
+// Original $82:8682 through $86AC: reset interactives/player and select
+// the ROM-backed scene direction, sprite tileset and palette.
+bool ZeldaAstEndingSceneSelectGraphics(const AstEndingTables *tables, uint8 *palette) {
+  if (!tables || !palette || !ZeldaAstOriginalCampaign() || main_module_index != 0x17 || subsubmodule_index != 0) return false;
+  unsigned ep=WORD(g_ram[0x2b2]), scene=g_ram[0x1e81];
+  if (ep>6 || (ep&1) || scene>3) return false;
+  Ancilla_TerminateSelectInteractives(0);
+  Link_AstResetSceneProperties();
+  link_animation_steps = 0;
+  draw_water_ripples_or_grass = 0;
+  return AstBroadcast_EndingSceneGraphics(g_ram, tables, palette);
 }
 
 bool ZeldaAstExtractEndingSceneMessages(const uint8 *rom, size_t size, AstEndingSceneMessages *out) {
@@ -2814,6 +2839,23 @@ bool ZeldaAstEndingSceneFinishGraphics(const AstEndingSceneMessages *messages) {
   BGMODE_copy = 9;
   subsubmodule_index++;
   return true;
+}
+
+// Original scene graphics caller $82:862A through $872B. This completes
+// subsubmodule zero; overlay and map construction are separate frames.
+bool ZeldaAstEndingSceneLoadGraphics(const AstEndingTables *tables, const AstEndingSceneMessages *messages) {
+  uint8 palette;
+  if (!messages || !ZeldaAstEndingSceneLoadPrefix(tables) ||
+      !ZeldaAstEndingSceneAnimatedTiles() || !ZeldaAstEndingSceneSelectGraphics(tables, &palette)) return false;
+  InitializeTilesets();
+  if (!ZeldaAstEndingScenePalettes(palette)) return false;
+  ZeldaAstEndingHudPalette();
+  ZeldaAstBuildIntroTiles();
+  Overworld_LoadPalettesInner();
+  Overworld_SetFixedColAndScroll();
+  ZeldaAstEndingFollowerGraphics();
+  if (overworld_screen_index >= 0x80) Palette_SetOwBgColor();
+  return ZeldaAstEndingSceneFinishGraphics(messages);
 }
 
 // Original loader continuations, not replacements for the overlay/map calls.

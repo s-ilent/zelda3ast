@@ -6530,7 +6530,7 @@ void Link_Initialize() {  // 87f13c
   }
 }
 
-void Link_ResetProperties_A() {  // 87f1a3
+static void Link_ResetPropertiesAPrefix(void) {
   link_direction_last = 0;
   link_direction = 0;
   link_flag_moving = 0;
@@ -6553,10 +6553,14 @@ void Link_ResetProperties_A() {  // 87f1a3
   BYTE(tiledetect_tile_type) = 0;
   item_receipt_method = 0;
   link_triggered_by_whirlpool_sprite = 0;
+}
+
+void Link_ResetProperties_A() {  // 87f1a3
+  Link_ResetPropertiesAPrefix();
   Link_ResetProperties_B();
 }
 
-void Link_ResetProperties_B() {  // 87f1e6
+static void Link_ResetPropertiesBPrefix(void) {
   player_on_somaria_platform = 0;
   link_spin_attack_step_counter = 0;
   fallhole_var1 = 0;
@@ -6564,6 +6568,10 @@ void Link_ResetProperties_B() {  // 87f1e6
   bitmask_of_dragstate = 0;
   link_this_controls_sprite_oam = 0;
   player_near_pit_state = 0;
+}
+
+void Link_ResetProperties_B() {  // 87f1e6
+  Link_ResetPropertiesBPrefix();
   Link_ResetProperties_C();
 }
 
@@ -6620,6 +6628,14 @@ void Link_ResetProperties_C() {  // 87f1fa
 
 void Link_AstResetEndingProperties(void) {
   assert(ZeldaAstOriginalCampaign());
+  Link_ResetPropertiesCore(true);
+}
+
+// Original $87:F1D6, full player reset used by the ending scene loader.
+void Link_AstResetSceneProperties(void) {
+  assert(ZeldaAstOriginalCampaign());
+  Link_ResetPropertiesAPrefix();
+  Link_ResetPropertiesBPrefix();
   Link_ResetPropertiesCore(true);
 }
 

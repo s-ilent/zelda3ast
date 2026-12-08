@@ -964,7 +964,7 @@ static uint16 ast_ow_special_raw_y[16], ast_ow_special_raw_x[16], ast_ow_special
 static uint16 ast_ow_up[64], ast_ow_left[64], ast_ow_bounds[4][3];
 static bool ast_ow_ready;
 static int8 ast_ow_bgpal[31][4], ast_ow_sprpal[20][2];
-static uint8 ast_ow_bgpal_index[64];
+static uint8 ast_ow_bgpal_index[0x88];
 static const uint8 *AstOwPtr(const uint8 *rom, unsigned a) {
   return rom + ((a >> 16) & 127) * 0x8000 + (a & 0x7fff);
 }
@@ -1226,7 +1226,7 @@ bool ZeldaConfigureAstOverworldExits(const uint8 *rom, size_t size) {
   if (memcmp(pr,"\x0a\x0a\xaa\x9c\xa9\x0a\xbf",7) || pr[9]!=0x8c) return false;
   memcpy(ast_ow_bgpal,AstOwPtr(rom,palfn-0xa4),sizeof(ast_ow_bgpal));
   memcpy(ast_ow_sprpal,AstOwPtr(rom,palfn-0x28),sizeof(ast_ow_sprpal));
-  memcpy(ast_ow_bgpal_index,AstOwPtr(rom,0x80e4c9),64);
+  memcpy(ast_ow_bgpal_index,AstOwPtr(rom,0x80e4c9),sizeof(ast_ow_bgpal_index));
   return ast_ow_ready = AstOwConfigureMaps(rom);
 }
 
@@ -1234,6 +1234,19 @@ static void AstOwLoadTransitionPalettes(unsigned sc) {
   if (!ast_ow_ready || sc>=64 || ast_ow_bgpal_index[sc]>=31 || overworld_sprite_palettes[sc]>=20)
     Die("AST transition palette index out of range");
   ZeldaAstOverworldAuxPalettes(ast_ow_bgpal[ast_ow_bgpal_index[sc]],ast_ow_sprpal[overworld_sprite_palettes[sc]]);
+}
+
+// Original ending $82:86B1–86C1. Unlike ordinary gameplay, the sprite
+// palette is chosen by the scene table, including special screens.
+bool ZeldaAstEndingScenePalettes(uint8 palette) {
+  unsigned sc = overworld_screen_index;
+  if (!ZeldaAstOriginalCampaign() || !ast_ow_ready || main_module_index != 0x17 ||
+      subsubmodule_index != 0 || (sc >= 64 && (sc < 0x80 || sc >= 0x88)) ||
+      ast_ow_bgpal_index[sc] >= countof(ast_ow_bgpal) || palette >= countof(ast_ow_sprpal)) return false;
+  ZeldaAstOverworldBasePalettes();
+  ZeldaAstOverworldAuxPalettes(ast_ow_bgpal[ast_ow_bgpal_index[sc]], ast_ow_sprpal[palette]);
+  ZeldaAstEndingAuxPaletteScratch();
+  return true;
 }
 
 void ZeldaAstOverworldPalettePrefix(void) {
