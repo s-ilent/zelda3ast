@@ -2146,7 +2146,7 @@ void Link_HandleYItem() {  // 879b0e
   if (current_item_active == 5 || current_item_active == 6)
     eq_selected_rod = current_item_active - 5 + 1;
 
-  if (ZeldaAstOriginalCampaign() && current_item_active && current_item_active != 9 &&
+  if (ZeldaAstOriginalCampaign() && current_item_active > 3 && current_item_active != 9 &&
       ((joypad1H_last & kJoypadH_Y) || link_item_in_hand || link_position_mode || (button_mask_b_y & 0x40)))
     Die("Unsupported original AST Y-item use");
 
@@ -2506,18 +2506,22 @@ void LinkItem_Bow() {  // 87a006
     return;
   player_handler_timer++;
 
-  link_delay_timer_spin_attack = kBowDelays[player_handler_timer];
-  if (player_handler_timer != 3)
+  if (player_handler_timer != 3) {
+    link_delay_timer_spin_attack = kBowDelays[player_handler_timer];
     return;
+  }
 
   int obj = AncillaAdd_Arrow(9, link_direction_facing, 2, link_x_coord, link_y_coord);
+  uint8 *arrows = ZeldaAstOriginalCampaign() ? &g_ram[0xf379] : &link_num_arrows;
   if (obj >= 0) {
     if (archery_game_arrows_left) {
       archery_game_arrows_left--;
-      link_num_arrows += 2;
+      *arrows += 2;
     }
-    if (!archery_game_out_of_arrows && link_num_arrows) {
-      if (--link_num_arrows == 0)
+    if (!archery_game_out_of_arrows && *arrows) {
+      // Original $87:A2DC: the arrow event waives debit, not the
+      // requirement to have at least one arrow.
+      if ((!ZeldaAstOriginalCampaign() || !g_ram[0x1e1e]) && --*arrows == 0)
         Hud_RefreshIcon();
     } else {
       ancilla_type[obj] = 0;
@@ -2581,7 +2585,7 @@ void Link_ResetBoomerangYStuff() {  // 87a11f
 }
 
 void LinkItem_Bombs() {  // 87a138
-  if (is_standing_in_doorway || follower_indicator == 13 || !CheckYButtonPress())
+  if (is_standing_in_doorway || (ZeldaAstOriginalCampaign() ? g_ram[0xf3ce] : follower_indicator) == 13 || !CheckYButtonPress())
     return;
   button_mask_b_y &= ~0x40;
   AncillaAdd_Bomb(7, enhanced_features0 & kFeatures0_MoreActiveBombs ? 3 : 1);
