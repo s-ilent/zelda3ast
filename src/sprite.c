@@ -601,7 +601,7 @@ void Garnish_SparkleCommon(int k, uint8 shift) {
   OamEnt *oam = GetOamCurPtr();
   int j = garnish_sprite[k];
   SetOamPlain(oam, pt.x, pt.y, kGarnishSparkle_Char[t],
-               (sprite_oam_flags[j] | sprite_obj_prio[j]) & 0xf0 | 4, 0);
+               (sprite_oam_flags[j] | sprite_obj_prio[j]) & 0xf0 | (ZeldaAstOriginalCampaign() && main_module_index == 0x17 ? 2 : 4), 0);
 }
 
 void Garnish_DustCommon(int k, uint8 shift) {
@@ -2253,6 +2253,91 @@ bool Sprite_AstDrawWitch(int k) {
   return true;
 }
 
+// Original $85:8087 emits a garnish at a signed ROM-table offset.
+static void AstEndingEffectSparkle(int k, bool carry) {
+  if (frame_counter & 3) return;
+  unsigned x=Sprite_AstRandom(&carry)&3, y=Sprite_AstRandom(&carry)&3;
+  int j=GarnishAllocForce();
+  uint16 px=Sprite_GetX(k)+(int16)(ast_sprites.ending_sparkle_offset[x] | ast_sprites.ending_sparkle_offset[x+4]<<8);
+  uint16 py=Sprite_GetY(k)+(int16)(ast_sprites.ending_sparkle_offset[y] | ast_sprites.ending_sparkle_offset[y+4]<<8);
+  garnish_type[j]=garnish_active=0x12;
+  garnish_x_lo[j]=px;garnish_x_hi[j]=px>>8;
+  garnish_y_lo[j]=py;garnish_y_hi[j]=py>>8;
+  garnish_sprite[j]=k;garnish_countdown[j]=15;
+}
+
+bool Sprite_AstEndingEffect(int k) {
+  unsigned group=sprite_A[k], phase=sprite_subtype2[k];
+  if (!ast_sprites.enabled || (group!=0 && group!=4) || phase>=4 || sprite_ai_state[k]>1 ||
+      (!(frame_counter&3) && !Sprite_AstHasCounterSource())) return false;
+  bool carry=!Sprite_AstMoveToTarget(k,ast_sprites.ending_effect_x[group+phase],ast_sprites.ending_effect_y[group+phase],16);
+  if (!carry) {
+    phase=sprite_subtype2[k]=(phase+1)&3;
+    if (phase==3) {
+      carry=group>=4;
+      if (group!=4) {
+        carry=sprite_B[k]>=2;
+        if(sprite_B[k]==2) {
+          uint16 x=ast_sprites.ending_effect_x[4],y=ast_sprites.ending_effect_y[4];
+          WORD(g_ram[0x1e62])=x;WORD(g_ram[0x1e64])=y;WORD(g_ram[0x1e66])=4;
+          // The original caller stores through Y=$FF if allocation fails.
+          // Sprite arrays are WRAM aliases; preserve those original writes.
+          unsigned j=(uint8)Sprite_AstSpawnScripted(k,0xe8);
+          sprite_x_lo[j]=x;sprite_x_hi[j]=x>>8;sprite_y_lo[j]=y;sprite_y_hi[j]=y>>8;
+          sprite_A[j]=4;sprite_ai_state[j]=sprite_B[j]=0;sprite_subtype2[j]=1;
+          carry=false;
+        }
+      }
+    }
+    if (!phase) {
+      Sprite_SetX(k,ast_sprites.ending_effect_x[group]);Sprite_SetY(k,ast_sprites.ending_effect_y[group]);
+      carry=++sprite_B[k]>=0x80;
+      if(carry)sprite_B[k]=0x40;
+    }
+  }
+  AstEndingEffectSparkle(k,carry);
+  if(sprite_ai_state[k]==0) {
+    for(int i=9;i>=0;i--) if(ancilla_type[i]==0x48 && ancilla_item_to_link[i]==0x31) {
+      sprite_delay_main[k]=0x30;sprite_ai_state[k]++;
+      if(group==4)sprite_state[k]=0;
+    }
+  } else if (!--sprite_delay_main[k]) sprite_state[k]=0;
+  return true;
+}
+
+const uint16 (*Sprite_AstEndingBurst(unsigned phase, unsigned *count))[3] {
+  if (!ast_sprites.enabled || phase>=0x34 || !count) return NULL;
+  *count=ast_sprites.ending_burst_count[phase];
+  return ast_sprites.ending_burst_draw[phase];
+}
+
+uint16 Sprite_AstEndingSwordEffectOam(unsigned index) {
+  assert(ast_sprites.enabled && index<4);
+  return ast_sprites.ending_sword_effect_oam[index];
+}
+
+static bool AstEndingSwordContact(int k, bool *contact);
+
+bool Sprite_AstEndingSword(int k) {
+  if (!ast_sprites.enabled || sprite_subtype2[k]!=0 || sprite_ai_state[k]!=0 ||
+      (!(frame_counter&7) && !Sprite_AstHasCounterSource())) return false;
+  Ancilla_AstEndingSwordSparkle(ast_sprites.ending_sword_pflags,ast_sprites.ending_sword_sparkle);
+  PrepOamCoordsRet info;
+  if (!Sprite_PrepOamCoordOrDoubleRet(k,&info)) {
+    OamEnt *oam=GetOamCurPtr();
+    for(int i=3;i>=0;i--,oam++) {
+      oam->x=info.x+ast_sprites.ending_sword_draw[i];oam->y=info.y+ast_sprites.ending_sword_draw[i+4];
+      oam->charnum=ast_sprites.ending_sword_draw[i+8];oam->flags=info.flags;
+    }
+    Sprite_CorrectOamEntries(k,3,0);
+  }
+  if (!Sprite_CheckIfLinkIsBusy() && link_direction_facing==2 && (filtered_joypad_L&0x80) && g_ram[0xf36e]>=0x58) {
+    bool contact;
+    if (!AstEndingSwordContact(k,&contact) || contact) return false; // acquisition not ported
+  }
+  return true;
+}
+
 void Sprite_ApplySpeedTowardsLink(int k, uint8 vel) {  // 86ea04
   ProjectSpeedRet pt = Sprite_ProjectSpeedTowardsLink(k, vel);
   sprite_x_vel[k] = pt.x;
@@ -3037,12 +3122,9 @@ void Sprite_SetupHitBox(int k, SpriteHitBox *hb) {  // 86f7ef
 }
 
 // Returns the carry flag
-bool CheckIfHitBoxesOverlap(SpriteHitBox *hb) {  // 86f836
+static bool CheckHitBoxAxes(SpriteHitBox *hb) {
   int t;
   uint8 r15, r12;
-
-  if (hb->r8_xhi == 0x80 || hb->r10_spr_xhi == 0x80)
-    return false;
 
   t = hb->r5_spr_ylo - hb->r1_ylo;
   r15 = t + hb->r7_spr_ysize;
@@ -3062,6 +3144,55 @@ bool CheckIfHitBoxesOverlap(SpriteHitBox *hb) {  // 86f836
   if ((uint8)(hb->r2 + hb->r6_spr_xsize) < r15)
     return false;
 
+  return true;
+}
+
+bool CheckIfHitBoxesOverlap(SpriteHitBox *hb) {  // 86f836
+  if (hb->r8_xhi == 0x80 || hb->r10_spr_xhi == 0x80) return false;
+  return CheckHitBoxAxes(hb);
+}
+
+// Current-position contact at $86:E2E7/$E3C5, for a non-damaging
+// rectangular actor. Do not enter the unrelated damaging contact path.
+static bool AstEndingSwordContact(int k, bool *contact) {
+  if (link_is_on_lower_level != sprite_floor[k]) { *contact=false; return true; }
+  unsigned shape=sprite_flags4[k]&31;
+  if (!shape || !sign8(sprite_flags2[k]) || sign8(sprite_z[k])) return false;
+  unsigned i=2*(shape-1);
+  uint16 x=Sprite_GetX(k)+(uint16)(ast_sprites.barrier_x[i]|ast_sprites.barrier_x[i+1]<<8);
+  uint16 y=Sprite_GetY(k)+(uint16)(ast_sprites.barrier_y[i]|ast_sprites.barrier_y[i+1]<<8)-sprite_z[k];
+  SpriteHitBox hb={.r4_spr_xlo=x,.r10_spr_xhi=x>>8,.r5_spr_ylo=y,.r11_spr_yhi=y>>8,
+    .r6_spr_xsize=ast_sprites.barrier_size[i],.r7_spr_ysize=ast_sprites.barrier_size[i+1]};
+  Link_SetupHitBox(&hb);
+  *contact=CheckHitBoxAxes(&hb);
+  return true;
+}
+
+// Original $86:E2FF/$E37D, the non-damaging rectangular contact path.
+// First test the previous player position, then the current one. An overlap
+// at the previous position suppresses current Y and starts the blink timer.
+// Point hitboxes, damaging actors, and the negative-Z stale scratch path are
+// not this operation and are deliberately not enabled here.
+bool Sprite_AstBarrierContact(int k, bool *contact) {
+  if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || (unsigned)k >= 16 || !contact) return false;
+  if (link_is_on_lower_level != sprite_floor[k]) { *contact = false; return true; }
+  unsigned index = sprite_flags4[k] & 31;
+  if (!index || !sign8(sprite_flags2[k]) || sign8(sprite_z[k])) return false;
+  unsigned i = 2 * (index - 1);
+  uint16 x = Sprite_GetX(k) + (uint16)(ast_sprites.barrier_x[i] | ast_sprites.barrier_x[i+1] << 8);
+  uint16 y = Sprite_GetY(k) + (uint16)(ast_sprites.barrier_y[i] | ast_sprites.barrier_y[i+1] << 8) - sprite_z[k];
+  uint16 px = link_x_coord_prev + 4, py = link_y_coord_prev + 8;
+  SpriteHitBox hb = { .r0_xlo = px, .r8_xhi = px >> 8, .r1_ylo = py, .r9_yhi = py >> 8,
+    .r2 = 8, .r3 = 8, .r4_spr_xlo = x, .r10_spr_xhi = x >> 8,
+    .r5_spr_ylo = y, .r11_spr_yhi = y >> 8, .r6_spr_xsize = ast_sprites.barrier_size[i],
+    .r7_spr_ysize = ast_sprites.barrier_size[i+1] };
+  bool previous = CheckHitBoxAxes(&hb);
+  Link_SetupHitBox(&hb);
+  if (previous) {
+    hb.r9_yhi = 0x80;
+    if (!countdown_for_blink) countdown_for_blink = 0x3a;
+  }
+  *contact = CheckHitBoxAxes(&hb);
   return true;
 }
 
@@ -3439,7 +3570,7 @@ void Garnish_ExecuteSingle(int k) {  // 89b0b6
   uint8 type = garnish_type[k];
   if (type == 0)
     return;
-  if ((type == 5 || (submodule_index | flag_unk1) == 0) && garnish_countdown[k] != 0 && --garnish_countdown[k] == 0) {
+  if ((type == 5 || (ZeldaAstOriginalCampaign() && main_module_index == 0x17) || (submodule_index | flag_unk1) == 0) && garnish_countdown[k] != 0 && --garnish_countdown[k] == 0) {
     garnish_type[k] = 0;
     return;
   }
@@ -4138,6 +4269,82 @@ bool Sprite_IsAstConfigured(void) { return ast_sprites.enabled; }
 const uint8 *Sprite_GetAstBuzzblobChars(void) {
   if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign()) Die("AST Buzzblob tile data unavailable");
   return ast_sprites.buzzblob_chars;
+}
+
+// Original $11 location event. The wire module and episode selector are
+// intentional original identities, not the translated native module number.
+static unsigned AstEventActorEpisode(void) {
+  unsigned episode = g_ram[0x2b2];
+  if ((episode & 1) || episode >= 8) Die("AST invalid event actor episode");
+  return episode >> 1;
+}
+static unsigned AstEventActorLocation(unsigned episode, unsigned event) {
+  if (!event || event > 7) Die("AST invalid event actor location selector");
+  g_ram[0] = event - 1;
+  return episode * 8 + event - 1;
+}
+static void AstEventActorBounds(int k) {
+  uint16 x = Sprite_GetX(k), y = Sprite_GetY(k);
+  WORD(g_ram[0x1e76]) = x - 16;
+  WORD(g_ram[0x1e78]) = y;
+  WORD(g_ram[0x1e7a]) = x + 16;
+  WORD(g_ram[0x1e7c]) = y;
+}
+void Sprite_AstPrepareCustomActor(int k) {
+  if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign()) Die("AST custom actor configuration unavailable");
+  if (sprite_type[k] == 0x36) {
+    // Original weather-dependent NPC initializer; not ALTTP Witch prep.
+    sprite_ignore_projectile[k]++;
+    sprite_ai_state[k] = g_ram[0x4db] == 2 ? 4 : 0;
+    if (!player_is_indoors) Sprite_SetY(k, Sprite_GetY(k) - 8);
+    sprite_D[k] = player_is_indoors ? 3 : 1;
+    return;
+  }
+  if (sprite_type[k] != 0x11) Die("AST unknown custom actor initializer");
+  unsigned episode = AstEventActorEpisode();
+  sprite_ignore_projectile[k]++;
+  sprite_C[k] = ast_sprites.event_actor_mask[episode];
+  if (BYTE(overworld_screen_index) == ast_sprites.event_actor_home[episode]) {
+    if (g_ram[0xf2d6] & sprite_C[k]) sprite_ai_state[k] = 8;
+    else sprite_state[k] = 0;
+    return;
+  }
+  unsigned event = g_ram[0xf2e5] >> 5;
+  if (!event) return;
+  unsigned location = AstEventActorLocation(episode, event);
+  bool inside = ast_sprites.event_actor_indoors[location];
+  if ((inside && (!player_is_indoors || main_module_index == 5)) ||
+      (!inside && main_module_index == 3) ||
+      (inside ? BYTE(dungeon_room_index) : BYTE(overworld_screen_index)) != ast_sprites.event_actor_location[location]) {
+    sprite_state[k] = 0;
+    return;
+  }
+  if (g_ram[0xf2de] & sprite_C[k]) sprite_ai_state[k] = 7;
+  else if (g_ram[0xf2db] & sprite_C[k]) {
+    sprite_ai_state[k] = 3;
+    sprite_graphics[k] = ast_sprites.event_actor_prep_gfx;
+    sprite_delay_main[k] = 4;
+    AstEventActorBounds(k);
+  }
+}
+void Sprite_AstRunEventActor(int k) {
+  if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign() || sprite_type[k] != 0x11)
+    Die("AST event actor configuration unavailable");
+  if (sprite_ai_state[k] != 0) Die("AST animated event actor state not ported");
+  WORD(g_ram[0x1e6c]) = Sprite_GetX(k);
+  WORD(g_ram[0x1e6e]) = Sprite_GetY(k);
+  if (!(g_ram[0xf2db] & sprite_C[k])) return;
+  unsigned location = AstEventActorLocation(AstEventActorEpisode(), g_ram[0xf2e5] >> 5);
+  if ((ast_sprites.event_actor_indoors[location] ? BYTE(dungeon_room_index) : BYTE(overworld_screen_index)) !=
+      ast_sprites.event_actor_location[location]) {
+    sprite_state[k] = 0;
+    return;
+  }
+  sprite_ai_state[k]++;
+  sprite_subtype2[k] = 0;
+  sprite_graphics[k] = ast_sprites.event_actor_active_gfx;
+  sprite_delay_main[k] = ast_sprites.event_actor_active_delay;
+  AstEventActorBounds(k);
 }
 
 // One sample represents the low byte read after latching the H counter.
