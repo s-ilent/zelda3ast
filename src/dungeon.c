@@ -7220,7 +7220,8 @@ void Dungeon_InterRoomTrans_State15() {  // 828bae
     BYTE(door_animation_step_indicator) = 0;
     submodule_index = 5;
   }
-  Dungeon_PlayMusicIfDefeated();
+  // The original AST caller computes a song ID without queuing it.
+  if (!ZeldaAstOriginalCampaign()) Dungeon_PlayMusicIfDefeated();
 }
 
 void Dungeon_PlayMusicIfDefeated() {  // 828bd7
@@ -8638,7 +8639,8 @@ void Dungeon_IntraRoomTrans_State5() {  // 82c170
     return;
   if (byte_7E004E == 2 || byte_7E004E == 4)
     is_standing_in_doorway = 0;
-  // todo: write to tiledetect_diag_state
+  // Original clears the high byte of the diagonal tile-detection state.
+  if (ZeldaAstOriginalCampaign()) g_ram[0x6f] = 0;
   BYTE(force_move_any_direction) = 0;
   byte_7E004E = 0;
   overworld_screen_transition = 0;

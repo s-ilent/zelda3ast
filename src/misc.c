@@ -327,8 +327,9 @@ static void KillAghanim_Func12() {
 // Admit implemented dungeon operations, not rooms or test fixtures.
 static bool AstDungeonOperationSupported(void) {
   switch (submodule_index) {
-  case 0: case 4: case 5: return true;
+  case 0: case 4: case 5: case 10: case 22: return true;
   case 1: return subsubmodule_index < 8;
+  case 2: return subsubmodule_index < 16;
   case 15: return subsubmodule_index < 2;
   default: return false;
   }

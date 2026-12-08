@@ -8550,6 +8550,14 @@ static bool AstRunOpeningActor73(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && player_is_indoors && sprite_type[k] == 0x1e) {
+    Sprite_1E_CrystalSwitch(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && player_is_indoors && sprite_type[k] == 0xa7) {
+    Sprite_A7_Stalfos(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && player_is_indoors && sprite_type[k] == 0xec && sprite_C[k] == 2 &&
       (sprite_state[k] == 9 || sprite_state[k] == 10)) {
     Sprite_EC_ThrownItem(k);
@@ -10722,7 +10730,9 @@ void Sprite_1E_CrystalSwitch(int k) {  // 86b8d0
     Sprite_RepelDash();
   }
   if (sprite_delay_main[k] == 0) {
-    Sprite_GarnishSpawn_Sparkle(k, frame_counter & 7, GetRandomNumber() & 7);
+    bool carry = false;
+    uint8 random = ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber();
+    Sprite_GarnishSpawn_Sparkle(k, frame_counter & 7, random & 7);
     sprite_delay_main[k] = 31;
   }
   if (sprite_F[k] == 0) {
@@ -20482,6 +20492,7 @@ void Sprite_Zazak_Main(int k) {  // 9e919f
 
   static const int8 kZazak_Yvel[4] = {0, 0, 16, -16};
   if (sprite_B[k]) {
+    if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST Zazak projectile");
     FirePhlegm_Draw(k);
     if (Sprite_ReturnIfInactive(k))
       return;
@@ -20520,7 +20531,8 @@ void Sprite_Zazak_Main(int k) {  // 9e919f
   switch (sprite_ai_state[k]) {
   case 0:  // walk then track head
     if (!sprite_delay_main[k]) {
-      sprite_delay_main[k] = kStalfos_Delay[GetRandomNumber() & 3];
+      bool carry = false;
+      sprite_delay_main[k] = kStalfos_Delay[(ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 3];
       sprite_ai_state[k] = 1;
       int j = sprite_head_dir[k];
       sprite_D[k] = j;
@@ -20549,7 +20561,8 @@ void Sprite_Zazak_Main(int k) {  // 9e919f
       }
       sprite_delay_main[k] = 32;
     }
-    sprite_head_dir[k] = kZazak_Dir2[sprite_D[k] * 2 + (GetRandomNumber() & 1)];
+    bool carry = true;
+    sprite_head_dir[k] = kZazak_Dir2[sprite_D[k] * 2 + ((ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 1)];
     sprite_ai_state[k] = 0;
     if (++sprite_C[k] == 4) {
       sprite_C[k] = 0;

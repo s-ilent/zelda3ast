@@ -709,7 +709,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     if (type == 0x45) { AstAncilla45_OpeningAnnouncement(k); return; }
     if (player_is_indoors && ZeldaGetMainModule() == 7) {
       switch (type) {
-      case 0x20: case 0x21: case 0x26: break;
+      case 0x20: case 0x21: case 0x26: case 0x2f: break;
       default: Die("Unsupported original AST auxiliary object handler");
       }
     }
@@ -6422,7 +6422,8 @@ void AncillaAdd_MagicPowder(uint8 a, uint8 y) {  // 8992f0
     link_dma_var5 = 80;
     int j = link_direction_facing >> 1;
     ancilla_dir[k] = j;
-    ancilla_arr25[k] = kMagicPowder_Tab0[j * 10];
+    if (ZeldaAstOriginalCampaign() && current_item_active == 9) g_ram[0x3c2 + k] = kMagicPowder_Tab0[j * 10];
+    else ancilla_arr25[k] = kMagicPowder_Tab0[j * 10];
     Ancilla_SetXY(k, link_x_coord + kMagicPower_X[j], link_y_coord + kMagicPower_Y[j]);
     Ancilla_CheckTileCollision(k);
     byte_7E0333 = ancilla_tile_attr[k];

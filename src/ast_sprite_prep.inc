@@ -57,7 +57,7 @@ bool Sprite_AstPrepSupported(unsigned type) {
     case 0xE0:
     case 0xE4:
       return true;
-    case 0x73: case 0xCE: return ZeldaAstOriginalCampaign();
+    case 0x1E: case 0x73: case 0xA7: case 0xCE: return ZeldaAstOriginalCampaign();
     default: return false;
   }
 }
@@ -72,6 +72,7 @@ bool Sprite_TryInitializeAst(int k) {
     case 0x13: SpritePrep_MiniHelmasaur(k); break;
     case 0x17: SpritePrep_DoNothingA(k); break;
     case 0x1D: SpritePrep_IgnoreProjectiles(k); break;
+    case 0x1E: SpritePrep_CrystalSwitch(k); break;
     case 0x20: SpritePrep_DoNothingA(k); break;
     case 0x27: SpritePrep_DoNothingA(k); break;
     case 0x2A: SpritePrep_IgnoreProjectiles(k); break;
@@ -105,6 +106,13 @@ bool Sprite_TryInitializeAst(int k) {
     case 0x99: SpritePrep_DoNothingA(k); break;
     case 0x9B: SpritePrep_DoNothingA(k); break;
     case 0xA5: SpritePrep_Zazakku(k); break;
+    case 0xA7:
+      // Original AST $86:8FAA retains the subtype bit but uses palette
+      // 0x0d for the Week 1 room $24 encounter (original executable rule).
+      sprite_subtype[k] = sprite_x_lo[k] & 16;
+      if (sprite_subtype[k])
+        sprite_oam_flags[k] = !g_ram[0x2b2] && BYTE(dungeon_room_index) == 0x24 ? 13 : 7;
+      break;
     case 0xAC: SpritePrep_OverworldBonkItem(k); break;
     case 0xB2: SpritePrep_NiceBee(k); break;
     case 0xB3: SpritePrep_PedestalPlaque(k); break;
