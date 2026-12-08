@@ -6615,9 +6615,17 @@ bool ZeldaAstRunOpeningElder(int k) {
   assert(ZeldaAstOriginalCampaign() && sprite_type[k] == 0x16 && sprite_state[k] == 9);
   unsigned state = sprite_subtype2[k];
   if (state >= 22 || sprite_graphics[k] + sprite_C[k] >= 12) return false;
-  if (main_module_index != 0x17) sprite_graphics[k] = frame_counter >> 5 & 1;
+  if (main_module_index == 0x17) {
+    // The original ending draws first, then dispatches state $14 at
+    // $85:E819, which publishes the standing animation for the next call.
+    if (state != 20) return false;
+    ZeldaAstDrawOpeningElder(k);
+    sprite_graphics[k] = frame_counter >> 5 & 1;
+    return true;
+  }
+  sprite_graphics[k] = frame_counter >> 5 & 1;
   ZeldaAstDrawOpeningElder(k);
-  if (main_module_index == 0x17 || Sprite_ReturnIfInactive(k)) return true;
+  if (Sprite_ReturnIfInactive(k)) return true;
   Sprite_BehaveAsBarrier(k);
   switch (state) {
   case 0: case 4: case 9: case 14: {
@@ -8515,8 +8523,10 @@ static bool AstRunOpeningActorCe(int k) {
 }
 
 static bool AstRunOpeningActor73(int k) {
-  // State 9, normal standing animation and advice in the starting room.
-  if (sprite_ai_state[k] != 9 || (sprite_D[k] & 0xfc) != 8) return false;
+  // Original state 8 ($85:FEFF) is the standing draw-only state.
+  // State 9 shares the animation but additionally handles conversation.
+  unsigned state = sprite_ai_state[k];
+  if ((state != 8 && state != 9) || (sprite_D[k] & 0xfc) != 8) return false;
   static const DrawMultipleData tiles[16] = {
     {0,-8,0x0e2c,2}, {0,0,0x0e2e,2},
     {0,-8,0x0e2c,2}, {0,0,0x4e2e,2},
@@ -8532,7 +8542,7 @@ static bool AstRunOpeningActor73(int k) {
   PrepOamCoordsRet info;
   Sprite_DrawMultiplePlayerDeferred(k, &tiles[((sprite_D[k] & 3) * 2 + sprite_graphics[k]) * 2], 2, &info);
   SpriteDraw_Shadow(k, &info);
-  if (!Sprite_ReturnIfInactive(k)) {
+  if (state == 9 && !Sprite_ReturnIfInactive(k)) {
     Sprite_BehaveAsBarrier(k);
     Sprite_ShowSolicitedMessage(k, (g_ram[0xf0b5] & 8) ? 0x139 : 0x138);
   }

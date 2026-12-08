@@ -1,0 +1,127 @@
+// Original $9C:CAD6 wrapper: submodule body, active sprite pass, player OAM.
+// World construction and NMI are explicitly outside this probe.
+#define main ast_previous_probe_main
+#include "compare_probe.c"
+#undef main
+#include "src/player_oam.h"
+#include "src/ending.h"
+#include "src/ast_broadcast.h"
+#include "src/messaging.h"
+
+uint8_t __real_cart_read(Cart *, uint8_t, uint16_t);
+uint8_t __wrap_cart_read(Cart *c, uint8_t b, uint16_t a) {
+  if (b >= 0x10 && b <= 0x12 && a >= 0x5000 && a < 0x6000)
+    return c->ram[(b - 0x10) * 0x1000 + a - 0x5000];
+  return __real_cart_read(c, b, a);
+}
+static unsigned minsp, cases, variant, pose, tick;
+static bool dialogue_scratch;
+static unsigned long long steps;
+static void Run(Snes *sn, unsigned entry, unsigned end, bool local) {
+  Cpu *c = sn->cpu;
+  c->k = c->db = entry >> 16; c->pc = entry; c->dp = 0; c->e = false;
+  c->sp = local ? 0x1fd : 0x1ff; cpu_setFlags(c, 0x30); c->a = c->x = c->y = 0;
+  if (local) WORD(sn->ram[0x1fe]) = 0x7fff;
+  unsigned n = 0;
+  while (!(c->k == (entry >> 16) && c->sp == 0x1ff &&
+           (end ? c->pc == end : snes_read(sn, (c->k << 16) | c->pc) == 0x6b))) {
+    assert(++n < 100000); cpu_runOpcode(c); if (c->sp < minsp) minsp = c->sp;
+  }
+  // Direct page $00-$0f are CPU temporaries; preserve and compare $72-$75.
+  for (unsigned i = 16; i < 0x20000; i++) if (!(i > minsp && i <= 0x1ff) && !(dialogue_scratch && i >= 0xbd && i <= 0xcd) && g_ram[i] != sn->ram[i]) {
+    fprintf(stderr, "case=%u pose=%u variant=%u tick=%u entry=%06x WRAM %05x %02x != %02x\n",
+            cases, pose, variant, tick, entry, i, g_ram[i], sn->ram[i]); abort();
+  }
+  assert(!memcmp(g_zenv.sram, sn->cart->ram, 0x4000));
+  assert(!memcmp(g_zenv.ppu->vram, sn->ppu->vram, sizeof(sn->ppu->vram)));
+  assert(!memcmp(g_zenv.ppu->cgram, sn->ppu->cgram, sizeof(sn->ppu->cgram)));
+  assert(!memcmp(g_zenv.ppu->oam, sn->ppu->oam, sizeof(sn->ppu->oam)));
+  cases++; steps += n;
+}
+static void Init(Snes *sn, unsigned dir, unsigned floor, unsigned sort,
+                 unsigned hidden, unsigned f) {
+  snes_reset(sn, true); ppu_reset(g_zenv.ppu);
+  memset(g_ram, 0, 0x20000); memset(g_zenv.sram, 0, 0x4000);
+  main_module_index = 0x17; link_direction_facing = dir * 2;
+  link_is_on_lower_level = floor; sort_sprites_setting = sort;
+  link_visibility_status = hidden ? 12 : 0;
+  link_x_coord = 0x100 + ((f & 1) ? 0xfa : 0x70);
+  link_y_coord = 0x200 + ((f & 2) ? 0xf8 : 0x78);
+  BG2HOFS_copy2 = 0x100; BG2VOFS_copy2 = 0x200;
+  memset(g_ram + 0x800, 0x55, 0x280); scratch_0 = 0x1234; scratch_1 = 0x5678;
+}
+static void Seed(Snes *sn) {
+  memcpy(sn->ram, g_ram, 0x20000); memcpy(sn->cart->ram, g_zenv.sram, 0x4000); minsp = 0x1ff;
+}
+int main(int argc, char **argv) {
+  assert(argc == 4); size_t os, as;
+  uint8 *rom = ReadWholeFile(argv[1], &os), *assets = ReadWholeFile(argv[2], &as);
+  unsigned week = atoi(argv[3]);
+  assert(ZeldaInstallAssetPack(assets, as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
+  assert(Sprite_ConfigureAst(rom, os, week, false)); assert(ZeldaConfigureAstCampaign(rom, os, week));
+  AstEndingPoseTables poses; assert(ZeldaAstExtractEndingPoseTables(rom, os, &poses));
+  uint8 ref_ram[0x20000]; Snes *sn = snes_init(ref_ram); cart_load(sn->cart, 1, rom, os, 0x4000);
+  AstEndingTables tables; assert(AstBroadcast_ExtractEndingTables(rom, os, &tables));
+  // Exhaust the wrapper's saved-module gate, both indoors and outdoors,
+  // including active actors. The original $0A path skips both consumers.
+  for (unsigned saved=0;saved<256;saved++) for (unsigned indoor=0;indoor<2;indoor++)
+    for (variant=0;variant<4;variant++) {
+      Init(sn,1,variant&1,variant%3,variant==3,variant);
+      player_is_indoors=indoor;submodule_index=8;g_ram[0x1e86]=saved;
+      WORD(g_ram[0x1e83])=20;g_ram[0x2b2]=0;
+      if(variant&1){
+        int j=Sprite_AstSpawnScripted(0,0x16);assert(j>=0);
+        Sprite_SetX(j,link_x_coord);Sprite_SetY(j,link_y_coord);sprite_subtype2[j]=0x14;
+      }
+      Seed(sn);assert(ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));Run(sn,0x9ccad6,0,false);
+    }
+  unsigned isolated=cases;
+  // Real constructor and original countdown for each scene whose active
+  // actor types are covered here. Other scene types still require their AI.
+  AstEndingSceneMessages messages;assert(ZeldaAstExtractEndingSceneMessages(rom,os,&messages));
+  unsigned sequences=0, frames=0;
+  dialogue_scratch=true;
+  for(unsigned ep=0;ep<3;ep++)for(unsigned scene=0;scene<(ep<2?3:4);scene++) {
+    unsigned index=ep*4+scene;
+    bool supported=tables.spawn_count[index]!=0;
+    for(unsigned i=0;i<tables.spawn_count[index];i++)
+      if(tables.spawn[index][i].type!=0x16 && tables.spawn[index][i].type!=0x73) supported=false;
+    if(!supported)continue;
+    for(variant=0;variant<2;variant++) {
+      Init(sn,1,variant,variant,0,variant);g_ram[0x2b2]=ep*2;g_ram[0x1e81]=scene;
+      submodule_index=8+scene*8;ZeldaAstBuildGlyphIndex();ZeldaAstBuildMessagePointers();text_render_state=6;
+      // Explicit common camera/Link fixture, not a port of the world loader.
+      BG2HOFS_copy2=tables.spawn[index][0].x-0x80;
+      BG2VOFS_copy2=tables.spawn[index][0].y-0x80;
+      link_x_coord=BG2HOFS_copy2+0x70;link_y_coord=BG2VOFS_copy2+0x90;
+      Seed(sn);assert(AstBroadcast_EndingSceneSelect(g_ram,&tables));Run(sn,0x828632,0x8656,false);
+      assert(ZeldaAstEndingSceneFinishGraphics(&messages));Run(sn,0x8286ec,0x872b,false);
+      assert(AstBroadcast_EndingSpawnSceneActors(&tables));Run(sn,0x9ccf13,0x8000,true);
+      unsigned start=submodule_index,limit=WORD(g_ram[0x1e83])+2;
+      for(tick=0;submodule_index==start;tick++) {
+        assert(tick<limit);frame_counter=sn->ram[0x1a]=tick;
+        assert(ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));Run(sn,0x9ccad6,0,false);frames++;
+      }
+      printf("ep=%u scene=%u fixture=%u ticks=%u end=%02x\n",ep,scene,variant,tick,submodule_index);sequences++;
+    }
+  }
+  assert(sequences==8);
+  dialogue_scratch=false;
+  unsigned pose_start=cases;
+  for(variant=0;variant<12;variant++) {
+    Init(sn,1,variant&1,variant%3,(variant>>1)&1,variant);
+    submodule_index=0x2a;WORD(g_ram[0x1e83])=0x200;g_ram[0x1e86]=variant&4?0x0a:0;
+    Seed(sn);tick=0;
+    while(submodule_index==0x2a||submodule_index==0x2c) {
+      assert(++tick<200);frame_counter=sn->ram[0x1a]=tick;
+      assert(ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));Run(sn,0x9ccad6,0,false);
+    }
+    assert(submodule_index==0x2e&&music_control==0x14);
+  }
+  // Unimplemented loader/terminal entries are rejected without mutation.
+  Init(sn,1,0,0,0,0);submodule_index=4;Seed(sn);
+  assert(!ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));assert(!memcmp(g_ram,sn->ram,0x20000));
+  submodule_index=0x24;Seed(sn);assert(!ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));assert(!memcmp(g_ram,sn->ram,0x20000));
+  printf("week=%u isolated=%u scenes=%u scene_frames=%u poses=12 pose_frames=%u calls=%u instructions=%llu\n",week,isolated,sequences,frames,cases-pose_start,cases,steps);
+  snes_free(sn);
+}
