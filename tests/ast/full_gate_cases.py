@@ -104,5 +104,8 @@ def execute_full(args,t,src,assets,out,hashes,report,capture,save_report,here,co
             check(f'smoke-{w}-{f}.csv',data)
     write_rows(out/'ast83-regression.csv',reg)
     report['counts']=dict(room_frames=len(rooms),exit_cases=len(routine),property_cases=len(prefix),traces=len(reg),map_cases=len(maps),collision_cases=sum(int(x['cases']) for x in collision),scroll_cases=len(scroll))
+    if args.suite=='full':
+        from track_a_gate import execute
+        report['counts'].update(execute(t,assets,out,capture,require_rows,write_rows))
     report['status']='PASS';save_report()
     print('selected tests passed',args.suite,len(rooms),len(routine),len(prefix),len(reg),len(maps),flush=True)

@@ -1,0 +1,120 @@
+"""Track A mandatory additional original world comparisons, shared by both gates."""
+from verification_integrity import read_csv, validate_room_identities
+from full_gate_cases import ROOM_PROPERTY_FIELDS
+
+PROBES = ["original_overworld_loading_reconcile_probe","original_overworld_transition_probe","original_overworld_scroll_transition_probe","original_overworld_entrance_probe","original_overworld_reentry_reconcile_probe"]
+WRAPPED = ('original_overworld_loading_reconcile_probe','original_overworld_reentry_reconcile_probe')
+COUNTS = dict(loading_frames=84,iris_frames=252,walkout_frames=224,movement_frames=2002,transition_cases=38432,entrance_lookups=34372,scroll_transition_cases=153228,screen_transition_frames=126,screen_transition_edges=7,entrance_activation_cases=95840,reentry_frames=378,dungeon_entrance_prefixes=14)
+REQUIRED_CASES = ({f'overworld-{kind}-w{w}' for kind in ('loading','transition','scroll-transition','entrance-activation') for w in range(1,5)}
+                  | {f'overworld-reentry-w{w}' for w in (1,2)})
+
+def execute(t,assets,out,capture,require_rows,write_rows):
+    load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[];scroll_transition=[];transition_frames=[];entrance_activation=[];reentry=[]
+    for w in range(1,5):
+        orig=t/f'original{w}.bs'
+        label=f'overworld-loading-w{w}'
+        r=capture(label,[str(t/'original_overworld_loading_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
+        prior=read_csv(r.stdout)
+        require_rows(prior,{1:4683,2:3920,3:3605,4:1515}[w],ROOM_PROPERTY_FIELDS,label)
+        validate_room_identities(prior,w)
+        assert all(x['native_x']==x['reference_x'] and x['native_y']==x['reference_y'] and x['ref_pc']=='808088' for x in prior)
+        keys='week identity stage steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam module submodule'.split()
+        chain=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
+        loaded=[x for x in chain if x['stage'].startswith('frame')]
+        walking=[x for x in chain if x['stage'] in ('iris','walkout')]
+        moving=[x for x in chain if x['stage']=='movement']
+        tf=[x for x in chain if x['stage'] in ('edge','transition')]
+        assert len(chain)==len(loaded)+len(walking)+len(moving)+len(tf)
+        require_rows(tf,133 if w==1 else 0,ROOM_PROPERTY_FIELDS,label)
+        if w==1:
+            assert [(int(x['week']),int(x['identity']),x['stage'],int(x['module']),int(x['submodule'])) for x in tf]==[(1,i,stage,9,n) for i in range(1,8) for stage,n in [('edge',1)]+[('transition',min(6,j+2)) for j in range(18)]]
+            assert all(int(x['steps'])>0 for x in tf)
+        transition_frames.extend(tf)
+        count={1:162,2:124,3:0,4:0}[w]
+        require_rows(moving,7*count,ROOM_PROPERTY_FIELDS,label)
+        assert [(int(x['week']),int(x['identity']),int(x['module']),int(x['submodule'])) for x in moving]==[(w,i,9,0) for i in range(1,8) for f in range(count)]
+        assert all(int(x['steps'])>0 for x in moving)
+        movement.extend(moving)
+        mk='week identity frame input applied prev_x prev_y x y prev_scroll_x prev_scroll_y scroll_x scroll_y stripe'.split()
+        mp=[dict(zip(mk,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_MOVE,')]
+        assert [(int(x['week']),int(x['identity']),int(x['frame'])) for x in mp]==[(w,i,f) for i in range(1,8) for f in range(count)]
+        assert all(int(x['stripe']) in (0,1) for x in mp)
+        for i in range(1,8):
+            rr=[x for x in mp if int(x['identity'])==i]
+            assert all((a['x'],a['y'],a['scroll_x'],a['scroll_y'])==(b['prev_x'],b['prev_y'],b['prev_scroll_x'],b['prev_scroll_y']) for a,b in zip(rr,rr[1:]))
+        movement_positions.extend(mp)
+        require_rows(walking,238 if w<=2 else 0,ROOM_PROPERTY_FIELDS,label)
+        if w<=2:
+            assert [(int(x['week']),int(x['identity']),x['stage']) for x in walking]==[(w,i,stage) for i in range(1,8) for stage in ['iris']*18+['walkout']*16]
+            for i in range(1,8):
+                rr=[x for x in walking if int(x['identity'])==i]
+                assert [(int(x['module']),int(x['submodule'])) for x in rr[17:]]==[(9,10)]*16+[(9,0)]
+                assert all(int(x['module'])==16 and int(x['submodule']) in (0,1) for x in rr[:17])
+            assert all(int(x['steps'])>0 for x in walking)
+        iris_walkout.extend(walking)
+        require_rows(loaded,21,ROOM_PROPERTY_FIELDS,label)
+        assert [(int(x['week']),int(x['identity']),x['stage'],int(x['module']),int(x['submodule'])) for x in loaded]==[(w,i,f'frame{f}',m,n) for i in range(1,8) for f,(m,n) in enumerate(((8,1),(8,2),(16,0)))],(label,'fixture sequence')
+        assert all(int(x['steps'])>0 for x in loaded)
+        load_frames.extend(loaded)
+        label=f'overworld-transition-w{w}'
+        r=capture(label,[str(t/'original_overworld_transition_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
+        tr=read_csv(r.stdout)
+        require_rows(tr,9608,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        assert all(int(x['week'])==w and int(x['steps'])>0 for x in tr)
+        expected=[(area,'edge',d*4+f) for area in range(64) for d in range(4) if not ((d==0 and area%8==7) or (d==1 and area%8==0) or (d==2 and area>=56) or (d==3 and area<8)) for f in range(4)]
+        expected += [(sc,'special',i*2+f) for i in range(4) for sc in range(65) for f in range(2)]
+        expected += [(k,'portal',f) for k in range(16) for f in range(128)]
+        expected += [(mode,'rain',f*8+e*4+phase) for mode in range(3) for f in range(256) for e in range(2) for phase in range(4)]
+        assert [(int(x['screen']),x['stage'],int(x['fixture'])) for x in tr]==expected
+        transitions.extend(tr)
+        el=[dict(zip(('week','stage','cases','steps'),x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('ENTRANCE,')]
+        assert [(int(x['week']),x['stage'],int(x['cases'])) for x in el]==[(w,'tiles',1024),(w,'positions',7569)]
+        assert all(int(x['steps'])>0 for x in el)
+        entrance_lookups.extend(el)
+        label=f'overworld-scroll-transition-w{w}'
+        r=capture(label,[str(t/'original_overworld_scroll_transition_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
+        st=read_csv(r.stdout)
+        expected_scroll_transition={'rebuild':784,'initial':784,'initial_upload':784,'aux':128,'aux_upload0':128,'aux_finish':128,'aux_upload1':128,'map_gfx':98,'map_gfx_upload':98,'reload':768,'camera':14336,'scroll_rebuild':182,'scroll_initial':182,'scroll_initial_upload':182,'scroll_start':182,'scroll_start_upload':91,'scroll_run':5824,'scroll_run_upload':2912,'scroll_ease':1554,'scroll_ease_upload':758,'start':768,'ease':6528,'finalize':980}
+        require_rows(st,38307,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        assert {stage:sum(x['stage']==stage for x in st) for stage in expected_scroll_transition}==expected_scroll_transition
+        assert len({(x['screen'],x['stage'],x['fixture']) for x in st})==len(st)
+        assert all(int(x['week'])==w and int(x['steps'])>0 for x in st)
+        scroll_transition.extend(st)
+        label=f'overworld-entrance-activation-w{w}'
+        r=capture(label,[str(t/'original_overworld_entrance_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=120)
+        ea=read_csv(r.stdout)
+        expected_ea={'activate':22272,'terrain':300,'terrain_entrance':300,'door':96,'door_upload':32,'animation':816,'animation_upload':144}
+        require_rows(ea,23960,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        assert {stage:sum(x['stage']==stage for x in ea) for stage in expected_ea}==expected_ea
+        assert len({(x['screen'],x['stage'],x['fixture']) for x in ea})==len(ea)
+        assert all(int(x['week'])==w and int(x['steps'])>0 for x in ea)
+        assert f'TERRAIN_ACTIVATIONS,{w},'+str({1:60,2:70,3:74,4:75}[w]) in r.stderr.splitlines()
+        entrance_activation.extend(ea)
+        if w<=2:
+            label=f'overworld-reentry-w{w}'
+            r=capture(label,[str(t/'original_overworld_reentry_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
+            assert read_csv(r.stdout)==prior
+            rc=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
+            rn=16 if w==1 else 2
+            rs={**{f'reentry{j}':(9,0) if j<rn-1 else (15,0) for j in range(rn)},**{f'close{j}':(15,1) if j<17 else (6,0) for j in range(18)},'dungeon_entrance':(6,0)}
+            rr=[x for x in rc if x['stage'] in rs]
+            assert [x for x in rc if x['stage'] not in rs]==[x for x in chain if x['stage'] in ('frame0','frame1','frame2','iris','walkout')]
+            require_rows(rr,7*len(rs),ROOM_PROPERTY_FIELDS,label)
+            assert [(int(x['identity']),x['stage']) for x in rr]==[(i,stage) for i in range(1,8) for stage in rs]
+            assert all(int(x['week'])==w and int(x['steps'])>0 and (int(x['module']),int(x['submodule']))==rs[x['stage']] for x in rr)
+            reentry.extend(rr)
+    write_rows(out/'original-overworld-loading-comparison.csv',load_frames)
+    write_rows(out/'original-overworld-iris-walkout-comparison.csv',iris_walkout)
+    assert sum((x['prev_x'],x['prev_y'])!=(x['x'],x['y']) for x in movement_positions)==1729
+    assert sum(int(x['stripe']) for x in movement_positions)==77
+    write_rows(out/'original-overworld-movement-comparison.csv',movement)
+    write_rows(out/'original-overworld-movement-positions.csv',movement_positions)
+    write_rows(out/'original-overworld-transition-comparison.csv',transitions)
+    write_rows(out/'original-overworld-entrance-lookups.csv',entrance_lookups)
+    write_rows(out/'original-overworld-scroll-transition-comparison.csv',scroll_transition)
+    write_rows(out/'original-overworld-screen-transition-frames.csv',transition_frames)
+    write_rows(out/'original-overworld-entrance-activation.csv',entrance_activation)
+    write_rows(out/'original-overworld-reentry-frames.csv',reentry)
+    actual=dict(loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups),scroll_transition_cases=len(scroll_transition),screen_transition_frames=sum(x['stage']=='transition' for x in transition_frames),screen_transition_edges=sum(x['stage']=='edge' for x in transition_frames),entrance_activation_cases=len(entrance_activation),reentry_frames=sum(x['stage']!='dungeon_entrance' for x in reentry),dungeon_entrance_prefixes=sum(x['stage']=='dungeon_entrance' for x in reentry))
+    assert actual==COUNTS
+    return actual

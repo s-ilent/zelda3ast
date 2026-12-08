@@ -1530,6 +1530,8 @@ void SpriteDraw_SingleLarge(int k) {  // 86dc10
   PrepOamCoordsRet info;
   if (Sprite_PrepOamCoordOrDoubleRet(k, &info))
     return;
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c)
+    Die("AST visible mirror portal draw not ported");
   Sprite_PrepAndDrawSingleLargeNoPrep(k, &info);
 }
 
@@ -1867,6 +1869,9 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   bool out_of_bounds = false;
   R0 = x;
   R2 = y - sprite_z[k];
+  // Original $86:D560 branches on X before loading Z into DP $04.
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c && (uint16)(x + 0x40) >= 0x170)
+    R2 = y - WORD(g_ram[4]);
   ret->flags = sprite_oam_flags[k] ^ sprite_obj_prio[k];
   ret->r4 = 0;
   int xt = (enhanced_features0 & kFeatures0_ExtendScreen64) ? 0x40 : 0;
@@ -3836,10 +3841,19 @@ void Sprite_Overworld_ProximityMotivatedLoad(uint16 x, uint16 y) {  // 89c6f5
 }
 
 void Overworld_LoadProximaSpriteIfAlive(uint16 blk) {  // 89c739
+  // Original $89:C92D builds the long pointer at $05-07.
+  if (ZeldaAstOriginalCampaign() && ZeldaGetMainModule() == 9) {
+    WORD(g_ram[5]) = 0xdf80 + blk;
+    g_ram[7] = 0x7f;
+  }
   uint8 *p5 = sprite_where_in_overworld + blk;
   uint8 sprite_to_spawn = *p5;
   if (!sprite_to_spawn)
     return;
+  if (ZeldaAstOriginalCampaign() && ZeldaGetMainModule() == 9) {
+    WORD(g_ram[2]) = 0xef80 + (blk >> 3);
+    g_ram[4] = 0x7f;
+  }
 
   uint8 loadedmask = (0x80 >> (blk & 7));
   uint8 *loadedp = &overworld_sprite_was_loaded[blk >> 3];

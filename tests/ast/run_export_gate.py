@@ -17,14 +17,20 @@ import tempfile
 import time
 import zipfile
 
+# The export allowlist must be known before importing authenticated modules.
+A_PROBES = ('original_overworld_loading_reconcile_probe', 'original_overworld_transition_probe',
+            'original_overworld_scroll_transition_probe', 'original_overworld_entrance_probe',
+            'original_overworld_reentry_reconcile_probe')
+A_WRAPPED = ('original_overworld_loading_reconcile_probe', 'original_overworld_reentry_reconcile_probe')
+
 SOURCE_DIRS = ('assets', 'other', 'snes', 'src', 'third_party')
 PROBES = ('original_overworld_properties_probe', 'original_overworld_exit_probe',
           'original_overworld_map_probe', 'original_overworld_collision_probe',
-          'original_overworld_scroll_probe', 'compare_probe')
+          'original_overworld_scroll_probe', 'compare_probe') + A_PROBES
 TEST_FILES = frozenset(name + '.c' for name in PROBES) | frozenset((
     'input-hashes.json', 'ast81-regression.csv', 'run_export_gate.py',
     'full_gate_cases.py', 'matching_control.py', 'pristine_control.py',
-    'verification_integrity.py'))
+    'verification_integrity.py', 'track_a_gate.py'))
 
 
 def require(ok, message):
@@ -159,6 +165,8 @@ def main():
             copy_verified(source, src, here, json.loads(manifest_data), report)
             # Import only from the fresh, authenticated copy (no stale bytecode).
             sys.path.insert(0, str(here))
+            from track_a_gate import PROBES as AUTH_A_PROBES, WRAPPED as AUTH_A_WRAPPED
+            require(tuple(AUTH_A_PROBES) == A_PROBES and AUTH_A_WRAPPED == A_WRAPPED, 'Track A probe contract differs')
             from full_gate_cases import execute_full
             from matching_control import instrument, prepare_legacy_probe
             from pristine_control import export_upstream, install_headless_loader, extract_assets
@@ -208,7 +216,7 @@ def main():
                 run(flags + ['-DBASELINE', str(legacy)] + base_objs + ['-Wl,--gc-sections', '-lm', '-o', str(t / 'pristine_compare_probe')], cwd=base)
             selected = PROBES if args.suite == 'full' else ('original_overworld_exit_probe', 'original_overworld_collision_probe', 'compare_probe')
             for name in selected:
-                flags = ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe', 'original_overworld_exit_probe') else []
+                flags = ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe', 'original_overworld_exit_probe') + A_WRAPPED else []
                 run(common + [str(legacy if name == 'compare_probe' else here / (name + '.c'))] + objs + ['-Wl,--gc-sections', '-lm'] + flags + ['-o', str(t / name)], cwd=src)
             report['build_and_setup_seconds'] = round(time.monotonic() - started, 3)
             save_report()

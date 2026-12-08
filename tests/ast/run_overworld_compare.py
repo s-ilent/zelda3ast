@@ -5,6 +5,7 @@ No source ROMs or generated assets are included in this checkpoint.
 import argparse, csv, hashlib, os, shutil, subprocess, sys, tempfile, time, zipfile
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from track_a_gate import PROBES as A_PROBES, WRAPPED as A_WRAPPED
 from probe_registry import REGISTRY, validate, PREFIX_MARKERS, validate_prefix
 from reference_control import execute as execute_reference
 from lifetime_audit import prepare as prepare_lifetime, parse as parse_lifetime, summarize as summarize_lifetime, validate_discard_code
@@ -214,7 +215,7 @@ with tempfile.TemporaryDirectory() as tmp:
         results=execute_matching(t/'matching-candidate',t/'matching-upstream',src,base,assets,base_assets,chapters,args.matching_frames,args.chapter or list(range(1,14)),report,capture,save_report)
         report['counts']=dict(chapters=len(results),matched_frames=sum(r['frames'] for r in results),complete_chapters=sum(r['complete'] for r in results))
         report['status']='PASS';save_report();sys.exit(0)
-    names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','compare_probe'),
+    names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','compare_probe')+tuple(A_PROBES),
            'base':('original_overworld_exit_probe','original_overworld_collision_probe','compare_probe'),
            'restored-controls':('compare_probe',),
            'restored-matching':('restored_matching_probe',),
@@ -225,7 +226,7 @@ with tempfile.TemporaryDirectory() as tmp:
            'replay':(scenario.probe,)}
     selected=names[args.suite] if args.suite in names else tuple(p.name for p in registered)
     for name in selected:
-        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else ['-I'+str(here),str(replay_probe)] if args.suite=='replay' else [str(legacy_probe if name=='compare_probe' else here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(list(scenario.link_flags) if args.suite=='replay' else REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else ['-Wl,--wrap=zelda_apu_write'] if name=='restored_presentation_probe' else ['-Wl,--wrap=cpu_runOpcode'] if name=='restored_title_pages_probe' else [])+['-o',str(t/name)],cwd=src)
+        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else ['-I'+str(here),str(replay_probe)] if args.suite=='replay' else [str(legacy_probe if name=='compare_probe' else here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(list(scenario.link_flags) if args.suite=='replay' else REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe')+A_WRAPPED else ['-Wl,--wrap=zelda_apu_write'] if name=='restored_presentation_probe' else ['-Wl,--wrap=cpu_runOpcode'] if name=='restored_title_pages_probe' else [])+['-o',str(t/name)],cwd=src)
     print('compiled',len(selected),'selected probes',flush=True)
     report['build_and_setup_seconds']=round(time.monotonic()-started,3)
     save_report()

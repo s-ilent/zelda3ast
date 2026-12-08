@@ -38,6 +38,7 @@ void TileDetect_Movement_Y(uint16 direction) {  // 87cdcb
   uint16 x0 = ((link_x_coord + kDetectTiles_tab1[direction]) & tilemap_location_calc_mask) >> 3;
   uint16 x1 = ((link_x_coord + kDetectTiles_tab2[direction]) & tilemap_location_calc_mask) >> 3;
   uint16 x2 = ((link_x_coord + kDetectTiles_tab3[direction]) & tilemap_location_calc_mask) >> 3;
+  if (ZeldaAstOriginalCampaign() && !player_is_indoors) WORD(g_ram[4]) = x1;
   scratch_1 = x2;
   TileDetection_Execute(x0, y, 1);
   TileDetection_Execute(x1, y, 2);
@@ -55,6 +56,7 @@ void TileDetect_Movement_X(uint16 direction) {  // 87ce2a
   uint16 y1 = tiledetect_which_y_pos[0] & tilemap_location_calc_mask;
   tiledetect_which_y_pos[1] = link_y_coord + kDetectTiles_tab3[direction];
   uint16 y2 = tiledetect_which_y_pos[1] & tilemap_location_calc_mask;
+  if (ZeldaAstOriginalCampaign() && !player_is_indoors) WORD(g_ram[4]) = y1;
   TileDetection_Execute(x, y0, 1);
   TileDetection_Execute(x, y1, 2);
   TileDetection_Execute(x, y2, 4);
@@ -68,6 +70,7 @@ void TileDetect_Movement_VerticalSlopes(uint16_t direction) {  // 87ce85
   uint16 y = (link_y_coord + kDetectTiles_tab4[direction]) & tilemap_location_calc_mask;
   uint16 x0 = ((link_x_coord + kDetectTiles_tab5[direction]) & tilemap_location_calc_mask) >> 3;
   uint16 x1 = ((link_x_coord + kDetectTiles_tab6[direction]) & tilemap_location_calc_mask) >> 3;
+  if (ZeldaAstOriginalCampaign() && !player_is_indoors) WORD(g_ram[4]) = x1;
   TileDetection_Execute(x0, y, 1);
   TileDetection_Execute(x1, y, 2);
 }
@@ -80,6 +83,7 @@ void TileDetect_Movement_HorizontalSlopes(uint16_t direction) {  // 87cec9
   uint16 x = ((link_x_coord + kDetectTiles_tab4[direction]) & tilemap_location_calc_mask) >> 3;
   uint16 y0 = ((link_y_coord + kDetectTiles_tab5[direction]) & tilemap_location_calc_mask);
   uint16 y1 = ((link_y_coord + kDetectTiles_tab6[direction]) & tilemap_location_calc_mask);
+  if (ZeldaAstOriginalCampaign() && !player_is_indoors) WORD(g_ram[4]) = y1;
   TileDetection_Execute(x, y0, 1);
   TileDetection_Execute(x, y1, 2);
 }
@@ -94,6 +98,7 @@ void Player_TileDetectNearby() {  // 87cf12
   uint16 y0 = ((link_y_coord + kDetectTiles_tab1[2]) & tilemap_location_calc_mask);
   uint16 y1 = ((link_y_coord + kDetectTiles_tab3[2]) & tilemap_location_calc_mask);
 
+  if (ZeldaAstOriginalCampaign() && !player_is_indoors) WORD(g_ram[4]) = x1;
   scratch_1 = y0;
 
   TileDetection_Execute(x0, y0, 8);

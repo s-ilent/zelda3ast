@@ -22,6 +22,9 @@ REQUIRED_CASES = (
     | {'us-native.raw', 'us-diff.raw'}
     | {f'restored-w{w}-{fixture}' for w in range(1, 5) for fixture in ('cold', 'carry')}
 )
+from track_a_gate import COUNTS as A_COUNTS, REQUIRED_CASES as A_CASES
+COUNTS.update(A_COUNTS)
+REQUIRED_CASES |= A_CASES
 ROM_KEYS = {'us'} | {f'{kind}_w{w}' for kind in ('original', 'supplement', 'restored') for w in range(1, 5)}
 
 
