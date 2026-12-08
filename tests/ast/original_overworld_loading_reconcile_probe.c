@@ -296,6 +296,32 @@ int main(int argc, char **argv) {
       }
       assert(ZeldaGetMainModule()==9 && !submodule_index);
     }
+    if (extended && week==3) {
+      for(unsigned f=0;f<116;f++) {
+        assert(f<18?ZeldaGetMainModule()==16:ZeldaGetMainModule()==9 && submodule_index==(f<34?10:0));
+        unsigned lf=f+3;
+        uint16 input=f<34?0:f<54?0x0020:f<74?0x0080:f<94?0x0010:f<114?0x0040:0;
+        uint16 prevx=link_x_coord,prevy=link_y_coord,prevsx=BG2HOFS_copy2,prevsy=BG2VOFS_copy2;
+        uint8 applied=joypad1H_last&15;
+      c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      uint16 reversed=0;for(int b=0;b<12;b++)if(input&(1<<b))reversed|=1<<(15-b);
+      sn->portAutoRead[0]=reversed; unsigned fs=0;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      uint8 stripe=ref_ram[0x17]==3;
+      c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+      ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      ZeldaRunFrameInternal(input,1);
+        if(!CheckOpening(sn,minsp,week,id,f<18?"iris3":f<34?"walk3":"movement3",fs))return 1;
+        if(f>=34) fprintf(stderr,"OW_MOVE,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+          week,id,f-34,input,applied,prevx,prevy,link_x_coord,link_y_coord,prevsx,prevsy,BG2HOFS_copy2,BG2VOFS_copy2,stripe);
+      }
+      assert(ZeldaGetMainModule()==9 && !submodule_index);
+    }
 #endif
     if (week <= 2) {
       for (unsigned f=0;f<34;f++) {

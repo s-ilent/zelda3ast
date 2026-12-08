@@ -697,6 +697,43 @@ static void AstAncilla45_OpeningAnnouncement(int k) {
   }
 }
 
+// Original $88:CF97: scripted burst advances its own timer, then renders
+// the ROM-selected packed group using the shared OAM region allocator.
+static void AstAncilla48_EndingBurst(int k) {
+  if(ancilla_aux_timer[k]) ancilla_aux_timer[k]--;
+  if(!ancilla_aux_timer[k]) {
+    unsigned phase=++ancilla_item_to_link[k];
+    ancilla_aux_timer[k]=phase<0x30?4:3;
+    if(phase==0x31)link_x_coord=0xf0;
+    if(phase==0x34){ancilla_type[k]=0;return;}
+  }
+  unsigned n;
+  const uint16 (*records)[3]=Sprite_AstEndingBurst(ancilla_item_to_link[k],&n);
+  if(!records)abort();
+  WORD(g_ram[0x1e62])=Ancilla_GetX(k);
+  WORD(g_ram[0x1e64])=Ancilla_GetY(k)-BG2VOFS_copy2;
+  Oam_AllocateFromRegionC(0x20);
+  OamEnt *oam=GetOamCurPtr();
+  for(unsigned i=0;i<n;i++) {
+    uint16 x=WORD(g_ram[0x1e62])+records[i][0], y=WORD(g_ram[0x1e64])+records[i][1];
+    uint16 v=records[i][2];
+    Ancilla_SetOam(oam+i,x,y,v,v>>8,2);
+  }
+}
+
+// Original $88:D04B: sword glint continues ticking during ending modules.
+static void AstAncilla49_EndingSwordSparkle(int k) {
+  if (ancilla_aux_timer[k]) ancilla_aux_timer[k]--;
+  if (!ancilla_aux_timer[k]) {
+    ancilla_aux_timer[k]=5;
+    ancilla_item_to_link[k]=(ancilla_item_to_link[k]+1)&3;
+    if (!ancilla_item_to_link[k]) ancilla_type[k]=0;
+  }
+  WORD(g_ram[0x1e64])=Ancilla_GetY(k);
+  uint16 v=Sprite_AstEndingSwordEffectOam(ancilla_item_to_link[k]&3);
+  Ancilla_SetOam(GetOamCurPtr(),Ancilla_GetX(k),Ancilla_GetY(k)-BG2VOFS_copy2,v,v>>8,0);
+}
+
 void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
   if (k < 6) {
     ancilla_oam_idx[k] = Ancilla_AllocateOamFromRegion_A_or_D_or_F(k, ancilla_numspr[k]);
@@ -707,6 +744,8 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
 
   if (ZeldaAstOriginalCampaign()) {
     if (type == 0x45) { AstAncilla45_OpeningAnnouncement(k); return; }
+    if (type == 0x48) { AstAncilla48_EndingBurst(k); return; }
+    if (type == 0x49) { AstAncilla49_EndingSwordSparkle(k); return; }
     if (player_is_indoors && ZeldaGetMainModule() == 7) {
       switch (type) {
       case 5: case 6: case 7: case 9: case 10: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
@@ -6937,6 +6976,21 @@ void Ancilla_AstEndingEffect(uint8 numspr) {
   g_ram[0xc5e + k] = 0;
   g_ram[0xc04+k] = g_ram[0xbfa+k] = 0x68;
   g_ram[0xc18+k] = g_ram[0xc0e + k] = 0;
+}
+
+// Original $89:925F: allocate the ending sword effect, not an item receipt.
+void Ancilla_AstEndingSwordSparkle(uint8 numspr, const uint8 *positions) {
+  if (frame_counter & 7) return;
+  int k = Ancilla_AllocInit(0x49, 1);
+  if (k < 0) return;
+  Ancilla_InitAllocatedSlot(k, 0x49, numspr);
+  g_ram[0x0e] = numspr;
+  ancilla_aux_timer[k] = 5;
+  ancilla_item_to_link[k] = 0;
+  bool carry = false;
+  unsigned n = Sprite_AstRandom(&carry) & 3;
+  ancilla_x_lo[k] = positions[n]; ancilla_y_lo[k] = positions[n+4];
+  ancilla_x_hi[k] = ancilla_y_hi[k] = 0;
 }
 
 bool AncillaAdd_CheckForPresence(uint8 a) {  // 899d20
