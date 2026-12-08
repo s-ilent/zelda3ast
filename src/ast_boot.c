@@ -58,13 +58,23 @@ AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_s
 AstBootResult ZeldaAstContinueOriginalBoot(AstBootModem modem) {
   if (boot_phase != kAstBootNeedsBsxDetection || !ZeldaAstOriginalCampaign())
     return kAstBootInvalidPhase;
-  if (modem != kAstBootModemIdle && modem != kAstBootModemUnavailable)
+  if (modem != kAstBootModemIdle && modem != kAstBootModemUnavailable &&
+      modem != kAstBootModemOffline)
     return kAstBootInvalidInput;
 
   // $80:8B6F–8BA0 checks modem readback, not the availability of a packet.
   // The host supplies that capability rather than emulating memory-mapped I/O.
-  g_ram[0x1ffec] = modem == kAstBootModemUnavailable;
-  if (!g_ram[0x1ffec]) {
+  // The restoration supplies these missing external service inputs at
+  // reset (A0:8000 and 80:8041/F9C0). The original gameplay/save code
+  // remains authoritative; this does not execute a restored ROM.
+  g_ram[0x1ffec] = modem != kAstBootModemIdle;
+  if (modem == kAstBootModemOffline) {
+    if (!platform_spc_ready) ZeldaAstBootInitializePlatformSpc();
+    WORD(g_ram[0x1fffa]) = 0x0e1a;
+    g_ram[0x1fff9] = boot_week;
+    g_ram[0x1ffff] = 6;
+    WORD(g_ram[0x1fff2]) = 0x5555;
+  } else if (!g_ram[0x1ffec]) {
     // $80:F80C clock request initializes the timeout before the first poll.
     WORD(g_ram[0x1fffa]) = 0x0e1a;
   } else {

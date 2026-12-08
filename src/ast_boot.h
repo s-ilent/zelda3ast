@@ -41,6 +41,8 @@ AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_s
 typedef enum AstBootModem {
   kAstBootModemIdle,
   kAstBootModemUnavailable,
+  // Fan restoration offline clock/service policy, not original BS-X hardware.
+  kAstBootModemOffline,
 } AstBootModem;
 // Continue exactly once after a successful Begin; do not dispatch frames yet.
 AstBootResult ZeldaAstContinueOriginalBoot(AstBootModem modem);

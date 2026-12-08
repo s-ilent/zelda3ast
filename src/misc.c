@@ -367,16 +367,11 @@ void Module_MainRouting() {  // 8080b5
     Module0F_SpotlightClose();
     return;
   }
-  // Original observed opening conversation messages only; other dialogue stays guarded.
+  // Original normal dialogue uses the shared interface and text renderer.
+  // Guard the implemented operation/state, not a room or message identity.
+  // The renderer and actor dispatch reject unsupported commands/mechanics.
   if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors &&
-      (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&
       !g_ram[0xf3ce] &&
-      ((player_sleep_in_bed_state == 4 && (dialogue_message_index == 17 || dialogue_message_index == 129 || dialogue_message_index == 242)) ||
-       (flag_is_link_immobilized && link_pose_for_item == 2 && dialogue_message_index == 0x41) ||
-       (link_player_handler_state == kPlayerState_Ground &&
-        ((dungeon_room_index == 0x61 && dialogue_message_index == 0xa9) ||
-         (dungeon_room_index == 0x4e && (dialogue_message_index == 0x82 || dialogue_message_index == 0x84)) ||
-         (dungeon_room_index == 0x60 && (dialogue_message_index == 0xf3 || dialogue_message_index == 0xf4))))) &&
       (messaging_module == 0 || (messaging_module == 1 && text_render_state <= 4))) {
     Module0E_Interface();
     return;
