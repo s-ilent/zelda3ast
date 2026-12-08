@@ -64,6 +64,12 @@ void ZeldaAstPrepareSavePresentation(void);
 // Returns false at the next unsupported presentation or wrong profile.
 bool ZeldaAstStepRestoredLogo(void);
 bool ZeldaAstStepRestoredTitleGraphics(void);
+// Bounded title-page graphics/input. The two AfterAudio calls require
+// actual completion of the shared bank transfer; no SPC emulation here.
+// The third title page and subsequent intro resumption are still guarded.
+bool ZeldaAstBeginRestoredTitleRevealAfterAudio(void);
+bool ZeldaAstStepRestoredTitlePoll(uint16 inputs);
+bool ZeldaAstFinishRestoredTitleReloadAfterAudio(void);
 // Bounded save-screen fade: music command and 0..15 brightness.
 bool ZeldaAstStepRestoredSaveFade(void);
 bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week);

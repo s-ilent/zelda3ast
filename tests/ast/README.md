@@ -839,3 +839,60 @@ save-fade fixture still uses the previously documented reference-only
 preparation. Ordinary host scheduling and original reset integration
 remain outstanding. The presentation suite is optional and the three-stage
 release gate is unchanged.
+
+## First two interactive restoration title pages (E15)
+
+```sh
+python3 tests/ast/run_overworld_compare.py <private-corpus> <private-results> --suite restored-title-pages --jobs 4
+```
+
+The first two Mode 3 title pages ($C1:F000 and $C3:F000) share
+native graphics setup, map/palette and 32 KiB upload, a further
+24 KiB upload at the live VRAM pointer, reveal 1..15, up to 48
+controller polls, fade 15..1, and skip/timeout progression. The
+original mask $F0F0 maps to $0F0F in ZeldaRunFrame's input bitfield.
+Directions do not skip; an accepted button on poll 48 takes
+precedence over timeout. Native code owns the two-byte skip flag at
+$7F:FFF0 and clears it after the common bank reload. ROM-derived
+graphics are extracted only from the selected restoration ROM.
+A second timeout is an unsupported third-page boundary. No host
+scheduler or additional pages are implemented here.
+
+The probe starts from the same explicit intro fixture as E14 and
+executes the native first logo before both pages, with no further
+state attachment. It observes real reference opcode entries using
+the existing CPU/reference frame loop. Each fixture uses independent
+host input, checking the reference auto-read bits. The 16 policies
+per episode cover early skip, timeout then skip, held direction,
+last-poll skip, and each individual controller bit. At 7,544 title
+checkpoints (88 pages, 1,464 polls) it compares VRAM, CGRAM, OAM,
+SRAM, tested PPU fields and the native skip flag. Native WRAM outside
+that flag is unchanged; raw WRAM differences (10..17) are reported,
+not normalized or asserted equal. The probe stops at $A8:8690 before
+executing the next intro opcode.
+
+**Audio boundary:** the two SPC transfers execute on the reference
+side only. The native AfterAudio APIs require a caller to complete
+the common SPC transfer; the test invokes them at explicit reference
+completion boundaries solely to compare graphics and input semantics.
+There are 128 such reference-only checkpoints. Native audio commands,
+transfer timing and associated WRAM changes are not implemented or
+verified. This is not a continuous fully matched native startup, nor
+physical display timing or additional matched gameplay frames. Normal
+host dispatch must still stop rather than silently skip these boundaries.
+Reuse Track C's common audio bank implementation.
+
+The integrated probe passed all 64 cases, and its Python execute
+and ordered checkpoint validator passed a fresh repeat, with eight
+new ROM-free unit tests. A native-only widened input mask ($0F0F to
+$0FFF) was rejected by actual flag comparison on the first direction
+poll. The recovered AST83 mandatory underlying gate (with E11 strict
+ALTTP callback instrumentation) passed all 13,723 frames, 1,296 exits,
+28 prefixes and ten regression traces; the four CSVs equal E14
+byte-for-byte. The local E14 engine was reconstructed from the
+pinned upstream and AST83 patch archive, then the five E14 source
+blobs were recovered and checked against Git. The current complete
+release wrapper and its fresh pristine/chapter controls were not
+rerun in E15; the newly registered common CLI entry point has not
+been executed end-to-end. Re-run those on the actual combined
+checkout before integration.
