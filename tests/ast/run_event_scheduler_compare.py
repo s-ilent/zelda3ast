@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus / 'AST-PC-Corp
     t = Path(tmp)
     exe = t / 'event_probe'
     subprocess.run(['cc', '-O2', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src',
-                    'tests/ast/original_event_scheduler_probe.c', 'snes/cpu.c', 'src/ast_broadcast.c', 'src/sprite.c', 'src/sprite_main.c',
+                    'tests/ast/original_event_scheduler_probe.c', 'snes/cpu.c', 'src/ast_broadcast.c', 'src/sprite.c', 'src/sprite_main.c', 'src/ancilla.c', 'src/player.c', 'src/misc.c', 'src/assets.c',
                     '-Wl,--gc-sections', '-o', str(exe)], cwd=root, check=True)
     for w in range(1, 5):
         rom = z.read(next(n for n in z.namelist() if f'Dai-{w}-wa' in n and n.endswith('.bs')))

@@ -29,6 +29,7 @@ bool AstBroadcast_UpdateEvents(uint8_t *ram, AstEventHandler *handler, void *con
 // The host must separately authenticate the ROM revision.
 typedef struct AstEventTables {
   uint16_t stage[4], weather_start[2], weather_end[2];
+  uint8_t bombos[256];
 } AstEventTables;
 bool AstBroadcast_ExtractEventTables(const uint8_t *rom, size_t size, AstEventTables *out);
 // Verified original shared handlers, health, weather and stage. Context is an
