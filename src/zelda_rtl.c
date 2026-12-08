@@ -1,4 +1,5 @@
 #include "zelda_rtl.h"
+#include "ast_broadcast.h"
 #include "messaging.h"
 #include "dungeon.h"
 #include "variables.h"
@@ -16,6 +17,7 @@
 #include "load_gfx.h"
 #include "hud.h"
 #include "overworld.h"
+#include "player.h"
 ZeldaEnv g_zenv;
 uint8 g_ram[131072];
 
@@ -407,7 +409,7 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   ast_campaign.week = week;
   ast_campaign.save_debug = AstCampaignRead16(rom + AstCampaignRomOffset(0x9f800e)) != 0;
   if (!ZeldaConfigureAstItemGraphics(rom, size) || !ZeldaConfigureAstInitialState(rom, size, week)) return false;
-  if (original && (!ZeldaConfigureAstDialogue(rom, size) || !ZeldaConfigureAstAvatarGraphics(rom, size) || !ZeldaConfigureAstTilesets(rom, size) || !ZeldaConfigureAstWorldLoad(rom, size) || !ZeldaConfigureAstHud(rom, size, week) || !ZeldaConfigureAstDungeonRooms(rom, size) || !ZeldaConfigureAstOverworldExits(rom, size))) return false;
+  if (original && (!ZeldaConfigureAstPlayerMagic(rom, size, week) || !ZeldaConfigureAstDialogue(rom, size) || !ZeldaConfigureAstAvatarGraphics(rom, size) || !ZeldaConfigureAstTilesets(rom, size) || !ZeldaConfigureAstWorldLoad(rom, size) || !ZeldaConfigureAstHud(rom, size, week) || !ZeldaConfigureAstDungeonRooms(rom, size) || !ZeldaConfigureAstOverworldExits(rom, size))) return false;
   ast_campaign.configured = true;
   return true;
 }
@@ -765,6 +767,11 @@ static void AstCampaignPreFrame(void) {
 }
 
 void ZeldaAstClockTick(void) {
+  if (ast_campaign.original) {
+    // No host broadcast transport yet. Preserve the original poll tail.
+    AstBroadcast_PollClock(g_ram, NULL);
+    return;
+  }
   // Restored standalone reference reports no broadcast packet. This is
   // the ordinary countdown tail of $80:F836 and $B8:8180, not BS-X I/O.
   uint16 ticks = AstCampaignGet(0x1fffa) - 1;
