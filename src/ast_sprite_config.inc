@@ -11,6 +11,12 @@ static struct {
   uint16 ending_zelda_x[3], ending_zelda_y[3];
   uint8 ending_zelda_direction[4];
   uint8 witch_stir[128], witch_body[24], witch_face[16];
+  uint8 barrier_x[62], barrier_y[62], barrier_size[62];
+  uint16 ending_effect_x[8], ending_effect_y[8];
+  uint8 ending_sparkle_offset[8], ending_sword_draw[12], ending_sword_sparkle[8], ending_sword_pflags;
+  uint16 ending_sword_effect_oam[4];
+  uint8 ending_burst_count[0x34];
+  uint16 ending_burst_draw[0x34][8][3];
 } ast_sprites;
 static unsigned AstRead16(const uint8 *p) { return p[0] | p[1] << 8; }
 static unsigned AstRead24(const uint8 *p) { return AstRead16(p) | p[2] << 16; }
@@ -159,6 +165,77 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
     const uint8 *op = rom + AstRomOffset(0x86cac8);
     if (op[0] != 0xbd || AstRead16(op+1) != 0xca5f || op[3] != 0x91 || op[4] != 0x90) return false;
     memcpy(ast_sprites.buzzblob_chars, rom + AstRomOffset(0x86ca5f), sizeof(ast_sprites.buzzblob_chars));
+    // The original non-damaging contact path at $86:E37D calls a relocated
+    // box decoder; its offsets use (flags4 & 31) - 1, not ALTTP's index.
+    const uint8 *contact = rom + AstRomOffset(0x86e391);
+    unsigned hitbox = AstRead24(contact + 1);
+    if (contact[0] != 0x22 || hitbox >> 16 != 0x9f || (hitbox & 0xffff) < 0x8000 ||
+        (hitbox & 0xffff) > 0xffb9) return false;
+    const uint8 *box = rom + AstRomOffset(hitbox);
+    if (memcmp(box, "\x8b\x4b\xab\xbd\x70\x0f\x30\x3f\x5a\xbd\x60\x0f\x29\x1f\x3a\x0a\xa8\xbd\x10\x0d\x18\x79", 22) ||
+        box[38] != 0x79 || box[61] != 0xb9) return false;
+    unsigned hx = AstRead16(box + 22), hy = AstRead16(box + 39), hs = AstRead16(box + 62);
+    if (hx < 0x8000 || hx > 0xffc2 || hy < 0x8000 || hy > 0xffc2 || hs < 0x8000 || hs > 0xffc2) return false;
+    memcpy(ast_sprites.barrier_x, rom + AstRomOffset(0x9f0000 | hx), 62);
+    memcpy(ast_sprites.barrier_y, rom + AstRomOffset(0x9f0000 | hy), 62);
+    memcpy(ast_sprites.barrier_size, rom + AstRomOffset(0x9f0000 | hs), 62);
+    // Relocated original effect route operands, two four-point routes.
+    static const unsigned effect_move[] = {0x9fe474,0x9fea36,0x9ff166,0x9fec1a};
+    const uint8 *move = rom + AstRomOffset(effect_move[week-1]);
+    if (memcmp(move,"\xbd\x80\x0e\x18\x7d\x90\x0d\x0a\x0a\xa8\xc2\x20\xb9",13) || memcmp(move+15,"\x8d\x62\x1e\xb9",4)) return false;
+    unsigned ex=AstRead16(move+13), ey=AstRead16(move+19);
+    if(ex<0x8000||ex>0xffe0||ey!=ex+2) return false;
+    for(unsigned i=0;i<8;i++) {
+      ast_sprites.ending_effect_x[i]=AstRead16(rom+AstRomOffset(0x9f0000|ex)+4*i);
+      ast_sprites.ending_effect_y[i]=AstRead16(rom+AstRomOffset(0x9f0000|ey)+4*i);
+    }
+    const uint8 *spark=rom+AstRomOffset(0x858087);
+    if (memcmp(spark,"\xa5\x1a\x29\x03\xd0\xf1\xda\x9b\x22",9) || spark[15]!=0xbf || spark[21]!=0xbf) return false;
+    unsigned so=AstRead24(spark+16), sh=AstRead24(spark+22);
+    if(so>>16!=0x85||sh!=so+4||(so&0xffff)<0x8000||(so&0xffff)>0xfff8) return false;
+    memcpy(ast_sprites.ending_sparkle_offset,rom+AstRomOffset(so),8);
+    const uint8 *sword=rom+AstRomOffset(0x858e0c);
+    if(sword[9]!=0x7d||sword[17]!=0x7d||sword[23]!=0xbd) return false;
+    unsigned sx=AstRead16(sword+10),sy=AstRead16(sword+18),sc=AstRead16(sword+24);
+    if(sx<0x8000||sx>0xfff4||sy!=sx+4||sc!=sx+8) return false;
+    memcpy(ast_sprites.ending_sword_draw,rom+AstRomOffset(0x850000|sx),12);
+    const uint8 *ss=rom+AstRomOffset(0x89925f);
+    if(memcmp(ss,"\xa5\x1a\x29\x07\xd0\x2f\xa0\x01\xa9\x49",10)||ss[31]!=0xbf||ss[38]!=0xbf) return false;
+    unsigned sp=AstRead24(ss+32),sq=AstRead24(ss+39);
+    if(sp>>16!=0x89||sq!=sp+4||(sp&0xffff)<0x8000||(sp&0xffff)>0xfff8) return false;
+    memcpy(ast_sprites.ending_sword_sparkle,rom+AstRomOffset(sp),8);
+    const uint8 *allocate=rom+AstRomOffset(0x899f66);
+    if(allocate[38]!=0xbf) return false;
+    unsigned ap=AstRead24(allocate+39);
+    if(ap>>16!=0x88||(ap&0xffff)<0x8000||(ap&0xffff)>0xffb6) return false;
+    ast_sprites.ending_sword_pflags=rom[AstRomOffset(ap)+0x49];
+    const uint8 *effect=rom+AstRomOffset(0x88d04b);
+    if(effect[75]!=0xbf) return false;
+    unsigned eo=AstRead24(effect+76);
+    if(eo>>16!=0x88||(eo&0xffff)<0x8000||(eo&0xffff)>0xfff8) return false;
+    for(unsigned i=0;i<4;i++)ast_sprites.ending_sword_effect_oam[i]=AstRead16(rom+AstRomOffset(eo)+i*2);
+    // $88:CF97: animation phase selects a group of packed six-byte OAM records.
+    const uint8 *burst=rom+AstRomOffset(0x88cf97);
+    if(burst[98]!=0xb9||burst[107]!=0xb9||burst[113]!=0xb9||
+        burst[123]!=0xbd||burst[132]!=0xbd||burst[146]!=0xbd) return false;
+    unsigned record_base=AstRead16(burst+124);
+    if(record_base<0x8000||record_base>0xfff9||AstRead16(burst+133)!=record_base+2||
+        AstRead16(burst+147)!=record_base+4) return false;
+    unsigned phases=AstRead16(burst+99),groups=AstRead16(burst+108),counts=AstRead16(burst+114);
+    if(phases<0x8000||phases>0xffcc||groups<0x8000||groups>0xfff2||counts<0x8000||counts>0xfff9) return false;
+    const uint8 *phase_table=rom+AstRomOffset(0x880000|phases);
+    const uint8 *group_table=rom+AstRomOffset(0x880000|groups);
+    const uint8 *count_table=rom+AstRomOffset(0x880000|counts);
+    for(unsigned i=0;i<0x34;i++) {
+      unsigned group=phase_table[i];if(group>=7||count_table[group]>=8) return false;
+      unsigned offset=AstRead16(group_table+group*2);
+      unsigned n=count_table[group]+1;
+      if(offset>0x10000-record_base-n*6) return false;
+      const uint8 *records=rom+AstRomOffset(0x880000|record_base)+offset;
+      ast_sprites.ending_burst_count[i]=n;
+      for(unsigned j=0;j<n;j++)for(unsigned k=0;k<3;k++)
+        ast_sprites.ending_burst_draw[i][j][k]=AstRead16(records+6*j+2*k);
+    }
   }
   memcpy(ast_sprites.bank9,b,32768);
   ast_sprites.week=week; ast_sprites.weather_hook=hook; ast_sprites.enabled=true;

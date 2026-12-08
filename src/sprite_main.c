@@ -8597,6 +8597,48 @@ static bool AstRunEndingZelda(int k) {
   return true;
 }
 
+// Original outdoor witch state zero, $9F:9C18 (W1). The ending bypasses
+// the ordinary transaction update. Keep other actual states fail-closed.
+static bool AstRunEndingWitch(int k) {
+  if (player_is_indoors || sprite_ai_state[k] != 0 || g_ram[0x4db] == 2) return false;
+  if (!frame_counter && !Sprite_AstHasCounterSource()) return false;
+  if (!Sprite_AstDrawWitch(k)) return false;
+  bool contact;
+  if (!Sprite_AstBarrierContact(k, &contact)) return false;
+  bool carry = false;
+  if (contact) {
+    // Original $9D:EEF9, outdoor branch: undo the player's movement and
+    // cancel only the original hookshot/dash entries, preserving high $032C.
+    for (int i = 4; i >= 0; i--) {
+      carry = ancilla_type[i] >= 0x1f;
+      if (ancilla_type[i] == 0x1f && related_to_hookshot) {
+        related_to_hookshot = 0;
+        break;
+      }
+    }
+    link_x_coord_safe_return_hi = link_x_coord >> 8;
+    link_y_coord_safe_return_hi = link_y_coord >> 8;
+    link_x_coord = link_x_coord_prev;
+    link_y_coord = link_y_coord_prev;
+    link_speed_setting = 0;
+    if (link_is_running) {
+      for (int i = 4; i >= 0; i--) carry = ancilla_type[i] >= 0x1e;
+      uint8 high = g_ram[0x32c];
+      Link_CancelDash(); g_ram[0x32c] = high;
+    }
+  }
+  if (!frame_counter) sprite_A[k] = (Sprite_AstRandom(&carry) & 1) + 2;
+  uint8 shift = sprite_A[k], g = frame_counter;
+  do { g >>= 1; } while (!sign8(--shift));
+  sprite_graphics[k] = g & 7;
+  if (Sprite_CheckIfLinkIsBusy()) return true;
+  // Original $9F:9CD9/$9D00 checks for special bottle contents and a
+  // pending transaction timer. The ordinary ending path has neither.
+  if (sprite_delay_main[k]) return false;
+  for (unsigned i = 0; i < 4; i++) if (g_ram[0xf35c+i] == 9) return false;
+  return true;
+}
+
 void SpriteActive_Main(int k) {  // 869271
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xac) {
     Sprite_AC_Apple(k);
@@ -8612,6 +8654,14 @@ void SpriteActive_Main(int k) {  // 869271
   }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c) {
     Sprite_6C_MirrorPortal(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && main_module_index == 0x17) {
+    if(sprite_type[k]==0xe8) { if(!Sprite_AstEndingEffect(k)) abort(); return; }
+    if(sprite_type[k]==0x62) { if(!Sprite_AstEndingSword(k)) abort(); return; }
+  }
+  if (ZeldaAstOriginalCampaign() && main_module_index == 0x17 && sprite_type[k] == 0x36) {
+    if (!AstRunEndingWitch(k)) abort();
     return;
   }
   if (ZeldaAstOriginalCampaign() && main_module_index == 0x17 && sprite_type[k] == 0x76) {
