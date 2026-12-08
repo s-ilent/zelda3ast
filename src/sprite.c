@@ -4157,6 +4157,68 @@ static void AstWeatherNpcDrawAlternate(int k) {
   SpriteDraw_Shadow(k,&info);
 }
 
+// Shared route walking uses the original low-byte signed coordinate crossing.
+static void AstWeatherNpcWalk(int k, unsigned side, unsigned index) {
+  if (index >= (side?6:8) || ast_sprites.weather_route_walk[side][index][0]==0xff || sprite_D[k]>=4)
+    Die("AST invalid weather NPC walking phase");
+  sprite_graphics[k]=ast_sprites.weather_route_walk[side][index][(frame_counter>>3)&1];
+  if (!side && sprite_delay_aux1[k]) {
+    if (sprite_delay_aux1[k]==1) Die("AST weather NPC outdoor tile update not ported");
+    return;
+  }
+  if (!side) g_ram[4]=sprite_ai_state[k]==2?2:4;
+  unsigned dir=sprite_D[k];
+  if (dir&2) Sprite_MoveY(k); else Sprite_MoveX(k);
+  uint8 pos=dir&2?sprite_y_lo[k]:sprite_x_lo[k];
+  bool negative=(uint8)(pos-ast_sprites.weather_route_target[side][index])>=0x80;
+  if (negative != !!(dir&1)) return;
+  if (!side && index==(sprite_ai_state[k]==2?2:4)) {
+    sprite_delay_aux1[k]=4;
+    return;
+  }
+  if (sprite_A[k]==(side?(sprite_ai_state[k]==2?5:10):(sprite_ai_state[k]==2?7:16))) {
+    sprite_ai_state[k]++;
+  } else {
+    sprite_A[k]++;
+    sprite_B[k]=0;
+  }
+}
+
+static void AstWeatherNpcRoute(int k) {
+  unsigned side=player_is_indoors!=0, a=sprite_A[k];
+  if ((a&1)==side) {
+    if (sprite_delay_main[k]) return;
+    unsigned index=a>>1;
+    unsigned frame=(uint8)(sprite_B[k]+1);
+    if (index >= (side?5:9) || frame>=ast_sprites.weather_route_anim_len[side][index])
+      Die("AST invalid weather NPC animation phase");
+    sprite_B[k]=frame;
+    uint8 next=ast_sprites.weather_route_anim[side][index][frame];
+    if (next!=0xff) {
+      sprite_graphics[k]=next;
+      if ((!side && sprite_ai_state[k]==2 && frame==1 && a==0) ||
+          (side && sprite_ai_state[k]==6 && frame==1 && a==7))
+        SpriteSfx_QueueSfx2WithPan(k,0x1d);
+      else if ((!side && sprite_ai_state[k]!=2 && frame==5 && a==16) ||
+               (side && sprite_ai_state[k]!=6 && frame==5 && a==5))
+        SpriteSfx_QueueSfx2WithPan(k,0x0b);
+      sprite_delay_main[k]=ast_sprites.weather_route_delay[side][index]+1;
+      return;
+    }
+    unsigned dir=ast_sprites.weather_route_dir[side][index];
+    sprite_D[k]=dir;
+    if (dir&2) sprite_y_vel[k]=ast_sprites.weather_route_vel[dir];
+    else sprite_x_vel[k]=ast_sprites.weather_route_vel[dir];
+    // The original terminator jumps directly to route arrival processing;
+    // it does not run the walking animation lookup or move the sprite.
+    if (a==(side?(sprite_ai_state[k]==2?5:10):(sprite_ai_state[k]==2?7:16)))
+      sprite_ai_state[k]++;
+    else {sprite_A[k]++;sprite_B[k]=0;}
+    return;
+  }
+  AstWeatherNpcWalk(k,side,a>>1);
+}
+
 void Sprite_AstRunWeatherNpc(int k) {
   if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign() || sprite_type[k]!=0x36)
     Die("AST weather NPC configuration unavailable");
@@ -4202,7 +4264,7 @@ void Sprite_AstRunWeatherNpc(int k) {
     sprite_ai_state[k]=(ai+1)&7;
     return;
   }
-  if ((ai==2 || ai==6) && (sprite_A[k]&1)==(player_is_indoors!=0) && sprite_delay_main[k]) return;
+  if (ai==2 || ai==6) {AstWeatherNpcRoute(k);return;}
   Die("AST weather NPC active interaction not ported");
 }
 

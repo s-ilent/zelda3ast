@@ -10,6 +10,9 @@ static struct {
   uint8 event_actor_prep_gfx, event_actor_active_gfx, event_actor_active_delay;
   uint8 weather_npc_body[128], weather_npc_extra[24], weather_npc_accessory[16];
   uint8 weather_npc_alternate[26 * 32];
+  uint8 weather_route_anim[2][9][8], weather_route_anim_len[2][9];
+  uint8 weather_route_delay[2][9], weather_route_dir[2][9];
+  uint8 weather_route_target[2][8], weather_route_walk[2][8][2], weather_route_vel[4];
   uint16 weather_npc_hidden_x[2], weather_npc_hidden_y[2];
   uint16 dungeon[144], overworld[3][80];
 } ast_sprites;
@@ -136,6 +139,57 @@ static bool AstConfigureCustomActors(const uint8 *rom) {
         records[i+6]!=0 || (records[i+7]!=0 && records[i+7]!=2)) return false;
   }
   memcpy(ast_sprites.weather_npc_alternate,records,sizeof(ast_sprites.weather_npc_alternate));
+  // Resolve both route handlers through the wrapper's original jump tables.
+  unsigned indoor = AstRead16(w+0xd);
+  if (w[0xc]!=0x4c || indoor<0x8000 || indoor>0xffc0) return false;
+  const uint8 *iw=rom+AstRomOffset(0x9f0000|indoor);
+  for (unsigned side=0;side<2;side++) {
+    const uint8 *wrapper=side?iw:w;
+    unsigned off=side?0x33:0x46, entry=AstRead16(wrapper+off);
+    if (entry<0x8000 || entry>0xfffc) return false;
+    const uint8 *jump=rom+AstRomOffset(0x9f0000|entry);
+    if (jump[0]!=0x20 || jump[3]!=0x60) return false;
+    unsigned addr=AstRead16(jump+1);
+    if (addr<0x8000 || addr>0xff00) return false;
+    const uint8 *h=rom+AstRomOffset(0x9f0000|addr);
+    unsigned n=side?5:9, m=side?6:8;
+    unsigned ops[]={0x10,0x15,side?0x54:0x52,side?0x5e:0x5c,
+                    side?0x69:0x67,side?0x7e:0x7c,side?0x83:0x81,side?0x97:0xe0};
+    unsigned t[8];
+    for (unsigned j=0;j<8;j++) {
+      if (h[ops[j]]!=0xb9) return false;
+      t[j]=AstRead16(h+ops[j]+1);
+      if (t[j]<0x8000 || t[j]>0xfff7) return false;
+    }
+    const uint8 *bank=rom+AstRomOffset(0x9f8000);
+    #define ROUTE_BYTE(a) bank[(a)-0x8000]
+    for (unsigned j=0;j<n;j++) {
+      unsigned ptr=ROUTE_BYTE(t[0]+j)|ROUTE_BYTE(t[1]+j)<<8;
+      ast_sprites.weather_route_anim_len[side][j]=0;
+      ast_sprites.weather_route_delay[side][j]=ROUTE_BYTE(t[2]+j);
+      ast_sprites.weather_route_dir[side][j]=ROUTE_BYTE(t[3]+j);
+      if (ptr==0xffff) continue; // unused animation table entry
+      if (ptr<0x8000 || ptr>0xfff8) return false;
+      for (unsigned f=0;f<8;f++) {
+        uint8 v=ROUTE_BYTE(ptr+f);
+        if (v!=0xff && v>=26) return false;
+        ast_sprites.weather_route_anim[side][j][f]=v;
+        if (f && v==0xff) {ast_sprites.weather_route_anim_len[side][j]=f+1;break;}
+      }
+      if (!ast_sprites.weather_route_anim_len[side][j] || ast_sprites.weather_route_dir[side][j]>=4) return false;
+    }
+    for (unsigned j=0;j<m;j++) {
+      ast_sprites.weather_route_target[side][j]=ROUTE_BYTE(t[7]+j);
+      unsigned ptr=ROUTE_BYTE(t[5]+j)|ROUTE_BYTE(t[6]+j)<<8;
+      if (ptr==0xffff) { ast_sprites.weather_route_walk[side][j][0]=ast_sprites.weather_route_walk[side][j][1]=0xff;continue; }
+      if (ptr<0x8000 || ptr>0xfffe || ROUTE_BYTE(ptr)>=26 || ROUTE_BYTE(ptr+1)>=26) return false;
+      ast_sprites.weather_route_walk[side][j][0]=ROUTE_BYTE(ptr);
+      ast_sprites.weather_route_walk[side][j][1]=ROUTE_BYTE(ptr+1);
+    }
+    if (side && memcmp(ast_sprites.weather_route_vel,bank+t[4]-0x8000,4)) return false;
+    memcpy(ast_sprites.weather_route_vel,bank+t[4]-0x8000,4);
+    #undef ROUTE_BYTE
+  }
   for (unsigned i=0;i<2;i++) {
     const uint8 *p=w+(i?0x946:0x87);
     if (p[20]!=0x60) return false;
