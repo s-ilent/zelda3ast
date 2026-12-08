@@ -2233,12 +2233,17 @@ bool Sprite_AstDrawWitch(int k) {
   if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || (unsigned)k >= 16 || sprite_graphics[k] >= 8)
     return false;
   PrepOamCoordsRet info;
-  if (Sprite_PrepOamCoordOrDoubleRet(k, &info)) return true;
+  bool clipped = Sprite_PrepOamCoordOrDoubleRet(k, &info);
+  WORD(g_ram[4]) = info.flags << 8;
+  if (clipped) return true;
   Oam_AllocateDeferToPlayer(k);
   unsigned orientation = sprite_D[k] == 0;
   const uint8 *stir = ast_sprites.witch_stir + 64 * orientation + 8 * sprite_graphics[k];
   const uint8 *body = ast_sprites.witch_body + 12 * orientation;
   const uint8 *face = ast_sprites.witch_face + 8 * orientation + (sprite_graphics[k] < 4 ? 4 : 0);
+  if (oam_cur_ptr < 0x800 || oam_cur_ptr > 0x9e8 || (oam_cur_ptr & 3) ||
+      oam_ext_cur_ptr < 0xa20 || oam_ext_cur_ptr > 0xa9a)
+    Die("AST invalid weather NPC OAM allocation");
   OamEnt *oam = GetOamCurPtr();
   uint8 *ext = g_ram + oam_ext_cur_ptr;
   for (unsigned i = 0; i < 6; i++) {
@@ -2249,6 +2254,7 @@ bool Sprite_AstDrawWitch(int k) {
     oam[i].flags = i >= 2 && i < 5 ? p[3] ^ info.flags : p[3] | info.flags;
     ext[i] = i < 2 ? 0 : 2;
   }
+  WORD(g_ram[4]) = Sprite_GetX(k) + (int8)(oam[5].x - (uint8)info.x);
   Sprite_CorrectOamEntries(k, 5, 0xff);
   return true;
 }
@@ -4138,6 +4144,220 @@ bool Sprite_IsAstConfigured(void) { return ast_sprites.enabled; }
 const uint8 *Sprite_GetAstBuzzblobChars(void) {
   if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign()) Die("AST Buzzblob tile data unavailable");
   return ast_sprites.buzzblob_chars;
+}
+
+// Original $11 location event. The wire module and episode selector are
+// intentional original identities, not the translated native module number.
+static unsigned AstEventActorEpisode(void) {
+  unsigned episode = g_ram[0x2b2];
+  if ((episode & 1) || episode >= 8) Die("AST invalid event actor episode");
+  return episode >> 1;
+}
+static unsigned AstEventActorLocation(unsigned episode, unsigned event) {
+  if (!event || event > 7) Die("AST invalid event actor location selector");
+  g_ram[0] = event - 1;
+  return episode * 8 + event - 1;
+}
+static void AstEventActorBounds(int k) {
+  uint16 x = Sprite_GetX(k), y = Sprite_GetY(k);
+  WORD(g_ram[0x1e76]) = x - 16;
+  WORD(g_ram[0x1e78]) = y;
+  WORD(g_ram[0x1e7a]) = x + 16;
+  WORD(g_ram[0x1e7c]) = y;
+}
+void Sprite_AstPrepareCustomActor(int k) {
+  if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign()) Die("AST custom actor configuration unavailable");
+  if (sprite_type[k] == 0x36) {
+    // Original weather-dependent NPC initializer; not ALTTP Witch prep.
+    sprite_ignore_projectile[k]++;
+    sprite_ai_state[k] = g_ram[0x4db] == 2 ? 4 : 0;
+    if (!player_is_indoors) Sprite_SetY(k, Sprite_GetY(k) - 8);
+    sprite_D[k] = player_is_indoors ? 3 : 1;
+    return;
+  }
+  if (sprite_type[k] != 0x11) Die("AST unknown custom actor initializer");
+  unsigned episode = AstEventActorEpisode();
+  sprite_ignore_projectile[k]++;
+  sprite_C[k] = ast_sprites.event_actor_mask[episode];
+  if (BYTE(overworld_screen_index) == ast_sprites.event_actor_home[episode]) {
+    if (g_ram[0xf2d6] & sprite_C[k]) sprite_ai_state[k] = 8;
+    else sprite_state[k] = 0;
+    return;
+  }
+  unsigned event = g_ram[0xf2e5] >> 5;
+  if (!event) return;
+  unsigned location = AstEventActorLocation(episode, event);
+  bool inside = ast_sprites.event_actor_indoors[location];
+  if ((inside && (!player_is_indoors || main_module_index == 5)) ||
+      (!inside && main_module_index == 3) ||
+      (inside ? BYTE(dungeon_room_index) : BYTE(overworld_screen_index)) != ast_sprites.event_actor_location[location]) {
+    sprite_state[k] = 0;
+    return;
+  }
+  if (g_ram[0xf2de] & sprite_C[k]) sprite_ai_state[k] = 7;
+  else if (g_ram[0xf2db] & sprite_C[k]) {
+    sprite_ai_state[k] = 3;
+    sprite_graphics[k] = ast_sprites.event_actor_prep_gfx;
+    sprite_delay_main[k] = 4;
+    AstEventActorBounds(k);
+  }
+}
+void Sprite_AstRunEventActor(int k) {
+  if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign() || sprite_type[k] != 0x11)
+    Die("AST event actor configuration unavailable");
+  if (sprite_ai_state[k] != 0) Die("AST animated event actor state not ported");
+  WORD(g_ram[0x1e6c]) = Sprite_GetX(k);
+  WORD(g_ram[0x1e6e]) = Sprite_GetY(k);
+  if (!(g_ram[0xf2db] & sprite_C[k])) return;
+  unsigned location = AstEventActorLocation(AstEventActorEpisode(), g_ram[0xf2e5] >> 5);
+  if ((ast_sprites.event_actor_indoors[location] ? BYTE(dungeon_room_index) : BYTE(overworld_screen_index)) !=
+      ast_sprites.event_actor_location[location]) {
+    sprite_state[k] = 0;
+    return;
+  }
+  sprite_ai_state[k]++;
+  sprite_subtype2[k] = 0;
+  sprite_graphics[k] = ast_sprites.event_actor_active_gfx;
+  sprite_delay_main[k] = ast_sprites.event_actor_active_delay;
+  AstEventActorBounds(k);
+}
+
+// Alternate four-piece scripted animation, followed by the original shadow.
+static void AstWeatherNpcDrawAlternate(int k) {
+  unsigned g = sprite_graphics[k];
+  if (g >= 26) Die("AST invalid weather NPC alternate graphics index");
+  const uint8 *p = ast_sprites.weather_npc_alternate + g*32;
+  DrawMultipleData tiles[4];
+  for (unsigned i=0;i<4;i++,p+=8) {
+    tiles[i].x=(int8)AstRead16(p);
+    tiles[i].y=(int8)AstRead16(p+2);
+    tiles[i].char_flags=AstRead16(p+4);
+    tiles[i].ext=p[7];
+  }
+  PrepOamCoordsRet info;
+  Sprite_DrawMultiplePlayerDeferred(k,tiles,4,&info);
+  WORD(g_ram[4])=info.flags<<8;
+  SpriteDraw_Shadow(k,&info);
+}
+
+// Original weather route's two-tile door change. The fixed location is
+// an operand of the original mechanic, not a production eligibility check.
+static void AstWeatherNpcOpenDoor(int k) {
+  sprite_A[k] += 2;
+  unsigned pos=ast_sprites.weather_door_pos;
+  unsigned tile=dung_bg2[pos>>1];
+  if (tile>=4096) Die("AST invalid weather door Map16 index");
+  if ((GetMap16toMap8Table()[tile*4+1]&ast_sprites.weather_door_mask)!=ast_sprites.weather_door_match) return;
+  Overworld_DrawMap16_Persist(pos,ast_sprites.weather_door_tiles[0]);
+  Overworld_DrawMap16_Persist(pos+2,ast_sprites.weather_door_tiles[1]);
+  nmi_load_bg_from_vram=1;
+  SpriteSfx_QueueSfx3WithPan(k,0x15);
+}
+
+static void AstWeatherNpcWalk(int k, unsigned side, unsigned index) {
+  if (index >= (side?6:8) || ast_sprites.weather_route_walk[side][index][0]==0xff || sprite_D[k]>=4)
+    Die("AST invalid weather NPC walking phase");
+  sprite_graphics[k]=ast_sprites.weather_route_walk[side][index][(frame_counter>>3)&1];
+  if (!side && sprite_delay_aux1[k]) {
+    if (sprite_delay_aux1[k]==1) AstWeatherNpcOpenDoor(k);
+    return;
+  }
+  if (!side) g_ram[4]=sprite_ai_state[k]==2?2:4;
+  unsigned dir=sprite_D[k];
+  if (dir&2) Sprite_MoveY(k); else Sprite_MoveX(k);
+  uint8 pos=dir&2?sprite_y_lo[k]:sprite_x_lo[k];
+  bool negative=(uint8)(pos-ast_sprites.weather_route_target[side][index])>=0x80;
+  if (negative != !!(dir&1)) return;
+  if (!side && index==(sprite_ai_state[k]==2?2:4)) {
+    sprite_delay_aux1[k]=4;
+    return;
+  }
+  if (sprite_A[k]==(side?(sprite_ai_state[k]==2?5:10):(sprite_ai_state[k]==2?7:16))) {
+    sprite_ai_state[k]++;
+  } else {
+    sprite_A[k]++;
+    sprite_B[k]=0;
+  }
+}
+
+static void AstWeatherNpcRoute(int k) {
+  unsigned side=player_is_indoors!=0, a=sprite_A[k];
+  if ((a&1)==side) {
+    if (sprite_delay_main[k]) return;
+    unsigned index=a>>1;
+    unsigned frame=(uint8)(sprite_B[k]+1);
+    if (index >= (side?5:9) || frame>=ast_sprites.weather_route_anim_len[side][index])
+      Die("AST invalid weather NPC animation phase");
+    sprite_B[k]=frame;
+    uint8 next=ast_sprites.weather_route_anim[side][index][frame];
+    if (next!=0xff) {
+      sprite_graphics[k]=next;
+      if ((!side && sprite_ai_state[k]==2 && frame==1 && a==0) ||
+          (side && sprite_ai_state[k]==6 && frame==1 && a==7))
+        SpriteSfx_QueueSfx2WithPan(k,0x1d);
+      else if ((!side && sprite_ai_state[k]!=2 && frame==5 && a==16) ||
+               (side && sprite_ai_state[k]!=6 && frame==5 && a==5))
+        SpriteSfx_QueueSfx2WithPan(k,0x0b);
+      sprite_delay_main[k]=ast_sprites.weather_route_delay[side][index]+1;
+      return;
+    }
+    unsigned dir=ast_sprites.weather_route_dir[side][index];
+    sprite_D[k]=dir;
+    if (dir&2) sprite_y_vel[k]=ast_sprites.weather_route_vel[dir];
+    else sprite_x_vel[k]=ast_sprites.weather_route_vel[dir];
+    if (a==(side?(sprite_ai_state[k]==2?5:10):(sprite_ai_state[k]==2?7:16)))
+      sprite_ai_state[k]++;
+    else {sprite_A[k]++;sprite_B[k]=0;}
+    return;
+  }
+  AstWeatherNpcWalk(k,side,a>>1);
+}
+
+void Sprite_AstRunWeatherNpc(int k) {
+  if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign() || sprite_type[k]!=0x36)
+    Die("AST weather NPC configuration unavailable");
+  unsigned ai=sprite_ai_state[k];
+  if (((ai==0 && g_ram[0x4db]==2) || (ai==4 && g_ram[0x4db]==1)) && main_module_index!=0x0a)
+    ai=++sprite_ai_state[k];
+  if (ai>=8) Die("AST invalid weather NPC AI state");
+  bool draw=player_is_indoors ? (ai==4 || ai==5) : (ai==0 || ai==1);
+  bool no_draw=player_is_indoors ? ai==0 : ai==4;
+  if (draw) { if (!Sprite_AstDrawWitch(k)) Die("AST invalid weather NPC graphics index"); }
+  else if (!no_draw) AstWeatherNpcDrawAlternate(k);
+  if (main_module_index==0x17) Die("AST weather NPC ending behavior not ported");
+  if (Sprite_ReturnIfInactive(k)) return;
+  if (no_draw) {
+    unsigned i=player_is_indoors!=0;
+    Sprite_SetX(k,ast_sprites.weather_npc_hidden_x[i]);
+    Sprite_SetY(k,ast_sprites.weather_npc_hidden_y[i]);
+    return;
+  }
+  if (ai==1 || ai==5) {
+    flag_is_link_immobilized=1;
+    if (ai==1) {
+      sprite_x_vel[k]=player_is_indoors ? 0x10 : 0xf0;
+      sprite_y_vel[k]=player_is_indoors ? 0xf0 : 0x10;
+      sprite_delay_main[k]=player_is_indoors ? 9 : 5;
+      sprite_A[k]=0;
+      if (player_is_indoors) sprite_D[k]=3;
+    } else {
+      sprite_x_vel[k]=sprite_y_vel[k]=0x10;
+      sprite_delay_main[k]=0;
+      sprite_A[k]=player_is_indoors ? 7 : 9;
+      if (!player_is_indoors) sprite_D[k]=2;
+    }
+    sprite_B[k]=sprite_graphics[k]=0;
+    sprite_ai_state[k]++;
+    return;
+  }
+  if (ai==3 || ai==7) {
+    flag_is_link_immobilized=0;
+    sprite_A[k]=sprite_B[k]=sprite_graphics[k]=0;
+    sprite_ai_state[k]=(ai+1)&7;
+    return;
+  }
+  if (ai==2 || ai==6) {AstWeatherNpcRoute(k);return;}
+  Die("AST weather NPC active interaction not ported");
 }
 
 // One sample represents the low byte read after latching the H counter.

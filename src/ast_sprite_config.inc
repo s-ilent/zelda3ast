@@ -6,6 +6,14 @@ static struct {
   uint8 (*counter_sample)(void *);
   void *counter_context;
   uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
+  uint8 event_actor_home[4], event_actor_mask[4], event_actor_location[32], event_actor_indoors[32];
+  uint8 event_actor_prep_gfx, event_actor_active_gfx, event_actor_active_delay;
+  uint8 weather_npc_alternate[26 * 32];
+  uint8 weather_route_anim[2][9][8], weather_route_anim_len[2][9];
+  uint8 weather_route_delay[2][9], weather_route_dir[2][9];
+  uint8 weather_route_target[2][8], weather_route_walk[2][8][2], weather_route_vel[4];
+  uint16 weather_door_pos, weather_door_mask, weather_door_match, weather_door_tiles[2];
+  uint16 weather_npc_hidden_x[2], weather_npc_hidden_y[2];
   uint8 secret[5][23];
   uint16 dungeon[144], overworld[3][80];
   uint16 ending_elder_x[3], ending_elder_y[3];
@@ -73,6 +81,149 @@ void Sprite_ClearAstConfig(void) {
   ast_sprites.counter_sample = NULL;
   ast_sprites.counter_context = NULL;
 }
+// Type $11 is the original broadcast event actor, not ALTTP's Hinox.
+// The relocated wrapper supplies the table addresses; no event records are
+// embedded in the executable. Type $36 likewise has an original prep body.
+static bool AstConfigureCustomActors(const uint8 *rom) {
+  const uint8 *p = rom + AstRomOffset(0x8688a1);
+  const uint8 *a = rom + AstRomOffset(0x869e47);
+  const uint8 *q = rom + AstRomOffset(0x868af3);
+  unsigned prep = AstRead24(p+1), active = AstRead24(a+1), other = AstRead24(q+1);
+  if (p[0]!=0x22 || a[0]!=0x22 || q[0]!=0x22 || p[4]!=0x60 || a[4]!=0x60 || q[4]!=0x60 ||
+      (prep>>16)!=0x9f || (active>>16)!=0x9f || (other>>16)!=0x9f ||
+      (prep&65535)<0x8050 || (prep&65535)>0xff00 || (active&65535)<0x8000 || (active&65535)>0xff00 ||
+      (other&65535)<0x8000 || (other&65535)>0xffc0) return false;
+  p=rom+AstRomOffset(prep); a=rom+AstRomOffset(active); q=rom+AstRomOffset(other);
+  if (memcmp(p,"\x8b\x4b\xab\xfe\xa0\x0b\xad\xb2\x02\x4a\xa8\xb9",12) ||
+      p[0x13]!=0xd9 || p[0x4f]!=0xb9 || p[0x6a]!=0xd9 || p[0x87]!=0xad ||
+      AstRead16(p+0xc)!=(prep&65535)-12 || AstRead16(p+0x14)!=(prep&65535)-16 ||
+      AstRead16(p+0x50)!=(prep&65535)-48 || AstRead16(p+0x6b)!=(prep&65535)-80 ||
+      memcmp(a+8,"\xbd\x10\x0d\x8d\x6c\x1e",6) ||
+      memcmp(a+0x28,"\xae\xa0\x0f\xaf\xdb\xf2\x7e\x3d\xb0\x0d",10) ||
+      a[0x63]!=0xad || a[0x69]!=0xad ||
+      AstRead16(a+0x64)!=(active&65535)+0xa4 || AstRead16(a+0x6a)!=(active&65535)+0xb2 ||
+      AstRead16(p+0x88)<0x8000) return false;
+  if (memcmp(q,"\x8b\x4b\xab\x20",4) || AstRead16(q+4)!=(other&65535)+8 ||
+      memcmp(q+6,"\xab\x6b\xfe\xa0\x0b\x9e\x80\x0d\xad\xdb\x04\xc9\x02\xd0\x05\xa9\x04\x9d\x80\x0d\xa5\x1b",21)) return false;
+  memcpy(ast_sprites.event_actor_home,p-16,4);
+  memcpy(ast_sprites.event_actor_mask,p-12,4);
+  memcpy(ast_sprites.event_actor_location,p-80,32);
+  memcpy(ast_sprites.event_actor_indoors,p-48,32);
+  for(unsigned i=0;i<32;i++) if(ast_sprites.event_actor_indoors[i]>1) return false;
+  ast_sprites.event_actor_prep_gfx=rom[AstRomOffset(0x9f0000|AstRead16(p+0x88))];
+  ast_sprites.event_actor_active_gfx=a[0xa4];
+  ast_sprites.event_actor_active_delay=a[0xb2];
+  // Resolve the original weather NPC's renderer and both route handlers.
+  const uint8 *w=rom+AstRomOffset(0x86b576);
+  unsigned npc=AstRead24(w+1);
+  if (w[0]!=0x22 || w[4]!=0x60 || (npc>>16)!=0x9f ||
+      (npc&65535)<0x8000 || (npc&65535)>0xf500) return false;
+  w=rom+AstRomOffset(npc);
+  unsigned draw=0x9f0000|AstRead16(w+0x25);
+  if (w[0x24]!=0x20 || draw!=npc+0x242) return false;
+  const uint8 *d=rom+AstRomOffset(draw);
+  if (memcmp(d+3,"\x22\x9a\xea\x86\xbd\xc0\x0d",7) ||
+      d[0x43]!=0xbd || AstRead16(d+0x44)!=(draw&65535)-0xa8 ||
+      d[0x82]!=0xbd || AstRead16(d+0x83)!=(draw&65535)-0x28 ||
+      d[0xbe]!=0xbd || AstRead16(d+0xbf)!=(draw&65535)-0x10) return false;
+  memcpy(ast_sprites.witch_stir,d-0xa8,128);
+  memcpy(ast_sprites.witch_body,d-0x28,24);
+  memcpy(ast_sprites.witch_face,d-0x10,16);
+  // $9F alternate draw: four packed 8-byte OAM records per frame.
+  unsigned alt_addr = AstRead16(w+0x20);
+  if (w[0x1f]!=0x20 || alt_addr<0x8340 || alt_addr>0xffdb) return false;
+  const uint8 *alt=rom+AstRomOffset(0x9f0000|alt_addr);
+  if (memcmp(alt,"\x8b\x4b\xab\xa9\x04\x85\x06\x64\x07\xc2\x20\xbd\xc0\x0d\x29\xff\x00\x0a\x0a\x0a\x0a\x0a\x69",23) ||
+      memcmp(alt+0x19,"\x85\x08\xe2\x20\x22\x38\xd6\x85\x22\x93\xcd\x86\xab\x60",14)) return false;
+  unsigned table=AstRead16(alt+0x17);
+  if (table<0x8000 || table+sizeof(ast_sprites.weather_npc_alternate)!=alt_addr) return false;
+  const uint8 *records=rom+AstRomOffset(0x9f0000|table);
+  for (unsigned i=0;i<sizeof(ast_sprites.weather_npc_alternate);i+=8) {
+    if (AstRead16(records+i)!=(uint16)(int16)(int8)records[i] ||
+        AstRead16(records+i+2)!=(uint16)(int16)(int8)records[i+2] ||
+        records[i+6]!=0 || (records[i+7]!=0 && records[i+7]!=2)) return false;
+  }
+  memcpy(ast_sprites.weather_npc_alternate,records,sizeof(ast_sprites.weather_npc_alternate));
+  unsigned indoor = AstRead16(w+0xd);
+  if (w[0xc]!=0x4c || indoor<0x8000 || indoor>0xffc0) return false;
+  const uint8 *iw=rom+AstRomOffset(0x9f0000|indoor);
+  for (unsigned side=0;side<2;side++) {
+    const uint8 *wrapper=side?iw:w;
+    unsigned off=side?0x33:0x46, entry=AstRead16(wrapper+off);
+    if (entry<0x8000 || entry>0xfffc) return false;
+    const uint8 *jump=rom+AstRomOffset(0x9f0000|entry);
+    if (jump[0]!=0x20 || jump[3]!=0x60) return false;
+    unsigned addr=AstRead16(jump+1);
+    if (addr<0x8000 || addr>0xff00) return false;
+    const uint8 *h=rom+AstRomOffset(0x9f0000|addr);
+    if (!side) {
+      const uint8 *door=h+0x9c;
+      if (memcmp(door,"\xfe\x90\x0d\xfe\x90\x0d\xda\xc2\x30\xa2",10) ||
+          memcmp(door+12,"\x9b\xbf\x00\x20\x7e\x0a\x0a\x0a\xaa\xbf\x02\x80\x8f\x29",14) ||
+          door[28]!=0xc9 || memcmp(door+31,"\xf0\x04\xe2\x30\xfa\x60\xbb\x18\x22",9) ||
+          AstRead24(door+40)!=0x9bc10e) return false;
+      unsigned pos=AstRead16(door+10);
+      if ((pos&1) || pos>=0x1ffe) return false;
+      ast_sprites.weather_door_pos=pos;
+      ast_sprites.weather_door_mask=AstRead16(door+26);
+      ast_sprites.weather_door_match=AstRead16(door+29);
+      const uint8 *d=rom+AstRomOffset(AstRead24(door+40));
+      if (memcmp(d,"\xb0\x0c\xa9",3) || memcmp(d+5,"\x22\x38\xc1\x9b\xa9",5) ||
+          memcmp(d+12,"\x80\x0a\xa9",3) || memcmp(d+17,"\x22\x38\xc1\x9b\xa9",5) ||
+          memcmp(d+24,"\x9f\x02\x20\x7e\xa0\x02\x00\x22\x3f\xc1\x9b\xe2\x30\xa9\x01\x85\x14\x6b",18)) return false;
+      ast_sprites.weather_door_tiles[0]=AstRead16(d+3);
+      ast_sprites.weather_door_tiles[1]=AstRead16(d+10);
+      if (ast_sprites.weather_door_tiles[0]>=4096 || ast_sprites.weather_door_tiles[1]>=4096) return false;
+    }
+    unsigned n=side?5:9, m=side?6:8;
+    unsigned ops[]={0x10,0x15,side?0x54:0x52,side?0x5e:0x5c,
+                    side?0x69:0x67,side?0x7e:0x7c,side?0x83:0x81,side?0x97:0xe0};
+    unsigned t[8];
+    for (unsigned j=0;j<8;j++) {
+      if (h[ops[j]]!=0xb9) return false;
+      t[j]=AstRead16(h+ops[j]+1);
+      if (t[j]<0x8000 || t[j]>0xfff7) return false;
+    }
+    const uint8 *bank=rom+AstRomOffset(0x9f8000);
+    #define ROUTE_BYTE(a) bank[(a)-0x8000]
+    for (unsigned j=0;j<n;j++) {
+      unsigned ptr=ROUTE_BYTE(t[0]+j)|ROUTE_BYTE(t[1]+j)<<8;
+      ast_sprites.weather_route_anim_len[side][j]=0;
+      ast_sprites.weather_route_delay[side][j]=ROUTE_BYTE(t[2]+j);
+      ast_sprites.weather_route_dir[side][j]=ROUTE_BYTE(t[3]+j);
+      if (ptr==0xffff) continue;
+      if (ptr<0x8000 || ptr>0xfff8) return false;
+      for (unsigned f=0;f<8;f++) {
+        uint8 v=ROUTE_BYTE(ptr+f);
+        if (v!=0xff && v>=26) return false;
+        ast_sprites.weather_route_anim[side][j][f]=v;
+        if (f && v==0xff) {ast_sprites.weather_route_anim_len[side][j]=f+1;break;}
+      }
+      if (!ast_sprites.weather_route_anim_len[side][j] || ast_sprites.weather_route_dir[side][j]>=4) return false;
+    }
+    for (unsigned j=0;j<m;j++) {
+      ast_sprites.weather_route_target[side][j]=ROUTE_BYTE(t[7]+j);
+      unsigned ptr=ROUTE_BYTE(t[5]+j)|ROUTE_BYTE(t[6]+j)<<8;
+      if (ptr==0xffff) { ast_sprites.weather_route_walk[side][j][0]=ast_sprites.weather_route_walk[side][j][1]=0xff;continue; }
+      if (ptr<0x8000 || ptr>0xfffe || ROUTE_BYTE(ptr)>=26 || ROUTE_BYTE(ptr+1)>=26) return false;
+      ast_sprites.weather_route_walk[side][j][0]=ROUTE_BYTE(ptr);
+      ast_sprites.weather_route_walk[side][j][1]=ROUTE_BYTE(ptr+1);
+    }
+    if (side && memcmp(ast_sprites.weather_route_vel,bank+t[4]-0x8000,4)) return false;
+    memcpy(ast_sprites.weather_route_vel,bank+t[4]-0x8000,4);
+    #undef ROUTE_BYTE
+  }
+  for (unsigned i=0;i<2;i++) {
+    const uint8 *p=w+(i?0x946:0x87);
+    if (p[20]!=0x60) return false;
+    static const uint8 dest[]={0x00,0x20,0x10,0x30};
+    for(unsigned j=0;j<4;j++)
+      if(p[j*5]!=0xa9 || p[j*5+2]!=0x9d || p[j*5+3]!=dest[j] || p[j*5+4]!=0x0d) return false;
+    ast_sprites.weather_npc_hidden_y[i]=p[1]|p[6]<<8;
+    ast_sprites.weather_npc_hidden_x[i]=p[11]|p[16]<<8;
+  }
+  return true;
+}
 bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool restored) {
   Sprite_ClearAstConfig();
   if (!rom || week < 1 || week > 4 || len != (restored ? 0x400000u : 0x100000u)) return false;
@@ -114,6 +265,7 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    if (!AstConfigureCustomActors(rom)) return false;
     // Original state $15 loads two three-word waypoint tables at $85:E82F.
     const uint8 *route = rom + AstRomOffset(0x85e82f);
     if (memcmp(route, "\xbd\x90\x0e\x0a\xa8\xc2\x20\xb9", 8) ||
@@ -146,16 +298,6 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
       if (d >= 4) return false;
       ast_sprites.ending_zelda_direction[i] = d;
     }
-    // Original $9F:9E52 uses three separate packed OAM tables.
-    static const unsigned witch_draw[] = {0x9f9e52, 0x9fa400, 0x9fab44, 0x9fa5f8};
-    const uint8 *draw = rom + AstRomOffset(witch_draw[week-1]) + 0x43;
-    if (draw[0] != 0xbd || draw[0x3f] != 0xbd || draw[0x7b] != 0xbd) return false;
-    unsigned stir = AstRead16(draw + 1), body = AstRead16(draw + 0x40), face = AstRead16(draw + 0x7c);
-    if (stir < 0x8000 || stir > 0xff80 || body < 0x8000 || body > 0xffe8 ||
-        face < 0x8000 || face > 0xfff0) return false;
-    memcpy(ast_sprites.witch_stir, rom + AstRomOffset(0x9f0000 | stir), 128);
-    memcpy(ast_sprites.witch_body, rom + AstRomOffset(0x9f0000 | body), 24);
-    memcpy(ast_sprites.witch_face, rom + AstRomOffset(0x9f0000 | face), 16);
     // Original Buzzblob draw reads its tile table via $86:CAC8.
     const uint8 *op = rom + AstRomOffset(0x86cac8);
     if (op[0] != 0xbd || AstRead16(op+1) != 0xca5f || op[3] != 0x91 || op[4] != 0x90) return false;

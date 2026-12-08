@@ -8598,6 +8598,14 @@ static bool AstRunEndingZelda(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x36) {
+    Sprite_AstRunWeatherNpc(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x11) {
+    Sprite_AstRunEventActor(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xac) {
     Sprite_AC_Apple(k);
     return;
