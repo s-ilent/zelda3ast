@@ -4338,6 +4338,25 @@ int Sprite_AstSpawnScripted(unsigned source_slot, uint8 what) {
   return j;
 }
 
+// Original broadcast fairy allocator passes the event slot in X, rather
+// than a live sprite index. Use the common original scripted allocator
+// for WRAM aliases and scratch, then apply the caller's fairy properties.
+int Sprite_AstSpawnBroadcastFairy(unsigned event_slot) {
+  assert(ast_sprites.enabled && event_slot == 24);
+  int j = Sprite_AstSpawnScripted(event_slot, 0xe3);
+  if (j < 0) return j;
+  sprite_floor[j] = link_is_on_lower_level;
+  Sprite_SetX(j, BG2HOFS_copy2 + 0x80);
+  Sprite_SetY(j, BG2VOFS_copy2 + 0x40);
+  sprite_D[j] = 0;
+  // $85:A958 is the original poof routine, not fairy actor preparation.
+  // Original additionally clears the allocated garnish's floor byte.
+  int k = GarnishAllocForce();
+  Sprite_SpawnPoofGarnish(j);
+  garnish_floor[k] = 0;
+  return j;
+}
+
 void SpriteFall_Draw(int k, PrepOamCoordsRet *info) {  // 9dffc5
   static const uint8 kSpriteFall_Char[8] = {0x83, 0x83, 0x83, 0x80, 0x80, 0x80, 0xb7, 0xb7};
   OamEnt *oam = GetOamCurPtr();

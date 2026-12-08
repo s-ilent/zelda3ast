@@ -1,5 +1,7 @@
 #include "ast_broadcast.h"
 #include <assert.h>
+#include "sprite.h"
+#include "variables.h"
 
 static uint16_t ReadWord(const uint8_t *p) {
   return p[0] | (uint16_t)p[1] << 8;
@@ -219,6 +221,19 @@ bool AstBroadcast_NativeEvent(uint8_t *ram, unsigned bit, bool activation, void 
       WriteWord(latch, 1);
       WriteWord(active, 0);
       WriteWord(count, 0);
+    }
+    return true;
+  }
+  if (bit == 3) {
+    if (ReadWord(count)) return true;
+    unsigned module = ram[0x10];
+    if (module != 3 && module != 5 && module != 7) return true;
+    if (ram != g_ram || !Sprite_IsAstConfigured()) return false;
+    if (Sprite_AstSpawnBroadcastFairy(x) < 0) return true;
+    WriteWord(count, 300);
+    if (++active[0] == 3) {
+      count[0] = 0; // preserve the original high countdown byte
+      WriteWord(active, 0);
     }
     return true;
   }

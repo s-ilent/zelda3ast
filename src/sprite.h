@@ -313,6 +313,7 @@ void ExecuteCachedSprites();
 void UncacheAndExecuteSprite(int k);
 uint8 Sprite_ConvertVelocityToAngle(uint8 x, uint8 y);
 int Sprite_AstSpawnScripted(unsigned source_slot, uint8 what);
+int Sprite_AstSpawnBroadcastFairy(unsigned event_slot);
 int Sprite_SpawnDynamically(int k, uint8 what, SpriteSpawnInfo *info);
 int Sprite_SpawnDynamicallyEx(int k, uint8 what, SpriteSpawnInfo *info, int j);
 void SpriteFall_Draw(int k, PrepOamCoordsRet *info);
