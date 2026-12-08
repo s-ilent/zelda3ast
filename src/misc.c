@@ -382,7 +382,7 @@ void Module_MainRouting() {  // 8080b5
     return;
   }
   // Shared dialogue module, with unsupported text commands guarded by its consumer.
-  if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors) {
+  if (ZeldaAstOriginalCampaign() && module == 14 && (submodule_index == 1 || submodule_index == 2) && player_is_indoors) {
     Module0E_Interface();
     return;
   }
