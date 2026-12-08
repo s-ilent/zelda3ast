@@ -24,7 +24,10 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 #include "src/messaging.h"
 #include "src/overworld.h"
 int main(int argc, char **argv) {
-  assert(argc==5); size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
+  assert(argc==5 || argc==6);
+  unsigned sword_mode = argc==6 ? atoi(argv[5]) : 0;
+  assert(argc==5 || (sword_mode>=1 && sword_mode<=3));
+  size_t os,as;  uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
   unsigned week=atoi(argv[3]); assert(os==0x100000 && week>=1 && week<=4);
   assert(ZeldaInstallAssetPack(assets,as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
   assert(Sprite_ConfigureAst(orig,os,week,false));
@@ -59,7 +62,7 @@ int main(int argc, char **argv) {
     assert(g_ram[0x10]==1 && !g_ram[0x11] && !g_zenv.ast_intro_save_pending && !g_zenv.ast_intro_presentation_pending);
     // Independently choose valid equipment values for the world-load fixture.
     // No memory is copied from reference to native after either starts.
-    g_ram[0xf359]=ref_ram[0xf359]=f%5;
+    g_ram[0xf359]=ref_ram[0xf359]=sword_mode ? sword_mode : f%5;
     g_ram[0xf35a]=ref_ram[0xf35a]=f%4;
     g_ram[0xf35b]=ref_ram[0xf35b]=0; // original shield loader uses a word index
     g_ram[0xf354]=ref_ram[0xf354]=f%3; // valid glove palette index
@@ -124,7 +127,8 @@ int main(int argc, char **argv) {
     ZeldaAstBuildGlyphIndex();
     sn->astReference=true;
     bool seen_dialogue=false; unsigned free_frames=0; bool moved=false;
-    for(unsigned frame=1;frame<=1500 && free_frames<220 && ((g_ram[0x10]==3 && (g_ram[0x11]==15 || g_ram[0x11]==0)) || g_ram[0x10]==10 || g_ram[0x10]==11);frame++) {
+    unsigned swing_starts=0, swing_ends=0, swing_calls=0, sparkle_frames=0;
+    for(unsigned frame=1;frame<=1500 && free_frames<(sword_mode ? 300 : 220) && ((g_ram[0x10]==3 && (g_ram[0x11]==15 || g_ram[0x11]==0)) || g_ram[0x10]==10 || g_ram[0x10]==11);frame++) {
     fprintf(stderr,"frame %u before: module=%02x sub=%02x subsub=%02x sprites",frame,g_ram[0x10],g_ram[0x11],g_ram[0xb0]);
     for(int k=15;k>=0;k--) if(sprite_state[k]) fprintf(stderr," %d:%02x/%02x/%02x",k,sprite_type[k],sprite_state[k],sprite_ai_state[k]);
     fputc('\n',stderr);
@@ -139,6 +143,9 @@ int main(int argc, char **argv) {
       static const uint16 exit_x[]={0x278,0x1d78,0x178,0x1cf8};
       uint16 target=exit_x[week-1];
       input=link_x_coord>target+1 ? 0x0040 : link_x_coord+1<target ? 0x0080 : 0x0020;
+      // After naturally regained control, press/release B twice before walking out.
+      if (sword_mode && free_frames<=48)
+        input=(free_frames<=3 || (free_frames>=25 && free_frames<=27)) ? 1 : 0;
     }
     uint16 reversed=0,bits=input;
     for(unsigned i=0;i<16;i++,bits>>=1)reversed=(reversed<<1)|(bits&1);
@@ -159,7 +166,15 @@ int main(int argc, char **argv) {
     // constructed fixture, not in the production path.
     g_zenv.ast_reference_seeded=true;
     uint16 prev_x=link_x_coord,prev_y=link_y_coord;
+    bool was_swinging = (button_mask_b_y & 0x80) != 0;
     ZeldaRunFrameInternal(input,1);
+    if (sword_mode && free_frames) {
+      bool swinging = (button_mask_b_y & 0x80) != 0;
+      if (swinging && !was_swinging) swing_starts++;
+      if (!swinging && was_swinging) swing_ends++;
+      if (swinging) swing_calls++;
+      for (int k=0; k<10; k++) if (ancilla_type[k]==0x26) { sparkle_frames++; break; }
+    }
     if(free_frames && (prev_x!=link_x_coord || prev_y!=link_y_coord)) moved=true;
     fprintf(stderr,"pos %04x,%04x -> %04x,%04x handler %02x\n",prev_x,prev_y,link_x_coord,link_y_coord,link_player_handler_state);
     unsigned raw=0,out=0,extra=0,sram=0;
@@ -172,6 +187,12 @@ int main(int argc, char **argv) {
     printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,free_frames);fflush(stdout);if(out || sram || vram || cgram || oam) return 1;
     }
     assert((week==4 || seen_dialogue) && moved && g_ram[0x10]==4 && !g_ram[0x11]);
+    if (sword_mode) {
+      assert(swing_starts==2 && swing_ends==2 && swing_calls);
+      assert((sword_mode==1) == (sparkle_frames==0));
+      fprintf(stderr,"SWORD_FINAL,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,sword_mode,swing_starts,swing_ends,swing_calls,sparkle_frames,free_frames);
+      continue;  // This mode stops at the naturally reached next module.
+    }
     fprintf(stderr,"room %x pos %x,%x exit addresses:",dungeon_room_index,link_x_coord,link_y_coord);
     for(int i=0;i<4;i++) fprintf(stderr," %04x",dung_exit_door_addresses[i]);fputc('\n',stderr);
 
