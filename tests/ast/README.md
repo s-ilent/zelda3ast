@@ -37,8 +37,8 @@ python3 tests/ast/run_overworld_compare.py /path/to/private/corpus /path/to/priv
 ```
 
 Use a fresh, empty results directory outside the checkout. `--jobs N` controls
-parallel engine object compilation (default 2); probes still execute in
-deterministic sequence. Do not run with Python optimization (`-O`), which
+parallel engine object compilation (default 2). See the parallel world
+probe section below; validation and report ordering remain deterministic. Do not run with Python optimization (`-O`), which
 disables the existing assertions. The base selection uses only the US ROM
 from the corpus archive. Other selections retain the original/supplemental
 ROM distinction. No comparison masks or probe fixtures have changed.
@@ -1043,3 +1043,32 @@ SPC payload. No reference-state copy or new exclusions. All existing mandatory
 checks remain required, including zero player OAM scratch differences.
 Both full entrypoints execute the new four processes through `track_a_gate.py`;
 the aggregate report is `original-overworld-opening-stages.csv`.
+
+## Parallel mandatory world probes
+
+The full checkout and authenticated-export gates execute the 36 independent
+Track A world-route probe processes with a bounded worker pool (default 2).
+All per-process ROM and asset inputs are unchanged and read-only. Each
+process has its own native/reference state and private working directory.
+The original validators, exact command arguments, timeout limits, required
+case labels, aggregate counts and comparison fields are retained. Only
+the subprocess executions overlap; raw output recording, comparison
+validation and aggregate CSV assembly follow the original serial order.
+There is no pass on an incomplete batch. A failing or timed-out process
+is reported in fixture order; speculative later results are not validated
+or presented as passes. Pending work is cancelled and active workers
+drained before temporary inputs are removed.
+
+```sh
+python3 tests/ast/run_overworld_compare.py PRIVATE_CORPUS PRIVATE_RESULTS --probe-jobs 4
+python3 tests/ast/run_export_gate.py PRIVATE_CORPUS PRIVATE_RESULTS MANIFEST.json --probe-jobs 4
+python3 tests/ast/run_release_verify.py PRIVATE_CORPUS PRIVATE_RESULTS --pristine-upstream UPSTREAM_CHECKOUT --probe-jobs 4
+```
+
+Use `--probe-jobs 1` for serial diagnosis, or a higher positive value
+within the available CPU/memory budget. `--jobs` continues to control
+compilation separately. Other probe families and focused suites are
+unchanged; this is not a reduced or cached merge gate. Reports retain
+`probe_jobs` and actual process wall times (which can overlap; do not sum
+them as elapsed time). Run ROM-free scheduler controls with
+`python3 -m unittest discover -s tests/ast -p test_ordered_capture.py`.

@@ -16,7 +16,7 @@ from controller_replay import prepare as prepare_replay, execute as execute_repl
 from replay_scenarios import SCENARIOS, ROOM_EXIT
 from matching_control import instrument as instrument_matching, prepare_legacy_probe, install_recordings, execute as execute_matching
 from data_audit import AUDITS, BY_NAME as AUDIT_NAMES, execute as execute_audits
-from verification_integrity import read_csv, validate_exit_identities, validate_room_identities, validate_prefix_identities, failure_summary
+from verification_integrity import read_csv, validate_exit_identities, validate_room_identities, validate_prefix_identities, failure_summary, execute_probe, OrderedCapture
 from pristine_control import export_upstream, install_headless_loader, extract_assets, first_trace_difference
 here=Path(__file__).resolve().parent
 if not __debug__:
@@ -26,6 +26,7 @@ parser.add_argument('corpus',type=Path,nargs='?')
 parser.add_argument('results',type=Path,nargs='?')
 parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay','audits','matching','restored-matching','restored-presentation','restored-title-pages'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
+parser.add_argument('--probe-jobs',type=int,default=2,help='parallel independent world probe processes (1 = serial)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
 parser.add_argument('--chapter',action='append',type=int,choices=range(1,14),help='select upstream reference chapter(s); matching suite')
 parser.add_argument('--matching-frames',type=int,default=600,help='frames per chapter (0 = complete playthrough)')
@@ -59,7 +60,7 @@ if args.matching_frames<0 or (args.chapter and len(set(args.chapter))!=len(args.
 if args.scenario and args.suite!='replay':parser.error('--scenario requires replay suite')
 scenario=SCENARIOS[args.scenario] if args.scenario else ROOM_EXIT
 if args.replay_from and args.suite!='replay':parser.error('--replay-from requires replay suite')
-if args.jobs<1:parser.error('--jobs must be positive')
+if args.jobs<1 or args.probe_jobs<1:parser.error('--jobs and --probe-jobs must be positive')
 corpus=args.corpus.resolve(); out=args.results.resolve();out.mkdir(parents=True,exist_ok=True)
 # Selected suites are diagnostic only; full remains the mandatory merge gate.
 # probe, expected rows per week, supplementary image required, compared fields
@@ -89,21 +90,21 @@ def record_failure(kind,value,tb):
     original_excepthook(kind,value,tb)
 sys.excepthook=record_failure
 def run(args,**kw):return subprocess.run(args,check=True,**kw)
-def capture(label,command,**kw):
-    before=time.monotonic()
+def capture(label,command,_execution=None,**kw):
+    execution=_execution if _execution is not None else execute_probe(command, **kw)
     # Keep private raw output even if the probe fails or times out.
     try:
-        r=subprocess.run(command,check=False,**kw)
+        r=execution.result()
     except subprocess.TimeoutExpired as e:
         (out/(label+'.stdout')).write_bytes(e.stdout or b'')
         (out/(label+'.stderr')).write_bytes(e.stderr or b'')
-        report['cases'].append(dict(test=label,status='TIMEOUT',seconds=round(time.monotonic()-before,3),diagnostics=failure_summary(e.stdout,e.stderr)))
+        report['cases'].append(dict(test=label,status='TIMEOUT',seconds=execution.seconds,diagnostics=failure_summary(e.stdout,e.stderr)))
         save_report()
         raise
     for suffix,data in (('stdout',r.stdout),('stderr',r.stderr)):
         if data is not None:
             (out/(label+'.'+suffix)).write_bytes(data.encode() if isinstance(data,str) else data)
-    report['cases'].append(dict(test=label,status='EXECUTED' if r.returncode==0 else 'FAILED',returncode=r.returncode,seconds=round(time.monotonic()-before,3)))
+    report['cases'].append(dict(test=label,status='EXECUTED' if r.returncode==0 else 'FAILED',returncode=r.returncode,seconds=execution.seconds))
     if r.returncode:
         report['cases'][-1]['diagnostics']=failure_summary(r.stdout,r.stderr)
     save_report()
@@ -145,6 +146,7 @@ with tempfile.TemporaryDirectory() as tmp:
     report['validated_rom_sha256']={}
     report['compiler']=subprocess.check_output(['cc','--version'],text=True).splitlines()[0]
     report['jobs']=args.jobs
+    report['probe_jobs']=args.probe_jobs
     save_report()
     print('verification source:',report['source_head'],flush=True)
     inc=t/'include';inc.mkdir();(inc/'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
@@ -332,5 +334,5 @@ with tempfile.TemporaryDirectory() as tmp:
         print('historical suite',report['status'],total,'rows',passed,'cases passed',len(failures),'failed',flush=True)
         sys.exit(1 if failures else 0)
     from full_gate_cases import execute_full
-    execute_full(args,t,src,assets,out,hashes,report,capture,save_report,here,corpus,
+    execute_full(args,t,src,assets,out,hashes,report,OrderedCapture(capture, args.probe_jobs),save_report,here,corpus,
                  base if args.pristine_upstream else None,base_assets if args.pristine_upstream else None)
