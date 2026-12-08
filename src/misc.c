@@ -609,8 +609,7 @@ static uint8 ast_load_entrance_override;
 static AstBedInfo ast_beds[4];
 const AstBedInfo *ZeldaAstGetBedInfo() {
   unsigned episode = WORD(g_ram[0x2b2]) >> 1;
-  // The fourth episode has a player-start record but no blanket record.
-  if (episode >= 3) Die("Original AST has no verified Week 4 bed/blanket entry");
+  if (episode >= 4) Die("Invalid original AST bed episode");
   return &ast_beds[episode];
 }
 
@@ -633,10 +632,9 @@ bool ZeldaConfigureAstWorldLoad(const uint8 *rom, size_t size) {
     b->x = bed[2*i] | bed[2*i+1]<<8;
     b->y = bed[8+2*i] | bed[9+2*i]<<8;
     b->timer = bed[16+i]; b->direction = bed[20+i]; b->pose = bed[24+i];
-    if (i < 3) {
-      b->blanket_x = blanket[2*i] | blanket[2*i+1]<<8;
-      b->blanket_y = blanket[6+2*i] | blanket[7+2*i]<<8;
-    }
+    // Fourth entry overlaps the following original ROM bytes.
+    b->blanket_x = blanket[2*i] | blanket[2*i+1]<<8;
+    b->blanket_y = blanket[6+2*i] | blanket[7+2*i]<<8;
   }
   return ZeldaConfigureAstDungeonEntrance(rom, size);
 }
@@ -741,27 +739,41 @@ void ZeldaAstDungeonEntryPrefix(void) {
   ZeldaAstWorldLoadDungeonEntrance();
 }
 
-// Original module 01, including restoration of a temporary entrance.
-// Share the original dungeon room and audio-bank loader.
-void ZeldaAstWorldLoadModule() {
-  ZeldaAstWorldLoadPrefix();
-  uint8 previous = 0;
-  AstWorldLoadRoute route = ZeldaAstWorldLoadPrepareRoute(&previous);
-  ZeldaAstWorldLoadHudAndRoute(route);
-  if (route == kAstWorldLoad_Overworld) return;
-  ZeldaAstWorldLoadDungeonEntrance();
-  AstLoadDungeonRoomAndActors();
-  if (route == kAstWorldLoad_DungeonTemporaryEntrance)
-    g_ram[0xf3ca] = previous;
-}
-
-// Original $82:829F through the song-bank transfer at $82:9BFC.
-static void AstLoadDungeonRoomAndActors(void) {
+// Original room and actor loader, split only at the synchronous SPC boundary.
+static void AstLoadDungeonRoomAndActorsBeforeAudio(void) {
   ZeldaAstDungeonLoadRoomGraphics();
   ZeldaAstDungeonLoadTilesetsAndLighting();
   ZeldaAstDungeonPreparePlayerAndFollower();
   ZeldaAstDungeonFinalizeActors();
+}
+
+static void AstLoadDungeonRoomAndActors(void) {
+  AstLoadDungeonRoomAndActorsBeforeAudio();
   ZeldaAstLoadDungeonSpcIfNeeded();
+}
+
+// Shared original module 01 prefix. Caller retains the temporary entrance
+// until the audio selection returns.
+AstWorldLoadRoute ZeldaAstWorldLoadBeforeAudio(uint8 *previous) {
+  ZeldaAstWorldLoadPrefix();
+  AstWorldLoadRoute route = ZeldaAstWorldLoadPrepareRoute(previous);
+  ZeldaAstWorldLoadHudAndRoute(route);
+  if (route == kAstWorldLoad_Overworld) return route;
+  ZeldaAstWorldLoadDungeonEntrance();
+  AstLoadDungeonRoomAndActorsBeforeAudio();
+  return route;
+}
+
+void ZeldaAstWorldLoadAfterAudio(uint8 previous, bool temporary) {
+  if (temporary) g_ram[0xf3ca] = previous;
+}
+
+void ZeldaAstWorldLoadModule() {
+  uint8 previous = 0;
+  AstWorldLoadRoute route = ZeldaAstWorldLoadBeforeAudio(&previous);
+  if (route == kAstWorldLoad_Overworld) return;
+  ZeldaAstLoadDungeonSpcIfNeeded();
+  ZeldaAstWorldLoadAfterAudio(previous, route == kAstWorldLoad_DungeonTemporaryEntrance);
 }
 
 void Module05_LoadFile() {  // 828136

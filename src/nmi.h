@@ -4,6 +4,8 @@
 void NMI_UploadSubscreenOverlayFormer();
 void NMI_UploadSubscreenOverlayLatter();
 void Interrupt_NMI(uint16 joypad_input);
+// First original cold NMI only; normal avatar DMA validation remains mandatory.
+void Interrupt_NMI_OriginalCold(uint16 joypad_input);
 void NMI_ReadJoypads(uint16 joypad_input);
 bool ZeldaConfigureAstAvatarGraphics(const uint8 *rom, size_t size);
 void NMI_DoUpdates();
