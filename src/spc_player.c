@@ -209,7 +209,14 @@ static void WriteVolumeToDsp(SpcPlayer *p, Channel *c, uint16 volume) {
   for (int i = 0; i < 2; i++) {
     int j = volume >> 8;
     uint8 t;
-    if (j >= 21) {
+    if (p->original_ast) {
+      // Original $0F9E-$0FAF reads the relocated pan table directly.
+      // Index and delta are bytes, including when a fade wraps outside
+      // the nominal pan range. Do not clamp or read the ALTTP table.
+      uint8 a = p->ram[0x117b + j];
+      uint8 delta = p->ram[0x117c + j] - a;
+      t = a + (delta * (uint8)volume >> 8);
+    } else if (j >= 21) {
       t = p->ram[j + 0x1178] + ((p->ram[j + 0x1179] - p->ram[j + 0x1178]) * (uint8)volume >> 8);
     } else {
       t = kVolumeTable[j] + ((kVolumeTable[j + 1] - kVolumeTable[j]) * (uint8)volume >> 8);
@@ -754,7 +761,8 @@ static void Sfx_TurnOffChannel(SpcPlayer *p, Channel *c) {
   if (p->echo_channels & p->current_bit && !(p->reg_EON & p->current_bit)) {
     p->reg_EON |= p->current_bit;
     Dsp_Write(p, EON, p->reg_EON);
-    p->sfx_channels_echo_mask2 &= ~p->current_bit;
+    if (p->original_ast) p->sfx_channels_echo_mask2 -= p->current_bit;
+    else p->sfx_channels_echo_mask2 &= ~p->current_bit;
   }
 }
 
@@ -853,7 +861,8 @@ static void Sfx_ChannelTick(SpcPlayer *p, Channel *c, bool is_continue) {
         } else {
           c->final_volume = cmd * 2;
           c->pan_flag_with_phase_invert = 10;
-          WriteVolumeToDsp(p, c, (p->sfx_start_arg_pan & 0x80 ? 16 : p->sfx_start_arg_pan & 0x40 ? 4 : 10) << 8);
+          WriteVolumeToDsp(p, c, (p->sfx_start_arg_pan & 0x80 ? (p->original_ast ? 12 : 16) :
+                                 p->sfx_start_arg_pan & 0x40 ? (p->original_ast ? 8 : 4) : 10) << 8);
           cmd = p->ram[++p->sfx_sound_ptr_cur];
         }
       }
@@ -1027,12 +1036,14 @@ found_channel:
   p->sfx_channel_bit = p->current_bit;
   p->is_chan_on |= p->current_bit;
   if (p->sfx_play_echo_flag)
-    p->sfx_channels_echo_mask2 |= p->current_bit;
+    p->sfx_channels_echo_mask2 |= p->original_ast ? p->is_chan_on : p->current_bit;
   Sfx_MaybeDisableEcho(p);
   return c;
 }
 
 static void Port2_HandleCmd(SpcPlayer *p) {
+  // AST filters pan-only commands at entry, not inside the chained loop.
+  if (p->original_ast && !(p->new_value_from_snes[2] & 0x3f)) return;
   while (p->new_value_from_snes[2] != 0 && p->is_chan_on != 0xff) {
     Channel *c = Port2_AllocateChan(p);
     c->sfx_pan = p->new_value_from_snes[2] & 0xc0;
@@ -1091,12 +1102,14 @@ found_channel:
   p->sfx_channel_bit = p->current_bit;
   p->is_chan_on |= p->current_bit;
   if (p->sfx_play_echo_flag)
-    p->sfx_channels_echo_mask2 |= p->current_bit;
+    p->sfx_channels_echo_mask2 |= p->original_ast ? p->is_chan_on : p->current_bit;
   Sfx_MaybeDisableEcho(p);
   return c;
 }
 
 static void Port3_HandleCmd(SpcPlayer *p) {
+  // AST filters pan-only commands at entry, not inside the chained loop.
+  if (p->original_ast && !(p->new_value_from_snes[3] & 0x3f)) return;
   while (p->new_value_from_snes[3] != 0 && p->is_chan_on != 0xff) {
     Channel *c = Port3_AllocateChan(p);
     c->sfx_pan = p->new_value_from_snes[3] & 0xc0;
@@ -1136,10 +1149,13 @@ static void Spc_Loop_Part1(SpcPlayer *p) {
   p->key_OFF = p->key_ON = 0;
 }
 
-static void Spc_Loop_Part2(SpcPlayer *p, uint8 ticks) {
+// Advance the SFX and music accumulators. Keep the music command boundary
+// separate so a synchronous bank transfer can be verified there.
+static bool Spc_Loop_AdvanceTimers(SpcPlayer *p, uint8 ticks) {
   int t = p->sfx_timer_accum + (uint8)(ticks * 0x38);
   p->sfx_timer_accum = t;
   if (t >= 256) {
+    if (p->original_ast) p->cur_chan_bit = 0;
     Port1_StartNewSound(p);
     Port1_HandleCmd(p);
     ReadPortFromSnes(p, 1);
@@ -1158,7 +1174,11 @@ static void Spc_Loop_Part2(SpcPlayer *p, uint8 ticks) {
 
   t = p->main_tempo_accum + (uint8)(ticks * HIBYTE(p->tempo));
   p->main_tempo_accum = t;
-  if (t >= 256) {
+  return t >= 256;
+}
+
+static void Spc_Loop_Part2(SpcPlayer *p, uint8 ticks) {
+  if (Spc_Loop_AdvanceTimers(p, ticks)) {
     Port0_HandleMusic(p);
     ReadPortFromSnes(p, 0);
   } else if (p->port_to_snes[0]) {
@@ -1274,11 +1294,76 @@ bool SpcPlayer_ExtractAstOverworldBank(const uint8 *rom, size_t size,
   return true;
 }
 
-void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data) {
-  Dsp_Write(p, EVOLL, 0);
-  Dsp_Write(p, EVOLR, 0);
-  Dsp_Write(p, KOF, 0xff);
+// The original cold-start upload at $80:894D installs nine blocks and
+// starts the driver at $0800. Read the actual ROM, including the modified
+// sound-effect data, rather than substitute the US ALTTP generated bank.
+bool SpcPlayer_ExtractAstStartupBank(const uint8 *rom, size_t size, AstStartupSpcBank *bank) {
+  if (!rom || !bank || size != 0x100000) return false;
+  const uint8 *routine = rom + 0x094d;
+  if (routine[0] != 0xa9 || routine[2] != 0x85 || routine[3] != 0 ||
+      routine[4] != 0xa9 || routine[6] != 0x85 || routine[7] != 1 ||
+      routine[8] != 0xa9 || routine[10] != 0x85 || routine[11] != 2 ||
+      routine[12] != 0x78 || routine[13] != 0x20 ||
+      routine[14] != 0xd4 || routine[15] != 0x88 ||
+      routine[16] != 0x58 || routine[17] != 0x60) return false;
+  unsigned address = routine[1] | routine[5] << 8 | routine[9] << 16;
+  if (address != 0x998000) return false;
+  size_t offset = ((address >> 16) & 127) * 32768u + (address & 32767);
+  if (offset + sizeof(bank->stream) > size) return false;
+  const uint8 *data = rom + offset, *p = data;
+  static const uint16 shape[][2] = {
+    {0x70,0x3c00}, {0x7aa0,0x4000}, {0xae,0x3d00}, {0xfa5,0x0800},
+    {0x1090,0x17c0}, {0xe1,0x3e00}, {0x20c,0x2880}, {0x2dae,0xd000},
+    {0x688,0x2b00}, {0,0x0800},
+  };
+  for (unsigned i = 0; i < countof(shape); i++) {
+    if ((size_t)(p - data) + 4 + shape[i][0] > sizeof(bank->stream) ||
+        (p[0] | p[1] << 8) != shape[i][0] || (p[2] | p[3] << 8) != shape[i][1])
+      return false;
+    p += 4 + shape[i][0];
+  }
+  if ((size_t)(p - data) != sizeof(bank->stream)) return false;
+  memcpy(bank->stream, data, sizeof(bank->stream));
+  return true;
+}
 
+// The two full runtime banks share the original $80:8969 upload tail.
+// $80:897D has no established original caller; extract it without wiring
+// it to any gameplay module until that caller is verified.
+static bool ExtractAstMusicBank(const uint8 *rom, size_t size, unsigned entry,
+                                unsigned address, uint16 len0, uint16 dest0,
+                                uint16 len1, uint16 dest1, uint8 *out, size_t out_size) {
+  if (!rom || !out || size != 0x100000 || out_size != (size_t)len0 + len1 + 12)
+    return false;
+  const uint8 *r = rom + entry - 0x8000;
+  if (r[0] != 0xa9 || r[2] != 0x85 || r[3] != 0 ||
+      r[4] != 0xa9 || r[6] != 0x85 || r[7] != 1 || r[8] != 0xa9 || r[10] != 0x80 ||
+      (int)entry + 12 + (int8)r[11] != 0x8969 ||
+      (unsigned)(r[1] | r[5] << 8 | r[9] << 16) != address)
+    return false;
+  size_t offset = ((address >> 16) & 127) * 32768u + (address & 32767);
+  if (offset + out_size > size) return false;
+  const uint8 *p = rom + offset;
+  if ((p[0] | p[1] << 8) != len0 || (p[2] | p[3] << 8) != dest0) return false;
+  const uint8 *q = p + 4 + len0;
+  if ((q[0] | q[1] << 8) != len1 || (q[2] | q[3] << 8) != dest1) return false;
+  q += 4 + len1;
+  if (q[0] || q[1] || q[2] || q[3] != 8) return false;
+  memcpy(out, p, out_size);
+  return true;
+}
+
+bool SpcPlayer_ExtractAstDungeonBank(const uint8 *rom, size_t size, AstDungeonSpcBank *bank) {
+  return bank && ExtractAstMusicBank(rom, size, 0x8971, 0x9b8000, 0x2cbf, 0xd000,
+                                     0x50c, 0x2b00, bank->stream, sizeof(bank->stream));
+}
+
+bool SpcPlayer_ExtractAstAuxiliaryBank(const uint8 *rom, size_t size, AstAuxiliarySpcBank *bank) {
+  return bank && ExtractAstMusicBank(rom, size, 0x897d, 0x9ad380, 0x1060, 0xd000,
+                                     0x1038, 0x2900, bank->stream, sizeof(bank->stream));
+}
+
+static void CopyUploadBlocks(SpcPlayer *p, const uint8_t *data) {
   for (;;) {
     int numbytes = data[0] | data[1] << 8;
     if (numbytes == 0)
@@ -1289,6 +1374,25 @@ void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data) {
       p->ram[target++ & 0xffff] = *data++;
     } while (--numbytes);
   }
+}
+
+void SpcPlayer_InitializeAst(SpcPlayer *p, const AstStartupSpcBank *bank) {
+  // The IPL transfer happens before original driver reset. Native reset
+  // zeroes all RAM; install the verified nonoverlapping data blocks after
+  // reset without the runtime upload's extra DSP writes or state clearing.
+  SpcPlayer_Initialize(p);
+  CopyUploadBlocks(p, bank->stream);
+  // The original reset advances its initially zero LFSR once at $0868.
+  p->lfsr_value = 0x0080;
+  p->original_ast = true;
+}
+
+void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data) {
+  Dsp_Write(p, EVOLL, 0);
+  Dsp_Write(p, EVOLR, 0);
+  Dsp_Write(p, KOF, 0xff);
+
+  CopyUploadBlocks(p, data);
   p->pause_music_ctr = 0;
   p->port_to_snes[0] = 0;
   p->port1_active = 0;
@@ -1298,12 +1402,16 @@ void SpcPlayer_Upload(SpcPlayer *p, const uint8_t *data) {
   p->input_ports[0] = p->input_ports[1] = p->input_ports[2] = p->input_ports[3] = 0;
 }
 
-void SpcPlayer_UploadAstOverworldBank(SpcPlayer *p, const AstOverworldSpcBank *bank) {
-  SpcPlayer_Upload(p, bank->stream);
+void SpcPlayer_UploadAstRuntimeBank(SpcPlayer *p, const uint8_t *stream) {
+  SpcPlayer_Upload(p, stream);
   // Original SPC $0A2B returns to the normal port-0 read ($08C7).
   // $FF was a synchronous transfer command, not a queued music request.
   p->new_value_from_snes[0] = 0;
   p->last_value_from_snes[0] = 0;
+}
+
+void SpcPlayer_UploadAstOverworldBank(SpcPlayer *p, const AstOverworldSpcBank *bank) {
+  SpcPlayer_UploadAstRuntimeBank(p, bank->stream);
 }
 
 // =======================================

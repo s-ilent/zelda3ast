@@ -17,9 +17,13 @@ void ZeldaRestoreMusicAfterLoad_Locked(bool is_reset);
 void ZeldaSaveMusicStateToRam_Locked();
 void ZeldaPushApuState();
 
-// Original AST only: cache the validated ROM-backed transfer at configuration.
+// Original AST only: cache validated ROM-backed startup, outdoor and dungeon transfers.
 bool ZeldaConfigureAstOverworldSpc(const uint8 *rom, size_t size);
+// Original startup upload at $80:894D. Independent boot owner only.
+void ZeldaAstInitializeSpc(void);
 // Original $82:852B through RTS; call after outdoor properties, before map loading.
 void ZeldaAstFinishOverworldSpc(void);
+// Original $82:9BFC, call at the original dungeon song-bank boundary.
+void ZeldaAstLoadDungeonSpcIfNeeded(void);
 
 #endif  // ZELDA3_AUDIO_H_
