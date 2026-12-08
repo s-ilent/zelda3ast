@@ -269,6 +269,7 @@ static void ClearOamBuffer() {  // 80841e
 static struct {
   bool configured;
   uint16 masks[4][60], delays[4][60];
+  AstEventTables event_tables;
   uint16 glyph_index[513];
   uint8 save_defaults[62], save_defaults_debug[62];
   uint16 start_identity_masks[7], start_signature, start_thresholds[4][2];
@@ -346,6 +347,7 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   ast_campaign.title_state = (AstRestoredTitlePage){0};
   if (!rom || (size != 0x400000 && size != 0x100000) || week < 1 || week > 4) return false;
   bool original = size == 0x100000;
+  if (original && !AstBroadcast_ExtractEventTables(rom, size, &ast_campaign.event_tables)) return false;
   const uint8 *p = rom + AstCampaignRomOffset(roots[week - 1]);
   if (memcmp(p, "\x8b\x4b\xab\xac\xb2\x02\xb9", 7) ||
       p[9] != 0x85 || p[10] != 2 || p[11] != 0xb9 ||
@@ -866,7 +868,7 @@ static void AstCampaignPreFrame(void) {
     AstCampaignSet(0x4d9, ast_campaign.delays[e / 2][m]);
     if (ast_campaign.original) {
       if (!AstBroadcast_ActivateEvents(g_ram, mask, ast_campaign.delays[e / 2][m],
-                                       AstBroadcast_NativeEvent, NULL)) abort();
+                                       AstBroadcast_NativeEvent, &ast_campaign.event_tables)) abort();
     } else {
       // Keep the previously bounded restoration path unchanged.
       for (int slot = 30; slot >= 0; slot -= 2, mask >>= 1) {
@@ -883,7 +885,7 @@ static void AstCampaignPreFrame(void) {
     sound_effect_1 = 6;
   }
   if (ast_campaign.original) {
-    if (!AstBroadcast_UpdateEvents(g_ram, AstBroadcast_NativeEvent, NULL)) abort();
+    if (!AstBroadcast_UpdateEvents(g_ram, AstBroadcast_NativeEvent, &ast_campaign.event_tables)) abort();
   } else {
     for (unsigned slot = 0; slot < 32; slot += 2)
       if (AstCampaignGet(0x1e40 + slot)) abort();
