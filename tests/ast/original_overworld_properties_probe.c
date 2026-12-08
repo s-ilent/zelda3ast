@@ -67,8 +67,12 @@ int main(int argc, char **argv) {
     RunWithApu(sn,0x80,0x894d,0x895e,&boot_sp);
     for(unsigned i=0;i<300000;i++)apu_cycle(sn->apu);
     assert(!sn->apu->romReadable && !sn->apu->outPorts[0]);
+#ifdef AST96_ROUNDTRIP
+    ZeldaAstInitializeSpc();
+#else
     SpcPlayer_Initialize(g_zenv.player);
     SpcPlayer_Upload(g_zenv.player,orig+0xc8000);
+#endif
 #endif
     g_ram[0x11]=2;g_ram[0xb0]=6; g_ram[0x40c]=0xff;
     g_ram[0x1fff0]=0x20;g_ram[0x1fff1]=0x11;g_ram[0x1fff2]=0x34;g_ram[0x1fff3]=0x12;g_ram[0x1fff9]=19;g_ram[0x1ffff]=(f&1)?55:21;
@@ -297,10 +301,47 @@ int main(int argc, char **argv) {
       if(!CheckOpening(sn,minsp,week,id,stage,fs))return 1;
     }
     assert(ZeldaGetMainModule()==6);
+#ifdef AST96_ROUNDTRIP
+    // Continue from the actual dispatcher entry, not a synthetic call to the
+    // room loader. The original caller's DB is $00, not $82.
+    uint16 previous_x=link_x_coord, previous_y=link_y_coord;
+    bool entered=false;
+    for(unsigned n=0;n<51;n++){
+      c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      uint16 input=n<19?0:n<35?0x0010:0x0020;
+      sn->portAutoRead[0]=n<19?0:n<35?0x0800:0x0400;unsigned fs=0;
+      while(!(c->k==0x80&&c->pc==0x8088&&c->sp==0x1ff)){
+        if(c->k==0x82&&c->pc==0x8259){assert(!n && c->db==0);entered=true;}
+        assert(++fs<15000000);cpu_runOpcode(c);for(unsigned k=0;k<3;k++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+      ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
+      while(!(c->k==0x80&&c->pc==0x8088&&c->sp==0x1ff)){assert(++fs<15000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
+      ZeldaRunFrameInternal(input,1);
+      char stage[16];snprintf(stage,sizeof(stage),"reload%u",n);
+      if(!CheckOpening(sn,minsp,week,id,stage,fs))return 1;
+      assert(ZeldaGetMainModule()==7 && submodule_index==(n<18?15:0));
+      if(n>=19) {
+        fprintf(stderr,"INSIDE96,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n-19,input,previous_x,previous_y,link_x_coord,link_y_coord);
+        previous_x=link_x_coord;previous_y=link_y_coord;
+      } else if(n==18) {previous_x=link_x_coord;previous_y=link_y_coord;}
+      if(!n) {
+        assert(entered && flag_which_music_type==1 && ref_ram[0x136]==1);
+        const uint8 *payload=orig+0xd8000;
+        assert(!memcmp(g_zenv.player->ram+0xd000,sn->apu->ram+0xd000,0x2cbf));
+        assert(!memcmp(sn->apu->ram+0xd000,payload+4,0x2cbf));
+        assert(!memcmp(g_zenv.player->ram+0x2b00,sn->apu->ram+0x2b00,0x50c));
+        assert(!memcmp(sn->apu->ram+0x2b00,payload+8+0x2cbf,0x50c));
+      }
+
+    }
+    assert(player_is_indoors && dungeon_room_index==dungeon_room_index2 && !submodule_index);
+#else
     unsigned ds=RunWithApu(sn,0x82,0x8259,0x829f,&minsp);
     ZeldaAstDungeonEntryPrefix();
     if(!CheckOpening(sn,minsp,week,id,"dungeon_entrance",ds))return 1;
     assert(player_is_indoors && dungeon_room_index==dungeon_room_index2);
+
+#endif
 
 #endif
 #ifdef AST94_TRANSITION
