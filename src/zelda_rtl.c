@@ -854,6 +854,7 @@ static void AstCampaignPreFrame(void) {
   unsigned h = g_ram[0x1fff9], m = g_ram[0x1ffff];
   unsigned bcd = (m / 10) * 16 + m % 10;
   if (!ast_campaign.configured) abort();
+  AstEventContext event = {&ast_campaign.event_tables, g_zenv.sram, g_zenv.sram_size, NULL};
   AstCampaignSet(0x4cb, h / 10 * 2);
   AstCampaignSet(0x4cd, h % 10 * 2);
   AstCampaignSet(0x4cf, m / 10 * 2);
@@ -868,7 +869,7 @@ static void AstCampaignPreFrame(void) {
     AstCampaignSet(0x4d9, ast_campaign.delays[e / 2][m]);
     if (ast_campaign.original) {
       if (!AstBroadcast_ActivateEvents(g_ram, mask, ast_campaign.delays[e / 2][m],
-                                       AstBroadcast_NativeEvent, &ast_campaign.event_tables)) abort();
+                                       AstBroadcast_NativeEvent, &event)) abort();
     } else {
       // Keep the previously bounded restoration path unchanged.
       for (int slot = 30; slot >= 0; slot -= 2, mask >>= 1) {
@@ -885,7 +886,7 @@ static void AstCampaignPreFrame(void) {
     sound_effect_1 = 6;
   }
   if (ast_campaign.original) {
-    if (!AstBroadcast_UpdateEvents(g_ram, AstBroadcast_NativeEvent, &ast_campaign.event_tables)) abort();
+    if (!AstBroadcast_UpdateEvents(g_ram, AstBroadcast_NativeEvent, &event)) abort();
   } else {
     for (unsigned slot = 0; slot < 32; slot += 2)
       if (AstCampaignGet(0x1e40 + slot)) abort();

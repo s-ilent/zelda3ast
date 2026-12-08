@@ -233,6 +233,7 @@ void AncillaAdd_DwarfPoof(uint8 ain, uint8 yin);
 void ZeldaAstAddOpeningAnnouncement(void);
 void AncillaAdd_BushPoof(uint16 x, uint16 y);
 void AncillaAdd_EtherSpell(uint8 a, uint8 y);
+void Ancilla_AstBroadcastSpell(bool ether, const uint8 *bombos_table);
 void AncillaAdd_VictorySpin();
 void AncillaAdd_MagicPowder(uint8 a, uint8 y);
 void AncillaAdd_WallTapSpark(uint8 a, uint8 y);

@@ -29,12 +29,21 @@ bool AstBroadcast_UpdateEvents(uint8_t *ram, AstEventHandler *handler, void *con
 // The host must separately authenticate the ROM revision.
 typedef struct AstEventTables {
   uint16_t stage[4], weather_start[2], weather_end[2];
+  uint8_t bombos[256];
+  uint16_t selection_mask[4], selection_value[10];
 } AstEventTables;
 bool AstBroadcast_ExtractEventTables(const uint8_t *rom, size_t size, AstEventTables *out);
-// Verified original shared handlers, health, weather and stage. Context is an
-// AstEventTables pointer for handlers that require ROM-backed thresholds.
-// Episode is read
-// from WRAM $02B2. Unsupported handlers return false without executing a body.
+// The SRAM view uses the existing AST layout ($12:5000 -> offset $2000).
+// A NULL io means no attached receiver; otherwise both callbacks are required.
+// Neither the scheduler nor its context owns save or radio playback state.
+typedef struct AstEventContext {
+  const AstEventTables *tables;
+  const uint8_t *sram;
+  size_t sram_size;
+  const AstBroadcastIo *io;
+} AstEventContext;
+// Context is an AstEventContext pointer. Episode is read from WRAM $02B2.
+// False denotes an unavailable dependency or invalid episode/bit.
 bool AstBroadcast_NativeEvent(uint8_t *ram, unsigned bit, bool activation, void *context);
 
 #endif

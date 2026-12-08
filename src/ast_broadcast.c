@@ -1,6 +1,9 @@
 #include "ast_broadcast.h"
 #include <assert.h>
 #include "sprite.h"
+#include "ancilla.h"
+#include "player.h"
+#include <string.h>
 #include "variables.h"
 
 static uint16_t ReadWord(const uint8_t *p) {
@@ -118,9 +121,30 @@ bool AstBroadcast_ExtractEventTables(const uint8_t *rom, size_t size, AstEventTa
   const uint8_t *directory = Bank8c(rom, ReadWord(root + 0x4d), 8);
   if (!directory) return false;
   AstEventTables result = {0};
+  // Shared Bombos constructor's indexed byte table is relocated in AST.
+  const uint8_t *operand = rom + 8 * 32768u + 0x3140;
+  if (operand[0] != 0xb9) return false;
+  unsigned bombos = ReadWord(operand + 1);
+  if (bombos < 0x8000 || bombos > 0xff00) return false;
+  memcpy(result.bombos, rom + 8 * 32768u + bombos - 0x8000, 256);
+  unsigned selection_handler = 0;
   for (unsigned ep = 0; ep < 4; ep++) {
     const uint8_t *table = Bank8c(rom, ReadWord(directory + 2 * ep), 64);
     if (!table) return false;
+    unsigned selection = ReadWord(table + EventSlot(13));
+    if (!ep) {
+      selection_handler = selection;
+      const uint8_t *handler = Bank8c(rom, selection, 0x43);
+      if (!handler || handler[0] != 0xac || ReadWord(handler + 1) != 0x2b2 ||
+          handler[3] != 0xb9 || handler[0x10] != 0xaf ||
+          handler[0x11] != 0x12 || handler[0x12] != 0x54 || handler[0x13] != 0x12 ||
+          handler[0x24] != 0xb9) return false;
+      const uint8_t *mask = Bank8c(rom, ReadWord(handler + 4), 8);
+      const uint8_t *value = Bank8c(rom, ReadWord(handler + 0x25), 20);
+      if (!mask || !value) return false;
+      for (unsigned i = 0; i < 4; i++) result.selection_mask[i] = ReadWord(mask + 2 * i);
+      for (unsigned i = 0; i < 10; i++) result.selection_value[i] = ReadWord(value + 2 * i);
+    } else if (selection != selection_handler) return false;
     const uint8_t *stage = Bank8c(rom, ReadWord(table + 32 + EventSlot(7)), 0x1e);
     if (!stage || stage[0] != 0xac || ReadWord(stage + 1) != 0x2b2 ||
         stage[3] != 0xaf || stage[7] != 0xd9) return false;
@@ -185,7 +209,8 @@ static void UpdateWeather(uint8_t *ram, uint8_t *active, const AstEventTables *t
 }
 
 bool AstBroadcast_NativeEvent(uint8_t *ram, unsigned bit, bool activation, void *context) {
-  const AstEventTables *tables = context;
+  const AstEventContext *event = context;
+  const AstEventTables *tables = event ? event->tables : NULL;
   unsigned episode = ReadWord(ram + 0x2b2);
   if (episode > 6 || (episode & 1) || bit >= 16) return false;
   episode >>= 1;
@@ -197,6 +222,22 @@ bool AstBroadcast_NativeEvent(uint8_t *ram, unsigned bit, bool activation, void 
   uint8_t *latch = ram + 0x1e00 + x, *count = ram + 0x1e20 + x, *active = ram + 0x1e40 + x;
   if (activation) {
     if (noop[episode] & b) return true;
+    if (bit == 13) {
+      if (!tables) return false;
+      uint16_t mask = tables->selection_mask[episode];
+      bool selected = (ReadWord(ram + 0xf2db) & mask) != 0;
+      if (!selected && (!event->sram || event->sram_size < 0x2414)) return false;
+      WriteWord(ram + 2, mask);
+      if (!selected) {
+        // $12:5412 is BS-X battery-backed save memory, not random/open bus.
+        // The original reads a word, but uses only its low byte modulo ten.
+        unsigned value = tables->selection_value[event->sram[0x2412] % 10] << 5;
+        WriteWord(ram, value);
+        WriteWord(ram + 0xf2e5, ReadWord(ram + 0xf2e5) | value);
+        WriteWord(ram + 0xf2db, ReadWord(ram + 0xf2db) | mask);
+      }
+      return true;
+    }
     if (bit == 1) {
       WriteWord(latch, 1);
       WriteWord(active, ReadWord(active) + 1);
@@ -216,6 +257,24 @@ bool AstBroadcast_NativeEvent(uint8_t *ram, unsigned bit, bool activation, void 
     return false;
   }
   if ((noop[episode] & b) || bit == 13) return true;
+  if (bit == 1) {
+    unsigned module = ram[0x10];
+    if (module < 2) return true;
+    if (module != 0x17) {
+      bool mute = episode == 3 && !(ram[0xf0b5] & 8);
+      const AstBroadcastIo *io = event ? event->io : NULL;
+      if (mute && io && (!io->read || !io->write)) return false;
+      ram[0x1e86] = module;
+      ram[0x1e87] = ram[0x11];
+      ram[0x10] = 0x17;
+      ram[0x11] = 0;
+      // Final week: read-modify-write the SoundLink mute bit. No receiver
+      // means no external radio to mute. Wire $17 is still a separate module.
+      if (mute && io) io->write(io->context, 0x2197, io->read(io->context, 0x2197) | 0x80);
+    }
+    WriteWord(active, 0);
+    return true;
+  }
   if (generic[episode] & b) {
     if (ReadWord(latch) || !ReadWord(count)) {
       WriteWord(latch, 1);
@@ -235,6 +294,37 @@ bool AstBroadcast_NativeEvent(uint8_t *ram, unsigned bit, bool activation, void 
       count[0] = 0; // preserve the original high countdown byte
       WriteWord(active, 0);
     }
+    return true;
+  }
+  if (bit == 5) {
+    if (ReadWord(count)) return true;
+    unsigned state = ram[0x5d];
+    if (state == 4 ? !ram[0xf356] :
+        (state != 0 && state != 0x11 && state != 0x17 && state != 0x12)) return true;
+    if (ram[0x301] & 0xd3) return true;
+    unsigned module = ReadWord(ram + 0x10);
+    if (module != 7 && !(module == 5 && ram[0x8a] != 0x18) &&
+        !(module == 3 && ram[0x40c] != 0xff)) return true;
+    bool found = false;
+    for (unsigned i = 0; i < 16; i++)
+      if (ram[0xdd0+i] && ram[0xe20+i] != 0x6c) { found = true; break; }
+    if (!found) return true;
+    if (!tables || ram != g_ram) return false;
+    ram[0x3a] &= 0x80;
+    ram[0x37a] = ram[0x300] = ram[0x30d] = ram[0x5e] = 0;
+    // The original cancellation uses an 8-bit STZ at $032B, while
+    // the shared native helper clears the full ALTTP word.
+    uint8_t swim_high = ram[0x32c];
+    Link_CancelDash();
+    ram[0x32c] = swim_high;
+    ram[0x1e85] = 0;
+    if (state == 4) { ram[0x1e85] = 4; ram[0x2e] = 0; }
+    bool ether = ram[0x1a] & 1;
+    if (ether) ram[0x31d] = 1;
+    Ancilla_AstBroadcastSpell(ether, tables->bombos);
+    ram[0x5d] = ether ? 8 : 9;
+    ram[0x4d] = ram[0x46] = 0;
+    WriteWord(active, 0);
     return true;
   }
   if (bit == 7) {
