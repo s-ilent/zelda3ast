@@ -1162,6 +1162,35 @@ bool ZeldaAstPrepareReceiptGraphics(void) {
   return true;
 }
 
+// Compose the independently verified receipt stages with Track C's score API.
+// The explicit dependency allows B and C to be integrated independently.
+// Score-exempt rooms are original executable rules, not fixture eligibility.
+void ZeldaAstAddItemReceipt(uint16 chest, bool (*award_item)(unsigned)) {
+  unsigned item = link_receiveitem_index;
+  if (!ZeldaAstOriginalCampaign() || !ast_receipt_ready || !award_item ||
+      item >= kAstReceiptItems || item_receipt_method > 3) Die("Invalid original AST receipt context");
+  // Original $9D:EF30/$89:9F66 uses the common allocator and publishes
+  // the original argument/count and resulting slot property at $0E/$0F.
+  BYTE(R14) = 5;
+  HIBYTE(R14) = 4;
+  int k = Ancilla_AddAncilla(0x22, 4);
+  if (k < 0) return;
+  BYTE(R14) = ancilla_numspr[k];
+  flag_is_link_immobilized = item == 0x20 ? 2 : 1;
+  if (!AstReceiptWriteBase(&ast_receipt_tables, g_ram, item)) Die("Invalid original AST item store");
+  unsigned room = BYTE(dungeon_room_index);
+  bool exempt = (item == 2 || item == 3 || item == 5) &&
+      (room == 0x64 || room == 0x74 || room == 0x7d || room == 0x7f || room == 0x6e);
+  if (!exempt && !award_item(item)) Die("Original AST receipt scoring failed");
+  if (!ZeldaAstApplyReceiptEffects(item) || !ZeldaAstPrepareReceiptGraphics() ||
+      !ZeldaAstInitItemReceiptVisual(k, chest)) Die("Unsupported original AST receipt operation");
+}
+
+bool ZeldaAstResolveChestItem(uint8 item, uint8 *resolved) {
+  return ZeldaAstOriginalCampaign() && ast_receipt_ready &&
+         AstReceiptResolveChest(&ast_receipt_tables, g_ram, item, resolved);
+}
+
 void ItemReceipt_GiveBottledItem(uint8 item) {  // 89893e
   static const uint8 kBottleList[7] = { 0x16, 0x2b, 0x2c, 0x2d, 0x3d, 0x3c, 0x48 };
   static const uint8 kPotionList[5] = { 0x2e, 0x2f, 0x30, 0xff, 0xe };

@@ -81,6 +81,8 @@ bool ZeldaConfigureAstItemReceipt(const uint8 *rom, size_t size);
 bool ZeldaAstInitItemReceiptVisual(unsigned slot, uint16 chest);
 bool ZeldaAstApplyReceiptEffects(uint8 item);
 bool ZeldaAstPrepareReceiptGraphics(void);
+void ZeldaAstAddItemReceipt(uint16 chest, bool (*award_item)(unsigned));
+bool ZeldaAstResolveChestItem(uint8 item, uint8 *resolved);
 void ItemReceipt_GiveBottledItem(uint8 item);
 void Module17_SaveAndQuit();
 void WallMaster_SendPlayerToLastEntrance();

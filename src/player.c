@@ -10,6 +10,7 @@
 #include "tagalong.h"
 #include "dungeon.h"
 #include "misc.h"
+#include "ast_item_receipt.h"
 #include "player_oam.h"
 #include "sprite_main.h"
 
@@ -1353,7 +1354,8 @@ void Link_CancelDash() {  // 879195
     link_speed_setting = 0;
     link_is_running = 0;
     link_cant_change_direction = 0;
-    swimcoll_var5[0] = 0;
+    if (ZeldaAstOriginalCampaign()) BYTE(swimcoll_var5[0]) = 0;
+    else swimcoll_var5[0] = 0;
   }
 }
 
@@ -1916,7 +1918,7 @@ void PlayerHandler_15_HoldItem() {  // 8799ac
   // empty by design
 }
 
-void Link_ReceiveItem(uint8 item, int chest_position) {  // 8799ad
+static void Link_PrepareReceiveItem(uint8 item) {
   if (link_auxiliary_state) {
     link_auxiliary_state = 0;
     link_incapacitated_timer = 0;
@@ -1943,10 +1945,29 @@ void Link_ReceiveItem(uint8 item, int chest_position) {  // 8799ad
     if (item == 0x20)
       link_pose_for_item = 2;
   }
-  AncillaAdd_ItemReceipt(0x22, 4, chest_position);
+}
+
+static void Link_FinishReceiveItem(uint8 item) {
   if (item != 0x20 && item != 0x37 && item != 0x38 && item != 0x39)
     Hud_RefreshIcon();
   Link_CancelDash();
+}
+
+void Link_ReceiveItem(uint8 item, int chest_position) {  // 8799ad
+  if (ZeldaAstOriginalCampaign()) Die("Original AST receipt dispatch requires score integration");
+  Link_PrepareReceiveItem(item);
+  AncillaAdd_ItemReceipt(0x22, 4, chest_position);
+  Link_FinishReceiveItem(item);
+}
+
+// Original $87:99E8 (W3/4 -5), including the full $89:8613 call.
+// No emulated fallback, and no live dispatch until receipt animation is ready.
+void ZeldaAstReceiveItem(uint8 item, uint16 chest_position, bool (*award_item)(unsigned)) {
+  if (!ZeldaAstOriginalCampaign() || !award_item || item >= kAstReceiptItems || item_receipt_method > 3)
+    Die("Invalid original AST receive-item context");
+  Link_PrepareReceiveItem(item);
+  ZeldaAstAddItemReceipt(chest_position, award_item);
+  Link_FinishReceiveItem(item);
 }
 
 void Link_TuckIntoBed() {  // 879a2c
@@ -3999,19 +4020,44 @@ void Link_PerformRead() {  // 87b4f2
   bitfield_for_a_button = 0;
 }
 
-void Link_PerformOpenChest() {  // 87b574
-  static const uint8 kReceiveItemAlternates[] = { 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 68, 255, 255, 255, 255, 255, 53, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 70, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
-  if (link_direction_facing || item_receipt_method || link_auxiliary_state)
-    return;
+static bool Link_CanOpenChest(void) {
+  return !link_direction_facing && !item_receipt_method && !link_auxiliary_state;
+}
+
+static uint8 Link_OpenChestReward(int *chest_position) {
   bitfield_for_a_button = 0;
-  int chest_position = -1;
-  uint8 item = OpenChestForItem(index_of_interacting_tile, &chest_position);
+  *chest_position = -1;
+  uint8 item = OpenChestForItem(index_of_interacting_tile, chest_position);
   if (sign8(item)) {
     item_receipt_method = 0;
-    return;
+    return item;
   }
-  assert(chest_position != -1);
+  assert(*chest_position != -1);
   item_receipt_method = 1;
+  return item;
+}
+
+// Original $87:B565 (W3/4 -5). Award chest points before substituting
+// the reward; the item-specific score is separately applied on allocation.
+void ZeldaAstOpenChest(bool (*add_score)(uint16), bool (*award_item)(unsigned)) {
+  if (!ZeldaAstOriginalCampaign() || !add_score || !award_item)
+    Die("Invalid original AST chest score dependency");
+  if (!Link_CanOpenChest()) return;
+  int chest_position;
+  uint8 item = Link_OpenChestReward(&chest_position), resolved;
+  if (sign8(item)) return;
+  if (!add_score(50) || !ZeldaAstResolveChestItem(item, &resolved))
+    Die("Unsupported original AST chest reward");
+  ZeldaAstReceiveItem(resolved, chest_position, award_item);
+}
+
+void Link_PerformOpenChest() {  // 87b574
+  if (ZeldaAstOriginalCampaign()) Die("Original AST chest dispatch requires receipt lifecycle integration");
+  static const uint8 kReceiveItemAlternates[] = { 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 68, 255, 255, 255, 255, 255, 53, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 70, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
+  if (!Link_CanOpenChest()) return;
+  int chest_position;
+  uint8 item = Link_OpenChestReward(&chest_position);
+  if (sign8(item)) return;
   uint8 alt = kReceiveItemAlternates[item];
   if (alt != 0xff) {
     uint16 ram_addr = kMemoryLocationToGiveItemTo[item];
