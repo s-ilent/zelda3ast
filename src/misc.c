@@ -380,7 +380,7 @@ void Module_MainRouting() {  // 8080b5
     Module10_SpotlightOpen();
     return;
   }
-  if (ZeldaAstOriginalCampaign() && module == 9 && !player_is_indoors && submodule_index == 10) {
+  if (ZeldaAstOriginalCampaign() && module == 9 && !player_is_indoors) {
     // Original module 9 wrapper at $82:A2AA.
     g_ram[3] = 0xaa;
     WORD(g_ram[4]) = 0x82a2;

@@ -240,6 +240,31 @@ int main(int argc, char **argv) {
       if(!CheckOpening(sn,minsp,week,id,f<18?"iris":"walkout",fs))return 1;
       }
       assert(ZeldaGetMainModule()==9 && !submodule_index);
+      for(unsigned f=0;f<(week==1?162:124);f++) {
+        assert(ZeldaGetMainModule()==9 && !submodule_index);
+        unsigned lf=f+37;
+        uint16 input=lf<38?0:lf<58?0x0020:lf<78?0x0080:lf<98?0x0010:lf<118?0x0040:
+                     lf<138?0x0090:lf<158?0x00a0:lf<178?0x0060:lf<198?0x0050:0;
+        uint16 prevx=link_x_coord,prevy=link_y_coord,prevsx=BG2HOFS_copy2,prevsy=BG2VOFS_copy2;
+        uint8 applied=joypad1H_last&15;
+      c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      uint16 reversed=0;for(int b=0;b<12;b++)if(input&(1<<b))reversed|=1<<(15-b);
+      sn->portAutoRead[0]=reversed; unsigned fs=0;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      uint8 stripe=ref_ram[0x17]==3;
+      c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+      ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      ZeldaRunFrameInternal(input,1);
+        if(!CheckOpening(sn,minsp,week,id,"movement",fs))return 1;
+        fprintf(stderr,"OW_MOVE,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",
+          week,id,f,input,applied,prevx,prevy,link_x_coord,link_y_coord,prevsx,prevsy,BG2HOFS_copy2,BG2VOFS_copy2,stripe);
+      }
+      assert(ZeldaGetMainModule()==9 && !submodule_index);
     }
     fprintf(stderr,"ROOM_EXIT_PASS %u %u\n",week,id);
   }

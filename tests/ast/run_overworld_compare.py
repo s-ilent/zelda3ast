@@ -214,7 +214,7 @@ with tempfile.TemporaryDirectory() as tmp:
         results=execute_matching(t/'matching-candidate',t/'matching-upstream',src,base,assets,base_assets,chapters,args.matching_frames,args.chapter or list(range(1,14)),report,capture,save_report)
         report['counts']=dict(chapters=len(results),matched_frames=sum(r['frames'] for r in results),complete_chapters=sum(r['complete'] for r in results))
         report['status']='PASS';save_report();sys.exit(0)
-    names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','original_overworld_loading_reconcile_probe','compare_probe'),
+    names={'full':('original_overworld_properties_probe','original_overworld_exit_probe','original_overworld_map_probe','original_overworld_collision_probe','original_overworld_scroll_probe','original_overworld_loading_reconcile_probe','original_overworld_transition_probe','compare_probe'),
            'base':('original_overworld_exit_probe','original_overworld_collision_probe','compare_probe'),
            'restored-controls':('compare_probe',),
            'restored-matching':('restored_matching_probe',),
@@ -330,7 +330,7 @@ with tempfile.TemporaryDirectory() as tmp:
         report['status']='FAIL' if failures else 'PASS';save_report()
         print('historical suite',report['status'],total,'rows',passed,'cases passed',len(failures),'failed',flush=True)
         sys.exit(1 if failures else 0)
-    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[];load_frames=[];iris_walkout=[]
+    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[];load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[]
     prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
     for w in (range(5) if args.suite=='full' else (0,)):
         orig=t/f'original{w}.bs' if w else src/'zelda3.sfc'
@@ -385,7 +385,21 @@ with tempfile.TemporaryDirectory() as tmp:
         chain=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
         loaded=[x for x in chain if x['stage'].startswith('frame')]
         walking=[x for x in chain if x['stage'] in ('iris','walkout')]
-        assert len(chain)==len(loaded)+len(walking)
+        moving=[x for x in chain if x['stage']=='movement']
+        assert len(chain)==len(loaded)+len(walking)+len(moving)
+        count={1:162,2:124,3:0,4:0}[w]
+        require_rows(moving,7*count,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        assert [(int(x['week']),int(x['identity']),int(x['module']),int(x['submodule'])) for x in moving]==[(w,i,9,0) for i in range(1,8) for f in range(count)]
+        assert all(int(x['steps'])>0 for x in moving)
+        movement.extend(moving)
+        mk='week identity frame input applied prev_x prev_y x y prev_scroll_x prev_scroll_y scroll_x scroll_y stripe'.split()
+        mp=[dict(zip(mk,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_MOVE,')]
+        assert [(int(x['week']),int(x['identity']),int(x['frame'])) for x in mp]==[(w,i,f) for i in range(1,8) for f in range(count)]
+        assert all(int(x['stripe']) in (0,1) for x in mp)
+        for i in range(1,8):
+            rr=[x for x in mp if int(x['identity'])==i]
+            assert all((a['x'],a['y'],a['scroll_x'],a['scroll_y'])==(b['prev_x'],b['prev_y'],b['prev_scroll_x'],b['prev_scroll_y']) for a,b in zip(rr,rr[1:]))
+        movement_positions.extend(mp)
         require_rows(walking,238 if w<=2 else 0,('wram_outside_scratch','sram','vram','cgram','oam'),label)
         if w<=2:
             assert [(int(x['week']),int(x['identity']),x['stage']) for x in walking]==[(w,i,stage) for i in range(1,8) for stage in ['iris']*18+['walkout']*16]
@@ -399,6 +413,21 @@ with tempfile.TemporaryDirectory() as tmp:
         assert [(int(x['week']),int(x['identity']),x['stage'],int(x['module']),int(x['submodule'])) for x in loaded]==[(w,i,f'frame{f}',m,n) for i in range(1,8) for f,(m,n) in enumerate(((8,1),(8,2),(16,0)))],(label,'fixture sequence')
         assert all(int(x['steps'])>0 for x in loaded)
         load_frames.extend(loaded)
+        label=f'overworld-transition-w{w}'
+        r=capture(label,[str(t/'original_overworld_transition_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
+        tr=read_csv(r.stdout)
+        require_rows(tr,9608,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        assert all(int(x['week'])==w and int(x['steps'])>0 for x in tr)
+        expected=[(area,'edge',d*4+f) for area in range(64) for d in range(4) if not ((d==0 and area%8==7) or (d==1 and area%8==0) or (d==2 and area>=56) or (d==3 and area<8)) for f in range(4)]
+        expected += [(sc,'special',i*2+f) for i in range(4) for sc in range(65) for f in range(2)]
+        expected += [(k,'portal',f) for k in range(16) for f in range(128)]
+        expected += [(mode,'rain',f*8+e*4+phase) for mode in range(3) for f in range(256) for e in range(2) for phase in range(4)]
+        assert [(int(x['screen']),x['stage'],int(x['fixture'])) for x in tr]==expected
+        transitions.extend(tr)
+        el=[dict(zip(('week','stage','cases','steps'),x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('ENTRANCE,')]
+        assert [(int(x['week']),x['stage'],int(x['cases'])) for x in el]==[(w,'tiles',1024),(w,'positions',7569)]
+        assert all(int(x['steps'])>0 for x in el)
+        entrance_lookups.extend(el)
         print('week',w,'frames',len(rows),'outdoor-property cases',len(pr),'loading frames',len(loaded),flush=True)
     write_rows(out/'original-overworld-exit-comparison.csv',routine)
     if args.suite=='full':
@@ -407,6 +436,12 @@ with tempfile.TemporaryDirectory() as tmp:
         write_rows(out/'original-overworld-scroll-comparison.csv',scroll)
         write_rows(out/'original-overworld-loading-comparison.csv',load_frames)
         write_rows(out/'original-overworld-iris-walkout-comparison.csv',iris_walkout)
+        assert sum((x['prev_x'],x['prev_y'])!=(x['x'],x['y']) for x in movement_positions)==1729
+        assert sum(int(x['stripe']) for x in movement_positions)==77
+        write_rows(out/'original-overworld-movement-comparison.csv',movement)
+        write_rows(out/'original-overworld-movement-positions.csv',movement_positions)
+        write_rows(out/'original-overworld-transition-comparison.csv',transitions)
+        write_rows(out/'original-overworld-entrance-lookups.csv',entrance_lookups)
     write_rows(out/'original-overworld-collision-comparison.csv',collision)
     control={r['test']:r['control_sha256'] for r in csv.DictReader((here/'ast81-regression.csv').open())}
     reg=[];env=dict(os.environ);env.pop('AST53_US_COMPARE',None);env.pop('AST61_FIXTURE',None);env.pop('AST53_DETAIL',None)
@@ -437,6 +472,6 @@ with tempfile.TemporaryDirectory() as tmp:
             data=capture(f'restored-w{w}-{f}',[str(t/'compare_probe'),str(p),str(assets),'post-logo'],capture_output=True,env=e,timeout=90).stdout
             check(f'smoke-{w}-{f}.csv',data)
     write_rows(out/'ast83-regression.csv',reg)
-    report['counts']=dict(room_frames=len(rooms),exit_cases=len(routine),property_cases=len(prefix),traces=len(reg),map_cases=len(maps),collision_cases=sum(int(x['cases']) for x in collision),scroll_cases=len(scroll),loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout))
+    report['counts']=dict(room_frames=len(rooms),exit_cases=len(routine),property_cases=len(prefix),traces=len(reg),map_cases=len(maps),collision_cases=sum(int(x['cases']) for x in collision),scroll_cases=len(scroll),loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups))
     report['status']='PASS';save_report()
     print('selected tests passed',args.suite,len(rooms),len(routine),len(prefix),len(reg),len(maps),flush=True)
