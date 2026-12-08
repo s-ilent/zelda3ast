@@ -17,4 +17,9 @@ void ZeldaRestoreMusicAfterLoad_Locked(bool is_reset);
 void ZeldaSaveMusicStateToRam_Locked();
 void ZeldaPushApuState();
 
+// Original AST only: cache the validated ROM-backed transfer at configuration.
+bool ZeldaConfigureAstOverworldSpc(const uint8 *rom, size_t size);
+// Original $82:852B through RTS; call after outdoor properties, before map loading.
+void ZeldaAstFinishOverworldSpc(void);
+
 #endif  // ZELDA3_AUDIO_H_

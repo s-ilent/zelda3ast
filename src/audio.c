@@ -535,6 +535,30 @@ void ZeldaEnableMsu(uint8 enable) {
   }
 }
 
+static AstOverworldSpcBank ast_overworld_spc_bank;
+static bool ast_overworld_spc_ready;
+
+bool ZeldaConfigureAstOverworldSpc(const uint8 *rom, size_t size) {
+  ast_overworld_spc_ready = SpcPlayer_ExtractAstOverworldBank(rom, size, &ast_overworld_spc_bank);
+  return ast_overworld_spc_ready;
+}
+
+void ZeldaAstFinishOverworldSpc(void) {
+  if (!ZeldaAstOriginalCampaign()) abort();
+  if (!flag_which_music_type) return;
+  if (!ast_overworld_spc_ready || !g_zenv.player) abort();
+  ZeldaApuLock();
+  // Original code clears the CPU-side flag, uses direct-page pointer $00-02,
+  // synchronously sends $FF and clears all four APU ports when done. Native
+  // NMI/HDMA register writes are not replayed into the host renderer.
+  flag_which_music_type = 0;
+  g_ram[0] = 0xfd; g_ram[1] = 0x9e; g_ram[2] = 0x9a;
+  SpcPlayer_UploadAstOverworldBank(g_zenv.player, &ast_overworld_spc_bank);
+  memset(&g_apu_write, 0, sizeof(g_apu_write));
+  ZeldaResetApuQueue();
+  ZeldaApuUnlock();
+}
+
 void LoadSongBank(const uint8 *p) {  // 808888
   ZeldaApuLock();
   SpcPlayer_Upload(g_zenv.player, p);
