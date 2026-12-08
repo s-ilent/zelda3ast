@@ -25,6 +25,14 @@ static void Hud_Update_Hearts();
 static void AstMenuDrawItems(void);
 static void AstMenuDrawSelection(void);
 static void AstMenuNormal(void);
+static void AstMenuChooseNextMode(void);
+static void AstMenuBottle(void);
+static void AstMenuDrawBottleSelection(void);
+static void AstMenuClose(void);
+static void AstMenuUpdateFooter(void);
+static void AstMenuInit(void);
+static void AstMenuRestore(void);
+static void Hud_RefreshOriginalAst(void);
 
 const uint8 kMaxBombsForLevel[] = { 10, 15, 20, 25, 30, 35, 40, 50 };
 const uint8 kMaxArrowsForLevel[] = { 30, 35, 40, 45, 50, 55, 60, 70 };
@@ -493,6 +501,11 @@ doing_animation:
 
 void Hud_Module_Run() {  // 8ddd36
   byte_7E0206++;
+  if (ZeldaAstOriginalCampaign()) {
+    if (overworld_map_state >= 13)
+      Die("Unsupported original AST inventory panel operation");
+    AstMenuUpdateFooter();
+  }
   switch (overworld_map_state) {
   case 0: Hud_ClearTileMap(); break;
   case 1: Hud_Init(); break;
@@ -516,6 +529,8 @@ void Hud_ClearTileMap() {  // 8ddd5a
   uint16 *target = (uint16 *)&g_ram[0x1000];
   for (int i = 0; i < 1024; i++)
     target[i] = 0x207f;
+  if (ZeldaAstOriginalCampaign())
+    for (int i = 0; i < 1024; i++) WORD(g_ram[0xc980 + i*2]) = 0x207f;
   sound_effect_2 = 17;
   nmi_subroutine_index = 1;
   BYTE(nmi_load_target_addr) = 0x22;
@@ -523,6 +538,10 @@ void Hud_ClearTileMap() {  // 8ddd5a
 }
 
 bool Hud_HaveAnyItems() { // new
+  if (ZeldaAstOriginalCampaign()) {
+    for (unsigned i = 0; i < 20; i++) if (g_ram[0xf340+i]) return true;
+    return false;
+  }
   for (int i = 0; i < 20; i++)
     if ((&link_item_bow)[i])
       return true;
@@ -530,6 +549,7 @@ bool Hud_HaveAnyItems() { // new
 }
 
 void Hud_Init() {  // 8dddab
+  if (ZeldaAstOriginalCampaign()) { AstMenuInit(); return; }
   Hud_SearchForEquippedItem();
   Hud_DrawYButtonItems();
   Hud_DrawAbilityBox();
@@ -566,6 +586,7 @@ void Hud_BringMenuDown() {  // 8dde59
 }
 
 void Hud_ChooseNextMode() {  // 8dde6e
+  if (ZeldaAstOriginalCampaign()) { AstMenuChooseNextMode(); return; }
   if (Hud_HaveAnyItems()) {
     nmi_subroutine_index = 1;
     BYTE(nmi_load_target_addr) = 0x22;
@@ -700,7 +721,8 @@ void Hud_NormalMenu() {  // 8ddf15
 
 void Hud_UpdateHud() {  // 8ddfa9
   overworld_map_state++;
-  Hud_Rebuild();
+  if (ZeldaAstOriginalCampaign()) Hud_RefreshOriginalAst();
+  else Hud_Rebuild();
   Hud_UpdateEquippedItem();
 }
 
@@ -776,6 +798,7 @@ void Hud_UpdateEquippedItem() {  // 8ddfaf
 }
 
 void Hud_CloseMenu() {  // 8ddfba
+  if (ZeldaAstOriginalCampaign()) { AstMenuClose(); return; }
   BG3VOFS_copy2 += 8;
   if (BG3VOFS_copy2)
     return;
@@ -831,6 +854,7 @@ void Hud_ExpandBottleMenu() {  // 8de08c
 }
 
 void Hud_BottleMenu() {  // 8de0df
+  if (ZeldaAstOriginalCampaign()) { AstMenuBottle(); return; }
   timer_for_flashing_circle++;
   if (filtered_joypad_H & kJoypadH_Start) {
     sound_effect_2 = 18;
@@ -947,6 +971,7 @@ void Hud_DrawBottleMenu() {  // 8def67
 
 
 void Hud_DrawBottleMenu_Update() {  // 8de17f
+  if (ZeldaAstOriginalCampaign()) { AstMenuDrawBottleSelection(); return; }
   Hud_DrawBottleMenu();
   Hud_DrawSelectedYButtonItem();
 
@@ -966,6 +991,7 @@ void Hud_EraseBottleMenu() {  // 8de2fd
 }
 
 void Hud_RestoreNormalMenu() {  // 8de346
+  if (ZeldaAstOriginalCampaign()) { AstMenuRestore(); return; }
   Hud_DrawProgressIcons();
   Hud_DrawEquipmentBox();
   overworld_map_state = 4;
@@ -1561,6 +1587,11 @@ static void Hud_OriginalAstDrawCounters(void);
 static void Hud_RebuildOriginalAst(void) {
   assert(ast_hud_ready && hud_cur_item <= 15);
   memcpy(g_ram + 0xc780, ast_hud_base, sizeof(ast_hud_base));
+  Hud_RefreshOriginalAst();
+}
+
+static void Hud_RefreshOriginalAst(void) {
+  assert(ast_hud_ready && hud_cur_item <= 15);
   #define AT(a) (*(uint16 *)(g_ram + (a)))
   if (g_ram[0xf340]) {
     bool silver = g_ram[0xf340] >= 3;

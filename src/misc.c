@@ -360,7 +360,7 @@ void Module_MainRouting() {  // 8080b5
     Module0F_SpotlightClose();
     return;
   }
-  if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors) {
+  if (ZeldaAstOriginalCampaign() && module == 14 && (submodule_index == 1 || submodule_index == 2) && player_is_indoors) {
     Module0E_Interface();
     return;
   }
