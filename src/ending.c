@@ -2769,6 +2769,18 @@ bool ZeldaAstEndingSceneBegin(void) {
   return true;
 }
 
+// Original $82:862A through $8662: force blank, clear tilemaps, select
+// the destination and execute the actual common/special placement caller.
+// The caller must stop here until the original graphics path is available.
+bool ZeldaAstEndingSceneLoadPrefix(const AstEndingTables *tables) {
+  if (!tables || !ZeldaAstOriginalCampaign() || main_module_index != 0x17 || subsubmodule_index != 0)
+    return false;
+  unsigned ep=WORD(g_ram[0x2b2]), scene=g_ram[0x1e81];
+  if (ep>6 || (ep&1) || scene>3) return false;
+  return ZeldaAstEndingSceneBegin() && AstBroadcast_EndingSceneSelect(g_ram, tables) &&
+         ZeldaAstEndingPlaceScene();
+}
+
 bool ZeldaAstExtractEndingSceneMessages(const uint8 *rom, size_t size, AstEndingSceneMessages *out) {
   if (!rom || size != 0x100000 || !out) return false;
   const uint8 *bank = rom + 2 * 0x8000;

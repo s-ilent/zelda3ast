@@ -11,7 +11,12 @@ from pathlib import Path
 
 here = Path(__file__).resolve().parent
 source = here.parents[1]
+assert len(sys.argv) in (2, 3)
 corpus = Path(sys.argv[1]).resolve()
+probe = 'original_ending_sprite_pass_probe'
+if len(sys.argv) == 3:
+    assert sys.argv[2] == '--scene-position'
+    probe = 'original_ending_scene_position_probe'
 hashes = json.loads((here / 'input-hashes.json').read_text())
 with tempfile.TemporaryDirectory() as tmp:
     t = Path(tmp)
@@ -41,6 +46,6 @@ with tempfile.TemporaryDirectory() as tmp:
     units += [str(p.relative_to(src)) for p in sorted((src / 'snes').glob('*.c'))]
     units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
     exe = t / 'ending_sprite_pass_probe'
-    subprocess.run(['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT', str(here / 'original_ending_sprite_pass_probe.c'), *units, '-Wl,--gc-sections,--wrap=cart_read', '-lm', '-o', str(exe)], cwd=src, check=True)
+    subprocess.run(['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT', str(here / (probe + '.c')), *units, '-Wl,--gc-sections,--wrap=cart_read', '-lm', '-o', str(exe)], cwd=src, check=True)
     for w in range(1, 5):
         subprocess.run([str(exe), str(t / f'original{w}.bs'), str(src / 'zelda3_assets.dat'), str(w)], check=True, timeout=120)
