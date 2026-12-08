@@ -16,6 +16,9 @@ void ZeldaAstBuildMessagePointers(void);
 void ZeldaAstLoadDialogueBuffer(void);
 void ZeldaAstInitializeDialogue(void);
 void ZeldaAstDrawDialogueCharacter(void);
+// Original ending text entry points ($8E:9BD5/$9BDD), not ordinary dialogue.
+bool ZeldaAstInitializeEndingDialogue(void);
+bool ZeldaAstRenderEndingDialogue(void);
 void Module_Messaging_0();
 void Module0E_05_DesertPrayer();
 void Module0E_04_RedPotion();
