@@ -6629,15 +6629,19 @@ bool ZeldaAstRunOpeningElder(int k) {
     sprite_subtype2[k]++;
     return true;
   }
-  case 1: case 5: case 10:
+  case 1: case 5: case 10: case 15:
     if (submodule_index == 2) return true;
     sprite_subtype2[k]++;
     ZeldaAstAddOpeningAnnouncement();
     player_sleep_in_bed_state++;
-    g_ram[0xf3c8] = 1;
-    ZeldaAstCommitWorkingSave();
-    g_ram[0x37c] = 0;
-    link_player_handler_state = 0;
+    // $85:E7FC: episode four leaves the sleeping handler in place;
+    // the later elder state 18 owns save commit and control release.
+    if (g_ram[0x2b2] != 6) {
+      g_ram[0xf3c8] = 1;
+      ZeldaAstCommitWorkingSave();
+      g_ram[0x37c] = 0;
+      link_player_handler_state = 0;
+    }
     g_ram[0x202] = 1;
     Hud_SearchForEquippedItem(); Hud_Rebuild(); Hud_UpdateEquippedItem();
     return true;
@@ -6714,7 +6718,22 @@ bool ZeldaAstRunOpeningElder(int k) {
     }
     return true;
   }
-  case 19: {
+  case 16: {
+    // $85:E6C6: shared original dynamic allocator; the original caller
+    // uses unsigned Y even when no slot is free (Y=$FF). Preserve its
+    // bounded WRAM aliases instead of indexing a C array with -1.
+    unsigned j = (uint8)Sprite_AstSpawnScripted(k, 0x76);
+    sprite_x_lo[j] = 0xf8;
+    sprite_x_hi[j] = 0x1c;
+    sprite_y_lo[j] = 0xe0;
+    sprite_y_hi[j] = 1;
+    sprite_floor[j] = sprite_D[j] = 0;
+    sprite_ai_state[j] = 0x0c;
+    sprite_subtype2[k]++;
+    return true;
+  }
+  case 18: case 19: {
+    if (submodule_index == 2 || (state == 18 && sprite_delay_aux1[k])) return true;
     unsigned j = 0;
     if ((g_ram[0xf37c] & 0x3f) == 0x3f) {
       j++;
@@ -6727,7 +6746,17 @@ bool ZeldaAstRunOpeningElder(int k) {
       }
     }
     static const uint16 messages[] = {0x12c,0x12b,0x12d,0x12e,0x12f};
-    Sprite_ShowSolicitedMessage(k, messages[j]);
+    if (state == 18) {
+      Sprite_ShowMessageUnconditional(messages[j]);
+      sprite_subtype2[k]++;
+      g_ram[0xf404] |= 0x80;
+      g_ram[0xf3c8] = 1;
+      ZeldaAstCommitWorkingSave();
+      player_sleep_in_bed_state = 0;
+      link_player_handler_state = 0;
+    } else {
+      Sprite_ShowSolicitedMessage(k, messages[j]);
+    }
     return true;
   }
   case 17:
