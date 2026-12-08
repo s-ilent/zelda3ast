@@ -27,7 +27,7 @@ def validate_report(report, suite, expected_source=None):
     if expected_source is not None and suite != 'audits' and report.get('source_files_sha256') != expected_source:
         raise ValueError('Source changed between verification stages: ' + suite)
     if suite == 'full':
-        if not report.get('mandatory_gate') or report.get('counts') != dict(room_frames=13723, exit_cases=1296, property_cases=28, traces=10, map_cases=32328, collision_cases=201504):
+        if not report.get('mandatory_gate') or report.get('counts') != dict(room_frames=13723, exit_cases=1296, property_cases=28, traces=10, map_cases=32328, collision_cases=201504, scroll_cases=64032):
             raise ValueError('Incomplete mandatory gate')
         if len(report.get('pristine_upstream', {}).get('traces', [])) != 2:
             raise ValueError('Missing pristine upstream control traces')

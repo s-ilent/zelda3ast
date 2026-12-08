@@ -2700,10 +2700,27 @@ void OverworldHandleMapScroll() {  // 82f273
   overworld_screen_transition = overworld_screen_trans_dir_bits2;
 }
 
+// Original ordinary screen table is also used for incremental scrolling.
+static bool Overworld_IsSmallForStripe(void) {
+  if (!ZeldaAstOriginalCampaign()) return kOverworldMapIsSmall[overworld_screen_index];
+  if (!ast_ow_ready || overworld_screen_index >= 64) Die("AST special scroll screen not ported");
+  return ast_ow_map_small[overworld_screen_index];
+}
+
+static uint16 Overworld_ReadStripeWord(uint16 pos) {
+  if (ZeldaAstOriginalCampaign()) {
+    // Original long indirect load [$00],Y uses $7E:2000 + unsigned Y.
+    // Unlike ALTTP's native safety substitution it may cross a WRAM bank.
+    if (pos & 1) Die("AST unaligned scroll stripe");
+    return WORD(g_ram[0x2000u + pos]);
+  }
+  return pos >= 0x2000 ? 0 : dung_bg2[pos >> 1];
+}
+
 uint16 *CheckForNewlyLoadedMapAreas_North(uint16 *dst) {  // 82f2dd
   if (sign16(map16_load_src_off - 0x80))
     return dst;
-  if (!kOverworldMapIsSmall[overworld_screen_index]) {
+  if (!Overworld_IsSmallForStripe()) {
     *dst++ = 0x80;
     dst = BufferAndBuildMap16Stripes_Y(dst);
   }
@@ -2715,7 +2732,7 @@ uint16 *CheckForNewlyLoadedMapAreas_North(uint16 *dst) {  // 82f2dd
 uint16 *CheckForNewlyLoadedMapAreas_South(uint16 *dst) {  // 82f311
   if (map16_load_src_off >= 0x1800)
     return dst;
-  if (!kOverworldMapIsSmall[overworld_screen_index]) {
+  if (!Overworld_IsSmallForStripe()) {
     *dst++ = 0x80;
     dst = BufferAndBuildMap16Stripes_Y(dst);
   }
@@ -2730,7 +2747,7 @@ uint16 *CheckForNewlyLoadedMapAreas_West(uint16 *dst) {  // 82f345
     pos -= 0x80;
   if (pos == 0)
     return dst;
-  if (!kOverworldMapIsSmall[overworld_screen_index]) {
+  if (!Overworld_IsSmallForStripe()) {
     *dst++ = 0x8040;
     dst = BufferAndBuildMap16Stripes_X(dst);
   }
@@ -2745,7 +2762,7 @@ uint16 *CheckForNewlyLoadedMapAreas_East(uint16 *dst) {  // 82f37f
     pos -= 0x80;
   if (pos >= 0x60)
     return dst;
-  if (!kOverworldMapIsSmall[overworld_screen_index]) {
+  if (!Overworld_IsSmallForStripe()) {
     *dst++ = 0x8040;
     dst = BufferAndBuildMap16Stripes_X(dst);
   }
@@ -2759,7 +2776,7 @@ uint16 *BufferAndBuildMap16Stripes_X(uint16 *dst) {  // 82f3b9
   int d = map16_load_var2;
   uint16 *tmp = dung_replacement_tile_state;
   for (int i = 0; i < 32; i++) {
-    tmp[d] = (pos >= 0x2000) ? 0 : dung_bg2[pos >> 1];
+    tmp[d] = Overworld_ReadStripeWord(pos);
     d = (d + 1) & 0x1f, pos += 128;
   }
   const uint16 *map8 = GetMap16toMap8Table();
@@ -2773,7 +2790,11 @@ uint16 *BufferAndBuildMap16Stripes_X(uint16 *dst) {  // 82f3b9
     dst++;
     for (int j = 0; j < 16; j++) {
       int k = *tmp++;
-      assert(k < 0xea8);
+      if (ZeldaAstOriginalCampaign()) {
+        if ((unsigned)k >= 4096) Die("AST stripe tile index out of range");
+      } else {
+        assert(k < 0xea8);
+      }
       const uint16 *s = map8 + k * 4;
       dst[0] = s[0];
       dst[33] = s[1];
@@ -2791,7 +2812,7 @@ uint16 *BufferAndBuildMap16Stripes_Y(uint16 *dst) {  // 82f482
   int d = map16_load_dst_off;
   uint16 *tmp = dung_replacement_tile_state;
   for (int i = 0; i < 32; i++) {
-    tmp[d] = (pos >= 0x2000) ? 0 : dung_bg2[pos >> 1]; // fixed bug warning. can go negative
+    tmp[d] = Overworld_ReadStripeWord(pos); // fixed bug warning. can go negative
     pos += 2;
     d = (d + 1) & 0x1f;
   }
@@ -2804,7 +2825,11 @@ uint16 *BufferAndBuildMap16Stripes_Y(uint16 *dst) {  // 82f482
     *dst++ = r0;
     for (int j = 0; j < 16; j++) {
       int k = *tmp++;
-      assert(k < 0xea8);
+      if (ZeldaAstOriginalCampaign()) {
+        if ((unsigned)k >= 4096) Die("AST stripe tile index out of range");
+      } else {
+        assert(k < 0xea8);
+      }
       const uint16 *s = map8 + k * 4;
       dst[0] = s[0];
       dst[32] = s[2];

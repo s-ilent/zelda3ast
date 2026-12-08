@@ -937,3 +937,14 @@ are checked; the probe compares the actual accumulator, WRAM outside its
 two-byte lookup temporary, and unchanged SRAM/PPU memory. This is passive
 collision lookup verification, not continuous overworld movement.
 See [AST87 notes](../../docs/ast/AST87-NOTES.md).
+
+## Integrated AST88 incremental overworld scrolling
+
+The full mandatory gate also requires 64,032 stripe construction and
+upload comparisons (16,008 per original episode). The validator checks
+stage counts, episode identity, unique stage/screen/fixture records,
+and all existing comparison fields. Prior map and collision suites
+remain mandatory, with map_cases=32328 and collision_cases=201504;
+the release validator additionally requires scroll_cases=64032.
+See [AST88 notes](../../docs/ast/AST88-NOTES.md).
+These are routine/chain tests, not player-driven full-frame parity.
