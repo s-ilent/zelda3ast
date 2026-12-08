@@ -85,5 +85,63 @@ int main(int argc, char **argv) {
       if (!Compare(sn, ref_ram, minsp, week, sc, f, "upload", steps)) return 1;
     }
   }
+  // Isolated original module-08 screen-build caller. Legal entrances,
+  // event bit 2 and both small/large maps; event overlays (bit 5) are separate.
+  for (unsigned sc = 0; sc < 64; sc++) {
+    if (sc % 8 == 7 || sc >= 56) continue;
+    for (unsigned f = 0; f < 8; f++) {
+      snes_reset(sn, true); ppu_reset(g_zenv.ppu);
+      for (unsigned i = 0; i < 0x20000; i++) g_ram[i] = f & 1 ? (uint8)(i * 13 + 7) : 0;
+      memset(g_zenv.sram, 0, 0x4000); memset(sn->cart->ram, 0, 0x4000);
+      ZeldaSetMainModule(8); submodule_index = 2; subsubmodule_index = 3;
+      overworld_screen_index = sc;
+      map16_load_src_off = f & 1 ? 0x830 : 0x410;
+      map16_load_dst_off = f & 1 ? 31 : 0;
+      map16_load_var2 = f & 1 ? 17 : 0;
+      ow_entrance_value = (uint16[]){0,0xffff,0x420,0x8420}[f >> 1];
+      save_ow_event_info[sc] = f & 1 ? 2 : 0;
+      num_memorized_tiles = f & 1 ? 4 : 0;
+      memcpy(ref_ram, g_ram, sizeof(ref_ram));
+      unsigned minsp = 0x1ff;
+      unsigned steps = RunReference(sn, 0x82, 0xe219, 0xe224, 0x30, 0, 0, &minsp);
+      Module08_02_LoadAndAdvance();
+      if (!Compare(sn, ref_ram, minsp, week, sc, f, "screen", steps)) return 1;
+      steps = RunReference(sn, 0x80, 0x8f8a, 0x9030, 0x30, 0, 0, &minsp);
+      NMI_UpdateSubscreenOverlay();
+      if (!Compare(sn, ref_ram, minsp, week, sc, f, "screen_upload", steps)) return 1;
+    }
+  }
+  // Original submodule-1 ambient overlay caller and transfer. Each
+  // fixture uses valid existing Map16 data in the unfilled half of BG1.
+  for (unsigned sc = 0; sc < 64; sc++) for (unsigned f = 0; f < 6; f++) {
+    snes_reset(sn, true); ppu_reset(g_zenv.ppu);
+    for (unsigned i = 0; i < 0x20000; i++) g_ram[i] = f & 1 ? (uint8)(i * 13 + 7) : 0;
+    for (unsigned i = 0; i < 0x1000; i++) dung_bg1[i] = f & 1 ? i & 0xff : 0;
+    memset(g_zenv.sram, 0, 0x4000); memset(sn->cart->ram, 0, 0x4000);
+    ZeldaSetMainModule(8); submodule_index = 1; subsubmodule_index = 0;
+    ow_entrance_value = (uint16[]){0,0xffff,0x420,0x8420,0x420,0x8420}[f];
+    save_ow_event_info[sc] = f & 1 ? 2 : 0;
+    num_memorized_tiles = f & 1 ? 4 : 0;
+    overworld_screen_index = sc; WORD(g_ram[0x4db]) = f >> 1;
+    map16_load_src_off = f & 1 ? 0x830 : 0x410;
+    map16_load_dst_off = f & 1 ? 31 : 0;
+    map16_load_var2 = f & 1 ? 17 : 0;
+    memcpy(ref_ram, g_ram, sizeof(ref_ram));
+    unsigned minsp = 0x1ff;
+    unsigned steps = RunReference(sn, 0x82, 0xad7e, 0xaf37, 0x30, 0, 0, &minsp);
+    PreOverworld_LoadOverlays();
+    if (!Compare(sn, ref_ram, minsp, week, sc, f, "overlay", steps)) return 1;
+    steps = RunReference(sn, 0x80, 0x8f8a, 0x9030, 0x30, 0, 0, &minsp);
+    NMI_UpdateSubscreenOverlay();
+    if (!Compare(sn, ref_ram, minsp, week, sc, f, "overlay_upload", steps)) return 1;
+    if (sc % 8 == 7 || sc >= 56) continue;
+    // Continue the same independently advanced fixture without reseeding.
+    steps = RunReference(sn, 0x82, 0xe219, 0xe224, 0x30, 0, 0, &minsp);
+    Module08_02_LoadAndAdvance();
+    if (!Compare(sn, ref_ram, minsp, week, sc, f, "chain_screen", steps)) return 1;
+    steps = RunReference(sn, 0x80, 0x8f8a, 0x9030, 0x30, 0, 0, &minsp);
+    NMI_UpdateSubscreenOverlay();
+    if (!Compare(sn, ref_ram, minsp, week, sc, f, "chain_upload", steps)) return 1;
+  }
   snes_free(sn); return 0;
 }

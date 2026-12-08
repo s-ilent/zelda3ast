@@ -907,3 +907,13 @@ strict matching callbacks and control traces are retained. This is isolated
 map construction, not continuous overworld dispatch. See
 [AST84 notes](../../docs/ast/AST84-NOTES.md) for the reference boundaries and
 fixture scope.
+
+## Integrated AST85 world loading
+
+The mandatory full gate expands the AST84 map probe from 422 to 2,562
+ordered cases per original episode (10,248 total): 8,560 new screen,
+ambient-overlay and upload/chain cases, with the original 1,688 retained.
+The release validator requires map_cases=10248. See
+[AST85 notes](../../docs/ast/AST85-NOTES.md). The previously described
+AST84 count is historical. No comparison exclusions or ALTTP coverage
+are changed.
