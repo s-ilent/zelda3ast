@@ -1939,7 +1939,46 @@ void Link_TuckIntoBed() {  // 879a2c
 // AST's episode-specific wake-up sequence, through the elder-dialogue handoff.
 static void AstLinkStateSleeping(void) {
   unsigned ep = g_ram[0x2b2] >> 1;
-  if (ep >= 3 || player_sleep_in_bed_state > 4) abort();
+  if (ep >= 4) abort();
+  // Original final-episode table $87:9AE0 (relocated $9ADB in W3/4).
+  // The scripted scene scrolls the camera rather than making Link hop.
+  if (ep == 3) {
+    switch (player_sleep_in_bed_state) {
+    case 0: case 1: case 2: case 3:
+      player_sleep_in_bed_state++;
+      break;
+    case 4: case 7: break;
+    case 5:
+      if (flag_is_link_immobilized != 1) {
+        uint16 y = BG2VOFS_copy2 + 1;
+        if (y >= 0x100) {
+          player_sleep_in_bed_state++;
+          y = 0x100;
+        }
+        BG2VOFS_copy2 = y;
+      }
+      break;
+    case 6:
+      for (int k = 15; k >= 0; k--) {
+        if (!sprite_state[k] || sprite_type[k] != 0x76) continue;
+        if (submodule_index == 2) break;
+        uint16 y = WORD(g_ram[0]) = Sprite_GetY(k);
+        if (y < 0x180) {
+          y = BG2VOFS_copy2 - 1;
+          if (y < 0x79) {
+            player_sleep_in_bed_state++;
+            y = 0x79;
+          }
+          BG2VOFS_copy2 = y;
+        }
+        break;
+      }
+      break;
+    default: abort();
+    }
+    return;
+  }
+  if (player_sleep_in_bed_state > 4) abort();
   static const uint8 directions[] = {6, 4, 6};
   static const uint8 vx[] = {21, 0xf0, 21};
   switch (player_sleep_in_bed_state) {
