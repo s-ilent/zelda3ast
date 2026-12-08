@@ -367,6 +367,11 @@ void Module_MainRouting() {  // 8080b5
     Module0F_SpotlightClose();
     return;
   }
+  // Original ordinary overworld loading: dispatch by mechanic, not room.
+  if (ZeldaAstOriginalCampaign() && module == 8) {
+    Module08_OverworldLoad();
+    return;
+  }
   // Original observed opening conversation messages only; other dialogue stays guarded.
   if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors &&
       (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&

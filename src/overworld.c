@@ -1,4 +1,5 @@
 #include "overworld.h"
+#include "audio.h"
 #include "hud.h"
 #include "load_gfx.h"
 #include "dungeon.h"
@@ -418,6 +419,18 @@ void TakeDamageFromPit() {  // 81ffd9
 }
 
 void Module08_OverworldLoad() {  // 8283bf
+  if (ZeldaAstOriginalCampaign()) {
+    if (submodule_index >= countof(kModule_PreOverworld)) Die("AST overworld load submodule not ported");
+    if (!submodule_index) {
+      ZeldaAstOverworldExitPrefix();
+      ZeldaAstOverworldGraphicsPrefix();
+      ZeldaAstOverworldPalettePrefix();
+      ZeldaAstOverworldActorPrefix();
+      ZeldaAstOverworldFinalizeProperties();
+      ZeldaAstFinishOverworldSpc();
+      return;
+    }
+  }
   kModule_PreOverworld[submodule_index]();
 }
 
