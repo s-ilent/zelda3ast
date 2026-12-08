@@ -372,6 +372,21 @@ void Module_MainRouting() {  // 8080b5
     Module08_OverworldLoad();
     return;
   }
+  // Original opening iris and doorway walk-out, dispatch by mechanic.
+  if (ZeldaAstOriginalCampaign() && module == 16 && !player_is_indoors && submodule_index <= 1) {
+    // Original $80:8139 dispatcher loads $82:9B1A into $03-05.
+    g_ram[3] = 0x1a;
+    WORD(g_ram[4]) = 0x829b;
+    Module10_SpotlightOpen();
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && module == 9 && !player_is_indoors && submodule_index == 10) {
+    // Original module 9 wrapper at $82:A2AA.
+    g_ram[3] = 0xaa;
+    WORD(g_ram[4]) = 0x82a2;
+    Module09_Overworld();
+    return;
+  }
   // Original observed opening conversation messages only; other dialogue stays guarded.
   if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors &&
       (dungeon_room_index == 0x61 || dungeon_room_index == 0x4e || dungeon_room_index == 0x60) &&

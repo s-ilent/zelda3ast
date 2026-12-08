@@ -772,8 +772,12 @@ void Module09_Overworld() {  // 82a475
 void OverworldOverlay_HandleRain() {  // 82a4cd
   static const uint8 kOverworld_DrawBadWeather_X[4] = { 1, 0, 1, 0 };
   static const uint8 kOverworld_DrawBadWeather_Y[4] = { 0, 17, 0, 17 };
-  if (BYTE(overworld_screen_index) != 0x70 && sram_progress_indicator >= 2 || (save_ow_event_info[0x70] & 0x20))
+  if (ZeldaAstOriginalCampaign()) {
+    // Original weather mode and event gate at $82:A302-A35A.
+    if (g_ram[0x4db] != 2 || (g_ram[0xf2f0] & 0x20)) return;
+  } else if (BYTE(overworld_screen_index) != 0x70 && sram_progress_indicator >= 2 || (save_ow_event_info[0x70] & 0x20)) {
     return;
+  }
   if (frame_counter == 3 || frame_counter == 88) {
     CGADSUB_copy = 0x32;
   } else if (frame_counter == 5 || frame_counter == 44 || frame_counter == 90) {
@@ -1270,14 +1274,16 @@ void Overworld_EaseOffScrollTransition() {  // 82ac3a
 }
 
 void Module09_0A_WalkFromExiting_FacingDown() {  // 82ac8f
+  if (ZeldaAstOriginalCampaign() && !ow_countdown_transition) Die("AST invalid doorway countdown");
   link_direction_last = 4;
   Link_HandleMovingAnimation_FullLongEntry();
   link_y_coord += 1;
+  if (ZeldaAstOriginalCampaign()) link_y_vel = 1;
   if (--ow_countdown_transition)
     return;
   submodule_index = 0;
   link_y_coord += 3;
-  link_y_vel = 3;
+  link_y_vel = ZeldaAstOriginalCampaign() ? link_y_vel + 3 : 3;
   Overworld_OperateCameraScroll();
   if (BYTE(overworld_screen_trans_dir_bits2))
     OverworldHandleMapScroll();
@@ -1885,6 +1891,8 @@ void Overworld_OperateCameraScroll() {  // 82bb90
       }
     } while (--av);
     WORD(byte_7E069E[0]) = r4;
+    // Original camera accumulator publishes DP $04.
+    if (ZeldaAstOriginalCampaign()) WORD(g_ram[4]) = r4;
     uint8 oi = BYTE(overlay_index);
     if (oi != 0x97 && oi != 0x9d && r4 != 0) {
       if (oi == 0xb5 || oi == 0xbe) {
@@ -1926,6 +1934,7 @@ void Overworld_OperateCameraScroll() {  // 82bb90
       }
     } while (--ax);
     WORD(byte_7E069E[1]) = r4;
+    if (ZeldaAstOriginalCampaign()) WORD(g_ram[4]) = r4;
     uint8 oi = BYTE(overlay_index);
     if (oi != 0x97 && oi != 0x9d && r4 != 0) {
       if (oi == 0x95 || oi == 0x9e) {

@@ -3828,7 +3828,7 @@ void Sprite_SpawnPoofGarnish(int j) {  // 85ab9c
 }
 
 void Sprite_6C_MirrorPortal(int k) {  // 85af75
-  if (savegame_is_darkworld) {
+  if (ZeldaAstOriginalCampaign() ? g_ram[0xf3cc] : savegame_is_darkworld) {
     sprite_state[k] = 0;
   } else {
     if (BYTE(overworld_screen_index) >= 0x80)
@@ -3844,6 +3844,7 @@ void Sprite_6C_MirrorPortal(int k) {  // 85af75
       return;
     if (Sprite_CheckDamageToLink_same_layer(k)) {
       if (sprite_A[k] && (link_disable_sprite_damage | countdown_for_blink) == 0 && !flag_is_link_immobilized) {
+        if (ZeldaAstOriginalCampaign()) Die("AST mirror portal warp not ported");
         submodule_index = 0x23;
         link_triggered_by_whirlpool_sprite = 1;
         subsubmodule_index = 0;
@@ -8539,6 +8540,10 @@ static bool AstRunOpeningActor73(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c) {
+    Sprite_6C_MirrorPortal(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x73) {
     if (!AstRunOpeningActor73(k)) abort();
     return;

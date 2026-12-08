@@ -330,7 +330,7 @@ with tempfile.TemporaryDirectory() as tmp:
         report['status']='FAIL' if failures else 'PASS';save_report()
         print('historical suite',report['status'],total,'rows',passed,'cases passed',len(failures),'failed',flush=True)
         sys.exit(1 if failures else 0)
-    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[];load_frames=[]
+    rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[];load_frames=[];iris_walkout=[]
     prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
     for w in (range(5) if args.suite=='full' else (0,)):
         orig=t/f'original{w}.bs' if w else src/'zelda3.sfc'
@@ -382,7 +382,19 @@ with tempfile.TemporaryDirectory() as tmp:
         validate_room_identities(prior,w)
         assert all(x['native_x']==x['reference_x'] and x['native_y']==x['reference_y'] and x['ref_pc']=='808088' for x in prior)
         keys='week identity stage steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam module submodule'.split()
-        loaded=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
+        chain=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
+        loaded=[x for x in chain if x['stage'].startswith('frame')]
+        walking=[x for x in chain if x['stage'] in ('iris','walkout')]
+        assert len(chain)==len(loaded)+len(walking)
+        require_rows(walking,238 if w<=2 else 0,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        if w<=2:
+            assert [(int(x['week']),int(x['identity']),x['stage']) for x in walking]==[(w,i,stage) for i in range(1,8) for stage in ['iris']*18+['walkout']*16]
+            for i in range(1,8):
+                rr=[x for x in walking if int(x['identity'])==i]
+                assert [(int(x['module']),int(x['submodule'])) for x in rr[17:]]==[(9,10)]*16+[(9,0)]
+                assert all(int(x['module'])==16 and int(x['submodule']) in (0,1) for x in rr[:17])
+            assert all(int(x['steps'])>0 for x in walking)
+        iris_walkout.extend(walking)
         require_rows(loaded,21,('wram_outside_scratch','sram','vram','cgram','oam'),label)
         assert [(int(x['week']),int(x['identity']),x['stage'],int(x['module']),int(x['submodule'])) for x in loaded]==[(w,i,f'frame{f}',m,n) for i in range(1,8) for f,(m,n) in enumerate(((8,1),(8,2),(16,0)))],(label,'fixture sequence')
         assert all(int(x['steps'])>0 for x in loaded)
@@ -394,6 +406,7 @@ with tempfile.TemporaryDirectory() as tmp:
         write_rows(out/'original-overworld-map-comparison.csv',maps)
         write_rows(out/'original-overworld-scroll-comparison.csv',scroll)
         write_rows(out/'original-overworld-loading-comparison.csv',load_frames)
+        write_rows(out/'original-overworld-iris-walkout-comparison.csv',iris_walkout)
     write_rows(out/'original-overworld-collision-comparison.csv',collision)
     control={r['test']:r['control_sha256'] for r in csv.DictReader((here/'ast81-regression.csv').open())}
     reg=[];env=dict(os.environ);env.pop('AST53_US_COMPARE',None);env.pop('AST61_FIXTURE',None);env.pop('AST53_DETAIL',None)
@@ -424,6 +437,6 @@ with tempfile.TemporaryDirectory() as tmp:
             data=capture(f'restored-w{w}-{f}',[str(t/'compare_probe'),str(p),str(assets),'post-logo'],capture_output=True,env=e,timeout=90).stdout
             check(f'smoke-{w}-{f}.csv',data)
     write_rows(out/'ast83-regression.csv',reg)
-    report['counts']=dict(room_frames=len(rooms),exit_cases=len(routine),property_cases=len(prefix),traces=len(reg),map_cases=len(maps),collision_cases=sum(int(x['cases']) for x in collision),scroll_cases=len(scroll),loading_frames=len(load_frames))
+    report['counts']=dict(room_frames=len(rooms),exit_cases=len(routine),property_cases=len(prefix),traces=len(reg),map_cases=len(maps),collision_cases=sum(int(x['cases']) for x in collision),scroll_cases=len(scroll),loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout))
     report['status']='PASS';save_report()
     print('selected tests passed',args.suite,len(rooms),len(routine),len(prefix),len(reg),len(maps),flush=True)

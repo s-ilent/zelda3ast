@@ -222,6 +222,25 @@ int main(int argc, char **argv) {
       if(!lf)assert(!flag_which_music_type && !ref_ram[0x136] && !memcmp(g_zenv.player->ram+0x36d0,sn->apu->ram+0x36d0,45) && !memcmp(sn->apu->ram+0x36d0,orig+0xd1efd+4,45));
     }
     assert(ZeldaGetMainModule()==16);
+    if (week <= 2) {
+      for (unsigned f=0;f<34;f++) {
+        if (f<18) assert(ZeldaGetMainModule()==16);
+        else assert(ZeldaGetMainModule()==9 && submodule_index==10);
+      c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      sn->portAutoRead[0]=0; unsigned fs=0;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+      ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      ZeldaRunFrameInternal(0,1);
+      if(!CheckOpening(sn,minsp,week,id,f<18?"iris":"walkout",fs))return 1;
+      }
+      assert(ZeldaGetMainModule()==9 && !submodule_index);
+    }
     fprintf(stderr,"ROOM_EXIT_PASS %u %u\n",week,id);
   }
   snes_free(sn);return 0;
