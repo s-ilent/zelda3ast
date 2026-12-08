@@ -18,6 +18,9 @@ bool EmuInitializeAstReference(const uint8 *data, size_t size);
 // This is not yet wired to the native frame comparison callback.
 bool EmuRunReferenceFrame(uint16 input_state, int run_what);
 void EmuShutdownReference(void);
+// Explicit first-restoration-logo poll boundary, not a matched game frame.
+bool EmuRunRestoredLogoReferenceStep(unsigned step, uint16 input_state);
+bool EmuRunRestoredSaveFadeReferenceStep(unsigned step, uint16 input_state);
 
 // Explicit development checkpoint: initialize the native runtime with
 // ZeldaInitializeAst(), install the intended assets, then run the reference

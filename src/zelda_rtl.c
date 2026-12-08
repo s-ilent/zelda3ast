@@ -273,6 +273,8 @@ static struct {
   unsigned start_week;
   bool start_ready, start_debug;
   uint8 save_screen_tiles[0x1000], save_screen_map[0x800], save_screen_palette[0x60];
+  uint8 logo_tiles[0x600], logo_map[0x800], logo_palette[0x60];
+  unsigned logo_steps, save_fade_steps;
   unsigned week;
   bool save_debug, original;
   uint8 packed_tiles[512][44];
@@ -335,6 +337,7 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   static const uint32 roots[] = {0x8cd63a, 0x8ce4de, 0x8ce7f4, 0x8cee75};
   ast_campaign.configured = false;
   ast_campaign.start_ready = false;
+  ast_campaign.logo_steps = ast_campaign.save_fade_steps = 0;
   if (!rom || (size != 0x400000 && size != 0x100000) || week < 1 || week > 4) return false;
   bool original = size == 0x100000;
   const uint8 *p = rom + AstCampaignRomOffset(roots[week - 1]);
@@ -394,11 +397,23 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   memcpy(ast_campaign.save_defaults_debug, rom + AstCampaignRomOffset(0x840000 | data), 62);
   // Restored $A4:82ff screen setup; validate the active DMA operands.
   if (!original) {
+    // Restoration-only first logo: validate the DMA operands and the
+    // 192-poll hold loop before extracting the three data blocks.
+    const uint8 *logo = rom + AstCampaignRomOffset(0xa88000);
+    if (memcmp(logo, "\x9c\x10\x42\x08\x48\xe2\x30", 7) ||
+        memcmp(logo + 0xe2, "\xa9\x18\xa8\xa2\x00\x90\xa0\x00\x06", 9) ||
+        memcmp(logo + 0xf6, "\xa9\x18\xa8\xa2\x00\x98\xa0\x00\x08", 9) ||
+        memcmp(logo + 0x109, "\xa9\x22\xa9\xa2\x00\xf0\xa0\x60\x00", 9) ||
+        memcmp(logo + 0x123, "\xa2\x00\xad\x12\x42\x29\x80\xf0\xf9\xad\x12\x42\x29\x80\xd0\xf9\xe8\xe0\xc0\xd0\xed\x5c\x00\xf0\xc1", 24)) return false;
+    memcpy(ast_campaign.logo_tiles, rom + AstCampaignRomOffset(0xa89000), sizeof(ast_campaign.logo_tiles));
+    memcpy(ast_campaign.logo_map, rom + AstCampaignRomOffset(0xa89800), sizeof(ast_campaign.logo_map));
+    memcpy(ast_campaign.logo_palette, rom + AstCampaignRomOffset(0xa9f000), sizeof(ast_campaign.logo_palette));
     const uint8 *screen = rom + AstCampaignRomOffset(0xa48300);
     if (memcmp(screen, "\x30\xa9\x80\x8d\x21\x21", 6) ||
         memcmp(rom + AstCampaignRomOffset(0xa48314), "\xa9\x18\xa4\xa2\x00\x90\xa0\x00\x10", 9) ||
         memcmp(rom + AstCampaignRomOffset(0xa48328), "\xa9\x18\xa4\xa2\x00\xa0\xa0\x00\x08", 9) ||
         memcmp(rom + AstCampaignRomOffset(0xa48363), "\xa9\x22\xa4\xa2\x00\x8f\xa0\x60\x00", 9)) return false;
+    if (memcmp(rom + AstCampaignRomOffset(0xa48371), "\xad\x12\x42\x29\x80\xf0\xf9\xa9\x0b\x8d\x40\x21\xa2\x00\x8e\x00\x21\xad\x12\x42\x29\x80\xf0\xf9\xe8\x8e\x00\x21\xad\x12\x42\x29\x80\xd0\xf9\xe0\x0f\xd0\xea", 0x27)) return false;
     memcpy(ast_campaign.save_screen_tiles, rom + AstCampaignRomOffset(0xa49000), 0x1000);
     memcpy(ast_campaign.save_screen_map, rom + AstCampaignRomOffset(0xa4a000), 0x800);
     memcpy(ast_campaign.save_screen_palette, rom + AstCampaignRomOffset(0xa48f00), 0x60);
@@ -612,6 +627,43 @@ static void AstSaveScreenUpload(unsigned word, const uint8 *data, unsigned size)
     zelda_ppu_write(VMDATAH, data[i + 1]);
   }
 }
+static void AstPrepareRestoredMode1Screen(void) {
+  zelda_ppu_write(INIDISP, 0x80);
+  zelda_ppu_write(BGMODE, 1);
+  zelda_ppu_write(BG1SC, 0);
+  zelda_ppu_write(BG2SC, 8);
+  zelda_ppu_write(BG12NBA, 0x21);
+  zelda_ppu_write(TM, 1);
+  zelda_ppu_write(TS, 0);
+  for (unsigned reg = BG1HOFS; reg < 0x2114; ++reg) {
+    zelda_ppu_write(reg, 0); zelda_ppu_write(reg, 0);
+  }
+  zelda_ppu_write(VMAIN, 0x80);
+  zelda_ppu_write(CGADD, 0x80);
+  zelda_ppu_write(BG1VOFS, 0); zelda_ppu_write(BG1VOFS, 0);
+}
+// $A8:8000-$A8:8138: first restored logo, in logical poll steps.
+// No native game frame/NMI or clock runs while the original is polling
+// with NMI disabled. The following $C1:F000 presentation is not ported.
+bool ZeldaAstStepRestoredLogo(void) {
+  if (!ast_campaign.configured || ast_campaign.original || !g_zenv.ast_mode ||
+      !g_zenv.ast_intro_presentation_pending || g_zenv.ast_intro_save_pending ||
+      ast_campaign.logo_steps >= 194) return false;
+  if (ast_campaign.logo_steps == 0) {
+    AstPrepareRestoredMode1Screen();
+    AstSaveScreenUpload(0x1000, ast_campaign.logo_tiles, sizeof(ast_campaign.logo_tiles));
+    AstSaveScreenUpload(0, ast_campaign.logo_map, sizeof(ast_campaign.logo_map));
+    zelda_ppu_write(CGADD, 0);
+    for (unsigned i = 0; i < sizeof(ast_campaign.logo_palette); ++i)
+      zelda_ppu_write(CGDATA, ast_campaign.logo_palette[i]);
+  } else if (ast_campaign.logo_steps == 1) {
+    zelda_ppu_write(INIDISP, 15);
+  }
+  // Each remaining call represents one completed beam-poll pair. No
+  // claim of physical display timing; the host must schedule these ticks.
+  ++ast_campaign.logo_steps;
+  return true;
+}
 static unsigned AstSaveScreenDigit(unsigned value) {
   value &= 255;
   AstCampaignSet(0, value % 10); // assembly temporary, not gameplay state
@@ -629,19 +681,7 @@ static unsigned AstSaveScreenScore(unsigned off) {
 }
 void ZeldaAstPrepareSavePresentation(void) {
   if (!ast_campaign.configured || ast_campaign.original || !g_zenv.ast_intro_save_pending) abort();
-  zelda_ppu_write(INIDISP, 0x80);
-  zelda_ppu_write(BGMODE, 1);
-  zelda_ppu_write(BG1SC, 0);
-  zelda_ppu_write(BG2SC, 8);
-  zelda_ppu_write(BG12NBA, 0x21);
-  zelda_ppu_write(TM, 1);
-  zelda_ppu_write(TS, 0);
-  for (unsigned reg = BG1HOFS; reg < 0x2114; reg++) {
-    zelda_ppu_write(reg, 0); zelda_ppu_write(reg, 0);
-  }
-  zelda_ppu_write(VMAIN, 0x80);
-  zelda_ppu_write(CGADD, 0x80);
-  zelda_ppu_write(BG1VOFS, 0); zelda_ppu_write(BG1VOFS, 0);
+  AstPrepareRestoredMode1Screen();
   AstSaveScreenUpload(0x1000, ast_campaign.save_screen_tiles, sizeof(ast_campaign.save_screen_tiles));
   AstSaveScreenUpload(0, ast_campaign.save_screen_map, sizeof(ast_campaign.save_screen_map));
   zelda_ppu_write_word(VMADDL, 0x3000);
@@ -673,7 +713,19 @@ void ZeldaAstPrepareSavePresentation(void) {
   zelda_ppu_write(CGADD, 0);
   for (unsigned i = 0; i < sizeof(ast_campaign.save_screen_palette); i++)
     zelda_ppu_write(CGDATA, ast_campaign.save_screen_palette[i]);
+  ast_campaign.save_fade_steps = 0;
   // Stop at the first display/beam poll. No NMI, clock tick or state reseed.
+}
+
+// $A4:8371-$A4:8398: restoration save-screen fade, before menu polls.
+bool ZeldaAstStepRestoredSaveFade(void) {
+  if (!ast_campaign.configured || ast_campaign.original || !g_zenv.ast_mode ||
+      !g_zenv.ast_intro_save_pending || g_zenv.ast_intro_presentation_pending ||
+      ast_campaign.save_fade_steps >= 16) return false;
+  unsigned brightness = ast_campaign.save_fade_steps++;
+  if (brightness == 0) zelda_apu_write(APUI00, 0x0b);
+  zelda_ppu_write(INIDISP, brightness);
+  return true;
 }
 
 const uint8 *ZeldaAstGlyphRecord(unsigned glyph) {

@@ -60,6 +60,11 @@ const uint8 *ZeldaAstGlyphRecord(unsigned glyph);
 void ZeldaAstInitializeSave(void);
 void ZeldaAstCommitWorkingSave(void);
 void ZeldaAstPrepareSavePresentation(void);
+// Bounded first restoration logo continuation: setup, reveal, 192 polls.
+// Returns false at the next unsupported presentation or wrong profile.
+bool ZeldaAstStepRestoredLogo(void);
+// Bounded save-screen fade: music command and 0..15 brightness.
+bool ZeldaAstStepRestoredSaveFade(void);
 bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week);
 bool ZeldaAstFinalizeInitialState(void);
 bool ZeldaAstOriginalCampaign(void);

@@ -23,7 +23,7 @@ if not __debug__:
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('corpus',type=Path,nargs='?')
 parser.add_argument('results',type=Path,nargs='?')
-parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay','audits','matching','restored-matching'),default='full')
+parser.add_argument('--suite',choices=('full','base','A','B','C','D','historical','historical-A','historical-B','historical-C','historical-D','probes','reference','restored-controls','lifetime','perturbation','replay','audits','matching','restored-matching','restored-presentation'),default='full')
 parser.add_argument('--jobs',type=int,default=2,help='parallel engine compiler jobs (default: 2)')
 parser.add_argument('--pristine-upstream',type=Path,help='Git checkout containing the pinned upstream commit; rebuild independent ALTTP controls')
 parser.add_argument('--chapter',action='append',type=int,choices=range(1,14),help='select upstream reference chapter(s); matching suite')
@@ -150,7 +150,7 @@ with tempfile.TemporaryDirectory() as tmp:
     with zipfile.ZipFile(corpus/'AST-PC-Corpus.zip') as z:
         us=z.read(next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc')))
         assert sha(us)==hashes['us'];report['validated_rom_sha256']['us']=sha(us);(src/'zelda3.sfc').write_bytes(us)
-        for w in (range(1,5) if args.suite not in ('base','reference','restored-controls','matching','restored-matching') else ()):
+        for w in (range(1,5) if args.suite not in ('base','reference','restored-controls','matching','restored-matching','restored-presentation') else ()):
             orig=z.read(next(n for n in z.namelist() if f'Dai-{w}-wa' in n and n.endswith('.bs')))
             supp=z.read(next(n for n in z.namelist() if f'(Week {w})' in n and n.endswith('.sfc')))
             assert sha(orig)==hashes[f'original_w{w}'] and sha(supp)==hashes[f'supplement_w{w}']
@@ -218,15 +218,20 @@ with tempfile.TemporaryDirectory() as tmp:
            'base':('original_overworld_exit_probe','compare_probe'),
            'restored-controls':('compare_probe',),
            'restored-matching':('restored_matching_probe',),
+           'restored-presentation':('restored_presentation_probe',),
            'lifetime':('original_overworld_properties_probe',),
            'perturbation':('original_overworld_properties_probe',),
            'replay':(scenario.probe,)}
     selected=names[args.suite] if args.suite in names else tuple(p.name for p in registered)
     for name in selected:
-        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else ['-I'+str(here),str(replay_probe)] if args.suite=='replay' else [str(legacy_probe if name=='compare_probe' else here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(list(scenario.link_flags) if args.suite=='replay' else REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else [])+['-o',str(t/name)],cwd=src)
+        run(common+(['-I'+str(here),str(lifetime_probe)] if args.suite=='lifetime' else ['-I'+str(here),str(perturbation_probe)] if args.suite=='perturbation' else ['-I'+str(here),str(replay_probe)] if args.suite=='replay' else [str(legacy_probe if name=='compare_probe' else here/(name+'.c'))])+objs+['-Wl,--gc-sections','-lm']+(list(scenario.link_flags) if args.suite=='replay' else REGISTRY[name].link_flags if name in REGISTRY else ['-Wl,--wrap=cart_read,--wrap=cart_write'] if name in ('original_overworld_properties_probe','original_overworld_exit_probe') else ['-Wl,--wrap=zelda_apu_write'] if name=='restored_presentation_probe' else [])+['-o',str(t/name)],cwd=src)
     print('compiled',len(selected),'selected probes',flush=True)
     report['build_and_setup_seconds']=round(time.monotonic()-started,3)
     save_report()
+    if args.suite=='restored-presentation':
+        from restored_presentation import execute as execute_presentation
+        report['counts']=execute_presentation(t/'restored_presentation_probe',t,assets,corpus,hashes,report,capture,save_report,out)
+        report['status']='PASS';save_report();sys.exit(0)
     if args.suite=='replay':
         results=execute_replay(t/scenario.probe,t,assets,out,report,capture,save_report,here,args.replay_from.resolve() if args.replay_from else None,scenario)
         passed=len(results)==len(scenario.weeks) and all(r['status']=='PASS' for r in results)

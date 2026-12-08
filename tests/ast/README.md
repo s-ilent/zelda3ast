@@ -749,3 +749,56 @@ full restoration gameplay, pixel/audio/timing parity or original
 broadcast attachment. Track D owns independent reset/presentation
 integration, Track C owns broadcast/audio; review shared host and NMI
 changes with them before integration.
+
+## Bounded native restoration presentation (E13)
+
+```sh
+python3 tests/ast/run_overworld_compare.py <private-corpus> <private-results> --suite restored-presentation --jobs 4
+```
+
+The restoration's first logo ($A8:8000–8138) and save-screen fade
+($A4:8371–8398) now have native presentation-step implementations.
+The first logo extracts its tile, map and palette blocks from the
+validated restoration ROM, writes them using the existing PPU interface,
+reveals at brightness 15, and holds for 192 completed beam-poll pairs.
+The save-screen fade issues the original $0B audio-port command and
+advances brightness from 0 to 15. Common mode-1 setup is shared with the
+existing save-screen preparation. ROM code signatures validate the
+specific restoration paths; original AST configuration is unchanged.
+The functions reject wrong profiles, wrong pending presentation state,
+and attempts to advance beyond their supported boundary.
+
+The reference-only step helpers reuse the shared CPU/DMA/APU execution
+loop, stop at explicit semantic PCs and verify the original loop count.
+They cannot advance during an attached host matching session. The native
+presentation steps do not run game logic, NMI, clock ticks or reference
+instructions. They are not yet scheduled by the ordinary host dispatcher;
+that integration and physical timing remain to be implemented. The
+existing host matcher still fails closed on an unsupported presentation.
+
+Eight separate fixtures cover all four restored episodes. Each uses a
+single explicit initial attachment, then the existing comparator through
+the relevant pre-presentation frame(s) and partial entry boundary. No
+reference output is copied afterward. The save-fade fixture separately
+uses reference-only title preparation before its initial attachment;
+it is not a continuation of the first-logo fixture. 776 logo checkpoints
+(4 x 194) and 64 fade checkpoints (4 x 16) compare exact VRAM, CGRAM,
+OAM and SRAM, display brightness/blanking, PPU access state, screen
+enables and active layer state. Native WRAM remains unchanged in both
+segments; reference WRAM changes only at six stack offsets $01F7–01FC
+during logo setup, and remains unchanged during save fade. The raw WRAM
+differences are retained: logo 10 (8 stack), save fade 23 (8 stack)
+for week 1 or 26 (10 stack) in weeks 2–4. Save fade inherits a BG3
+tile-base difference (native $7000, reference $0000) from earlier
+save-screen setup; both inactive BG3/BG4 bases must remain unchanged,
+not be treated as newly equal. The actual native audio call is observed
+through a link wrapper and the reference APU input byte is checked;
+this is command parity, not audio synthesis parity.
+
+These 840 checkpoints are bounded presentation comparisons, not matched
+gameplay frames, independent boot, rendered-pixel parity or physical
+display timing. No existing matcher masks were changed. The remaining
+title sequence starts at $C1:F000 after the first logo; the save menu
+begins after $A4:8398. Both remain unsupported. The default three-stage
+release gate remains unchanged and passes; this new suite is optional
+until continuous presentation dispatch is supported.

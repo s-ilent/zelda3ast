@@ -895,6 +895,35 @@ bool EmuInitializeAstReference(const uint8 *data, size_t size) {
   return true;
 }
 
+// Explicit reference-only counterpart to the bounded native logo steps.
+// Use the same CPU/DMA/APU loop as the existing matcher, stopping at
+// semantic poll boundaries rather than counting them as gameplay frames.
+bool EmuRunRestoredLogoReferenceStep(unsigned step, uint16 input_state) {
+  if (!g_snes || g_reference != &kAstReference || g_ast_host_matching ||
+      step >= 194) return false;
+  uint32 before = step == 0 ? 0xa88000 : step == 1 ? 0xa88117 : step == 2 ? 0xa88125 : 0xa88134;
+  uint32 after = step == 0 ? 0xa88117 : step == 1 ? 0xa88125 : step == 193 ? 0xa88138 : 0xa88134;
+  if (CpuAddress(g_cpu) != before || (step >= 2 && (g_cpu->x & 255) != step - 2)) return false;
+  g_snes->input1->currentState = input_state;
+  g_ast_stop_intro_pc = after;
+  bool ran = RunReferenceLoop(g_snes, true, false);
+  g_ast_stop_intro_pc = 0;
+  return ran && CpuAddress(g_cpu) == after && (step < 2 || (g_cpu->x & 255) == step - 1);
+}
+
+bool EmuRunRestoredSaveFadeReferenceStep(unsigned step, uint16 input_state) {
+  if (!g_snes || g_reference != &kAstReference || g_ast_host_matching ||
+      step >= 16) return false;
+  uint32 before = step == 0 ? 0xa48371 : step == 1 ? 0xa48382 : 0xa48394;
+  uint32 after = step == 0 ? 0xa48382 : step == 15 ? 0xa48398 : 0xa48394;
+  if (CpuAddress(g_cpu) != before || (step && (g_cpu->x & 255) != step - 1)) return false;
+  g_snes->input1->currentState = input_state;
+  g_ast_stop_intro_pc = after;
+  bool ran = RunReferenceLoop(g_snes, true, false);
+  g_ast_stop_intro_pc = 0;
+  return ran && CpuAddress(g_cpu) == after && (g_cpu->x & 255) == step;
+}
+
 bool EmuRunReferenceFrame(uint16 input_state, int run_what) {
   if (!g_snes) return false;
   g_snes->input1->currentState = input_state;
