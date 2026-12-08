@@ -4158,6 +4158,18 @@ void Sprite_AstRunWeatherNpc(int k) {
     Sprite_SetY(k,ast_sprites.weather_npc_hidden_y[i]);
     return;
   }
+  // The two visible departure initializers share the original lock,
+  // animation reset and state advance; indoor departure starts a different route.
+  if (ai == (player_is_indoors ? 5 : 1)) {
+    flag_is_link_immobilized = 1;
+    sprite_x_vel[k] = player_is_indoors ? 0x10 : 0xf0;
+    sprite_y_vel[k] = 0x10;
+    sprite_delay_main[k] = player_is_indoors ? 0 : 5;
+    sprite_A[k] = player_is_indoors ? 7 : 0;
+    sprite_B[k] = sprite_graphics[k] = 0;
+    sprite_ai_state[k]++;
+    return;
+  }
   Die("AST weather NPC active interaction not ported");
 }
 

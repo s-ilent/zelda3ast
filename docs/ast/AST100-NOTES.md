@@ -21,3 +21,9 @@ New original_weather_npc_probe.c invokes actual original $86:91B3 active dispatc
 ## Remaining
 
 Need exact current checkout and all mandatory gates, then continue W1 screen crossing and W3 natural iris and W4 reentry. Visible NPC active interactions, alternate renderer, and special ending path unverified. Reconcile B/C/D/E before merge. No desktop/physical pixel/audio claim. No private ROMs, extracted data or results committed.
+
+## AST101 follow-up — visible weather departure initialization (same draft)
+
+Original active dispatch $86:91B3 -> $86:B576 -> relocated bank $9F wrapper. Outdoor state 1 handlers $9F:9C62/A210/A954/A408; indoor state 5 handlers $9F:A595/AB43/B287/AD3B. Actual instruction bodies are identical across four originals. The indoor state 5 dispatch is not the state 1 alternate path. Preserve player immobilization, signed velocity, route counter, timer, graphics reset and state advance. States 2/6 still fail closed at the unsupported alternate drawing/movement operation; dialogue unchanged. No new fixture-dependent production conditions.
+
+Focused test: 32,768 cases per episode, 131,072 total, 60,796,928 reference CPU instructions, all four exit zero. Both automatic weather entry and already-entered state; 16 slots, varied OAM positions, graphics, flags, initial velocities, counters and timers. Same comparison scope as AST100 including explicit DP $04, actual touched stack only, independent evolution after initialization. Original and US asset ROM SHA-256 checked against AST83 manifest. Local test was compiled on recovered AST83 plus the relevant AST100 weather renderer/config/dispatch subset; NOT the exact full AST100 checkout. Current complete gate, historical regressions on this new change, combined-master gate and full logical frames NOT run. Added standalone probe and registered it in the common runner without removing any cases. Do not merge until full gate passes.
