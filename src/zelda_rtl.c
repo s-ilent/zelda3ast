@@ -558,6 +558,10 @@ void ZeldaAstInitializeSave(void) {
 
 bool ZeldaAstOriginalCampaign(void) { return ast_campaign.configured && ast_campaign.original; }
 
+bool ZeldaAstAddEpisodeScore(uint16 award) {
+  return ZeldaAstOriginalCampaign() && AstBroadcast_AddEpisodeScore(g_ram, &ast_campaign.score_tables, award);
+}
+
 bool ZeldaAstAwardItemScore(unsigned item) {
   return ZeldaAstOriginalCampaign() && AstBroadcast_AwardItemScore(g_ram, &ast_campaign.score_tables, item);
 }
