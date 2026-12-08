@@ -4324,6 +4324,20 @@ int Sprite_SpawnDynamicallyEx(int k, uint8 what, SpriteSpawnInfo *info, int j) {
   return j;
 }
 
+// Shared original scripted allocator, also used by broadcast actor cues.
+int Sprite_AstSpawnScripted(unsigned source_slot, uint8 what) {
+  assert(ast_sprites.enabled && source_slot <= 24);
+  SpriteSpawnInfo info;
+  int j = Sprite_SpawnDynamically(source_slot, what, &info);
+  if (j < 0) return j;
+  g_ram[0] = info.r0_x; g_ram[1] = info.r0_x >> 8;
+  g_ram[2] = info.r2_y; g_ram[3] = info.r2_y >> 8;
+  g_ram[4] = info.r4_z;
+  g_ram[5] = info.r5_overlord_x; g_ram[6] = info.r5_overlord_x >> 8;
+  g_ram[7] = info.r7_overlord_y; g_ram[8] = info.r7_overlord_y >> 8;
+  return j;
+}
+
 void SpriteFall_Draw(int k, PrepOamCoordsRet *info) {  // 9dffc5
   static const uint8 kSpriteFall_Char[8] = {0x83, 0x83, 0x83, 0x80, 0x80, 0x80, 0xb7, 0xb7};
   OamEnt *oam = GetOamCurPtr();
