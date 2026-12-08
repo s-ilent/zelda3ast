@@ -243,12 +243,17 @@ static PlayerHandlerFunc *const kModule_PreOverworld[3] = {
   &PreOverworld_LoadOverlays,
   &Module08_02_LoadAndAdvance,
 };
+static uint8 ast_ow_map8_attr[512], ast_ow_map16_attr[4096];
+
 const uint8 *GetMap8toTileAttr() {
-  return kMap8DataToTileAttr;
+  return ZeldaAstOriginalCampaign() ? ast_ow_map8_attr : kMap8DataToTileAttr;
 }
 
+// Original $82:F18E selects bank $8F, with 12-bit Map16 indices.
+static uint16 ast_ow_map16[4096 * 4];
+
 const uint16 *GetMap16toMap8Table() {
-  return kMap16ToMap8;
+  return ZeldaAstOriginalCampaign() ? ast_ow_map16 : kMap16ToMap8;
 }
 
 bool LookupInOwEntranceTab(uint16 r0, uint16 r2) {
@@ -897,6 +902,154 @@ static uint16 AstOwWord(const uint8 *rom, unsigned a) {
   const uint8 *p = AstOwPtr(rom, a);
   return p[0] | (p[1] << 8);
 }
+// Original $82:E9EC and $82:EAE8: each episode has its own compressed
+// quadrant directory and four packed Map32 definition tables.
+static uint8 ast_ow_streams[2][160][769];
+
+static bool AstOwSupportedQuadrant(unsigned i) {
+  return i < 64 || i == 0x95 || i == 0x96 || i == 0x9d || i == 0x9e || i == 0x9f;
+}
+static uint8 ast_ow_map32[4][0x4000];
+static unsigned ast_ow_map32_size;
+static uint8 ast_ow_map_small[64];
+static uint16 ast_ow_blank, ast_ow_special33, ast_ow_door[4], ast_ow_bomb_pos[64];
+// $9C:C348 dispatches constant Map16 edits. Extract only this bounded
+// static data pattern at configuration; gameplay consumes tile pairs, not code.
+typedef struct AstOwOverlayTile { uint16 pos, tile; } AstOwOverlayTile;
+static AstOwOverlayTile ast_ow_event_tiles[64][128];
+static uint8 ast_ow_event_count[64];
+
+static bool AstOwExtractEventTiles(const uint8 *rom) {
+  if (memcmp(AstOwPtr(rom, 0x9cc348),
+             "\x8b\xa9\x7e\x48\xab\xc2\x30\xa5\x8a\x0a\xaa\xfc\x5a\xc3\xe2\x30\xab\x6b", 18)) return false;
+  for (unsigned sc = 0; sc < 64; sc++) {
+    unsigned pc = AstOwWord(rom, 0x9cc35a + sc * 2), n = 0;
+    unsigned tile = 0xffff, offset = 0xffff;
+    bool done = false;
+    for (unsigned records = 0; records < 512; records++) {
+      if (pc < 0xc45a || pc > 0xc75a) return false;
+      const uint8 *p = AstOwPtr(rom, 0x9c0000 | pc);
+      unsigned operand = p[1] | (p[2] << 8);
+      switch (*p) {
+      case 0x60: done = true; break; // end of constant edit list
+      case 0xa9: tile = operand; pc += 3; break;
+      case 0xa2: offset = operand; pc += 3; break;
+      case 0x1a: if (tile >= 4095) return false; tile++; pc++; break;
+      case 0x80: pc = (unsigned)((int)pc + 2 + (int8)p[1]); break;
+      case 0x4c: pc = operand; break;
+      case 0x8d: case 0x9d: {
+        unsigned pos = operand + (*p == 0x9d ? offset : 0);
+        if (pos < 0x2000 || pos >= 0x4000 || (pos & 1) ||
+            tile >= 4096 || n >= countof(ast_ow_event_tiles[sc])) return false;
+        ast_ow_event_tiles[sc][n++] = (AstOwOverlayTile){(pos - 0x2000) >> 1, tile};
+        pc += 3;
+        break;
+      }
+      default: return false; // not a recognized constant edit pattern
+      }
+      if (done) break;
+    }
+    if (!done) return false;
+    ast_ow_event_count[sc] = n;
+  }
+  return true;
+}
+
+
+static unsigned AstOwLong(const uint8 *rom, unsigned a) {
+  return AstOwWord(rom, a) | ((unsigned)*AstOwPtr(rom, a + 2) << 16);
+}
+
+// Validate exact output and source bounds before using the shared decoder.
+// A back-reference may overlap its destination.
+static bool AstOwCopyMapStream(const uint8 *rom, unsigned addr, uint8 *dst) {
+  if ((addr >> 16) < 0x80 || (addr >> 16) > 0x9f || (addr & 0xffff) < 0x8000) return false;
+  const uint8 *src = AstOwPtr(rom, addr);
+  unsigned limit = 0x10000 - (addr & 0xffff), i = 0, out = 0;
+  if (limit > 769) limit = 769;
+  while (i < limit) {
+    unsigned cmd = src[i++], n;
+    if (cmd == 0xff) {
+      if (out != 256) return false;
+      memcpy(dst, src, i);
+      return true;
+    }
+    if ((cmd & 0xe0) == 0xe0) {
+      if (i == limit) return false;
+      n = ((cmd & 3) << 8) + src[i++] + 1;
+      cmd = (cmd << 3) & 0xe0;
+    } else {
+      n = (cmd & 31) + 1;
+      cmd &= 0xe0;
+    }
+    unsigned bytes = !cmd ? n : (cmd & 0x80) || cmd == 0x40 ? 2 : 1;
+    if (n > 256 - out || bytes > limit - i) return false;
+    if ((cmd & 0x80) && ((unsigned)src[i] * 256 + src[i+1] >= out)) return false;
+    i += bytes;
+    out += n;
+  }
+  return false;
+}
+
+static bool AstOwConfigureMaps(const uint8 *rom) {
+  static const unsigned sites[] = {0x82eb02, 0x82eb42, 0x82eb82, 0x82ebc2};
+  unsigned addr[4];
+  for (unsigned j = 0; j < 4; j++) {
+    if (*AstOwPtr(rom, sites[j]) != 0xbf) return false;
+    addr[j] = AstOwLong(rom, sites[j] + 1);
+  }
+  if (addr[0] != 0x838000 || addr[2] != 0x848000 ||
+      addr[1] <= addr[0] || addr[3] <= addr[2] ||
+      addr[1] - addr[0] != addr[3] - addr[2]) return false;
+  unsigned len = addr[1] - addr[0];
+  if (len > sizeof(ast_ow_map32[0]) || len % 6) return false;
+  for (unsigned j = 0; j < 4; j++) memcpy(ast_ow_map32[j], AstOwPtr(rom, addr[j]), len);
+  for (unsigned i = 0; i < 160; i++) {
+    if (!AstOwSupportedQuadrant(i)) continue;
+    uint8 h[256], l[256];
+    for (unsigned j = 0; j < 2; j++) {
+      unsigned p = AstOwLong(rom, (j ? 0x82ef84 : 0x82eda4) + i * 3);
+      if (!AstOwCopyMapStream(rom, p, ast_ow_streams[j][i])) return false;
+      Decompress_bank02(j ? l : h, ast_ow_streams[j][i]);
+    }
+    for (unsigned j = 0; j < 256; j++)
+      if (((h[j] * 256u + l[j]) / 4) * 6 >= len) return false;
+  }
+  // $82:F18E selects $8F and $82:F272 indexes $8000 by tile * 8.
+  if (memcmp(AstOwPtr(rom, 0x82f18e), "\x8b\xa9\x8f\x48\xab\xc2\x30", 7)) return false;
+  for (unsigned i = 0; i < countof(ast_ow_map16); i++)
+    ast_ow_map16[i] = AstOwWord(rom, 0x8f8000 + i * 2);
+  // Original passive collision lookups use relocated tables. The Map16
+  // copy is the 12-bit lookup window, not an assertion about the number of
+  // authored tiles; the original long load does not check the index.
+  if (memcmp(AstOwPtr(rom, 0x8088b0), "\xbf\x00\x80\x8f\x85\x06\x29\xff\x01\xaa\xbf", 11) ||
+      memcmp(AstOwPtr(rom, 0x85df46), "\xbf\x00\x20\x7e\xaa\xbf", 6)) return false;
+  unsigned fine = AstOwLong(rom, 0x8088bb), coarse = AstOwLong(rom, 0x85df4c);
+  if (fine != 0x8eafd7 || coarse != 0x9be926) return false;
+  memcpy(ast_ow_map8_attr, AstOwPtr(rom, fine), sizeof(ast_ow_map8_attr));
+  memcpy(ast_ow_map16_attr, AstOwPtr(rom, coarse), sizeof(ast_ow_map16_attr));
+  // $82:E325 screen builder: original tile IDs differ by episode.
+  if (memcmp(AstOwPtr(rom, 0x82e325), "\xc2\x30\x20\xa1\xe9\xa2\x1e\x00\xa9", 9) ||
+      *AstOwPtr(rom, 0x82e389) != 0xa9 || *AstOwPtr(rom, 0x82e357) != 0xa9 ||
+      *AstOwPtr(rom, 0x82e362) != 0xa9 || *AstOwPtr(rom, 0x82e36c) != 0xa9 ||
+      *AstOwPtr(rom, 0x82e377) != 0xa9) return false;
+  ast_ow_blank = AstOwWord(rom, 0x82e32e);
+  ast_ow_special33 = AstOwWord(rom, 0x82e38a);
+  if (ast_ow_blank >= 4096 || ast_ow_special33 >= 4096) return false;
+  const unsigned door_operands[] = {0x82e358, 0x82e363, 0x82e36d, 0x82e378};
+  for (unsigned j = 0; j < 4; j++) {
+    ast_ow_door[j] = AstOwWord(rom, door_operands[j]);
+    if (ast_ow_door[j] >= 4096) return false;
+  }
+  for (unsigned i = 0; i < 64; i++) {
+    ast_ow_map_small[i] = *AstOwPtr(rom, 0x82ece4 + i);
+    ast_ow_bomb_pos[i] = AstOwWord(rom, 0x82e225 + i * 2);
+    if (ast_ow_map_small[i] > 1 || ast_ow_bomb_pos[i] >= 0x1ffe || (ast_ow_bomb_pos[i] & 1)) return false;
+  }
+  ast_ow_map32_size = len;
+  return AstOwExtractEventTiles(rom);
+}
+
 bool ZeldaConfigureAstOverworldExits(const uint8 *rom, size_t size) {
   ast_ow_ready = false;
   if (!rom || size != 0x100000 || memcmp(AstOwPtr(rom, 0x82d7f3), "\xa2\x5e\xca\xca\xdd\x84\xd3", 7)) return false;
@@ -930,7 +1083,7 @@ bool ZeldaConfigureAstOverworldExits(const uint8 *rom, size_t size) {
   memcpy(ast_ow_bgpal,AstOwPtr(rom,palfn-0xa4),sizeof(ast_ow_bgpal));
   memcpy(ast_ow_sprpal,AstOwPtr(rom,palfn-0x28),sizeof(ast_ow_sprpal));
   memcpy(ast_ow_bgpal_index,AstOwPtr(rom,0x80e4c9),64);
-  return ast_ow_ready = true;
+  return ast_ow_ready = AstOwConfigureMaps(rom);
 }
 
 void ZeldaAstOverworldPalettePrefix(void) {
@@ -1235,7 +1388,43 @@ void PreOverworld_LoadOverlays() {  // 82af19
   Overworld_LoadOverlays2();
 }
 
+// Original $82:AD83-AF37. Ordinary light-world load, not special screens.
+static void AstOwLoadOverlays(void) {
+  unsigned sc = overworld_screen_index, mode = WORD(g_ram[0x4db]);
+  if (!ast_ow_ready || sc >= 64 || mode > 2 || ZeldaGetMainModule() != 8 || submodule_index != 1)
+    Die("AST overlay caller not ported");
+  overworld_screen_index_prev = overworld_screen_index;
+  map16_load_src_off_prev = map16_load_src_off;
+  map16_load_var2_prev = map16_load_var2;
+  map16_load_dst_off_prev = map16_load_dst_off;
+  WORD(g_ram[0xc21b]) = WORD(g_ram[0x418]);
+  overworld_screen_trans_dir_bits_prev = overworld_screen_trans_dir_bits;
+  overworld_screen_trans_dir_bits2_prev = overworld_screen_trans_dir_bits2;
+  overlay_index = BG1VOFS_subpixel = BG1HOFS_subpixel = 0;
+  unsigned overlay = mode == 1 ? 0x9d : mode == 2 ? 0x9f : sc == 0 ? 0x9e :
+                     sc == 3 || sc == 5 || sc == 7 ? 0x95 : 0x96;
+  overworld_screen_index = overlay_index = overlay;
+  map16_load_src_off = 0x390;
+  map16_load_var2 = (0x390 - 0x400 & 0xf80) >> 7;
+  map16_load_dst_off = (0x390 - 0x10 & 0x3e) >> 1;
+  WORD(g_ram[0x418]) = overworld_screen_trans_dir_bits = overworld_screen_trans_dir_bits2 = 0;
+  CGWSEL_copy = 0x82;
+  TM_copy = 0x16; TS_copy = 1;
+  if (mode == 2) sound_effect_ambient = 1;
+  CGADSUB_copy = overlay >= 0x9d ? 0x72 : 0x20;
+  if (overlay == 0x96) TS_copy = 0;
+  LoadOverworldOverlay();
+  overworld_screen_index = overworld_screen_index_prev;
+  map16_load_src_off = map16_load_src_off_prev;
+  map16_load_var2 = map16_load_var2_prev;
+  map16_load_dst_off = map16_load_dst_off_prev;
+  WORD(g_ram[0x418]) = WORD(g_ram[0xc21b]);
+  overworld_screen_trans_dir_bits = overworld_screen_trans_dir_bits_prev;
+  overworld_screen_trans_dir_bits2 = overworld_screen_trans_dir_bits2_prev;
+}
+
 void Overworld_LoadOverlays2() {  // 82af1e
+  if (ZeldaAstOriginalCampaign()) { AstOwLoadOverlays(); return; }
   uint16 xv;
 
   overworld_screen_index_prev = overworld_screen_index;
@@ -2189,7 +2378,9 @@ void Overworld_LoadAmbientOverlay(bool load_map_data) {  // 82ed25
   uint16 bak2 = map16_load_dst_off;
   uint16 bak3 = map16_load_var2;
 
-  if (kOverworldMapIsSmall[BYTE(overworld_screen_index)]) {
+  bool original = ZeldaAstOriginalCampaign();
+  if (original && (!ast_ow_ready || overworld_screen_index >= 64)) Die("AST special screen not ported");
+  if (original ? ast_ow_map_small[overworld_screen_index] : kOverworldMapIsSmall[BYTE(overworld_screen_index)]) {
     map16_load_src_off = 0x390;
     map16_load_var2 = (0x390 - 0x400 & 0xf80) >> 7;
     map16_load_dst_off = (0x390 - 0x10 & 0x3e) >> 1;
@@ -2198,6 +2389,7 @@ void Overworld_LoadAmbientOverlay(bool load_map_data) {  // 82ed25
   if (load_map_data)
     Overworld_DrawQuadrantsAndOverlays();
 
+  if (original) { WORD(g_ram[0xc8]) = 0xffff; WORD(g_ram[0xca]) = WORD(g_ram[0xcc]) = 0; }
   Map16ToMap8(&g_ram[0x2000], 0);
   map16_load_var2 = bak3;
   map16_load_dst_off = bak2;
@@ -2225,6 +2417,33 @@ void Module08_02_LoadAndAdvance() {  // 82edb9
 }
 
 void Overworld_DrawQuadrantsAndOverlays() {  // 82eec5
+  if (ZeldaAstOriginalCampaign()) {
+    unsigned sc = overworld_screen_index;
+    if (!ast_ow_ready || sc >= 64)
+      Die("AST special screen not ported");
+    uint16 pos = ow_entrance_value;
+    if (pos && pos != 0xffff && ((pos & 1) || (!(pos & 0x8000) && pos >= 0x1ffe) ||
+        (pos & 0x1fff) >= 0x1ffe || num_memorized_tiles > 0x1fc || (num_memorized_tiles & 1)))
+      Die("AST door position or memorized tile list out of range");
+    Overworld_DecompressAndDrawAllQuadrants();
+    for (unsigned i = 0; i < 64; i++) dung_bg1[i] = ast_ow_blank;
+    if (pos && pos != 0xffff) {
+      unsigned j = pos & 0x8000 ? 2 : 0;
+      pos &= 0x1fff;
+      for (unsigned k = 0; k < 2; k++, pos += 2) {
+        dung_bg2[pos >> 1] = ast_ow_door[j+k];
+        Overworld_Memorize_Map16_Change(pos, ast_ow_door[j+k]);
+      }
+      ow_entrance_value = 0;
+    }
+    if (sc == 0x33) dung_bg2[340] = ast_ow_special33;
+    if (save_ow_event_info[sc] & 0x20) Overworld_LoadEventOverlay();
+    if (save_ow_event_info[sc] & 2) {
+      unsigned p = ast_ow_bomb_pos[sc] >> 1;
+      dung_bg2[p] = ast_ow_door[2]; dung_bg2[p+1] = ast_ow_door[3];
+    }
+    return;
+  }
   Overworld_DecompressAndDrawAllQuadrants();
   for (int i = 0; i < 16 * 4; i++)
     dung_bg1[i] = 0xdc4;
@@ -2481,10 +2700,27 @@ void OverworldHandleMapScroll() {  // 82f273
   overworld_screen_transition = overworld_screen_trans_dir_bits2;
 }
 
+// Original ordinary screen table is also used for incremental scrolling.
+static bool Overworld_IsSmallForStripe(void) {
+  if (!ZeldaAstOriginalCampaign()) return kOverworldMapIsSmall[overworld_screen_index];
+  if (!ast_ow_ready || overworld_screen_index >= 64) Die("AST special scroll screen not ported");
+  return ast_ow_map_small[overworld_screen_index];
+}
+
+static uint16 Overworld_ReadStripeWord(uint16 pos) {
+  if (ZeldaAstOriginalCampaign()) {
+    // Original long indirect load [$00],Y uses $7E:2000 + unsigned Y.
+    // Unlike ALTTP's native safety substitution it may cross a WRAM bank.
+    if (pos & 1) Die("AST unaligned scroll stripe");
+    return WORD(g_ram[0x2000u + pos]);
+  }
+  return pos >= 0x2000 ? 0 : dung_bg2[pos >> 1];
+}
+
 uint16 *CheckForNewlyLoadedMapAreas_North(uint16 *dst) {  // 82f2dd
   if (sign16(map16_load_src_off - 0x80))
     return dst;
-  if (!kOverworldMapIsSmall[overworld_screen_index]) {
+  if (!Overworld_IsSmallForStripe()) {
     *dst++ = 0x80;
     dst = BufferAndBuildMap16Stripes_Y(dst);
   }
@@ -2496,7 +2732,7 @@ uint16 *CheckForNewlyLoadedMapAreas_North(uint16 *dst) {  // 82f2dd
 uint16 *CheckForNewlyLoadedMapAreas_South(uint16 *dst) {  // 82f311
   if (map16_load_src_off >= 0x1800)
     return dst;
-  if (!kOverworldMapIsSmall[overworld_screen_index]) {
+  if (!Overworld_IsSmallForStripe()) {
     *dst++ = 0x80;
     dst = BufferAndBuildMap16Stripes_Y(dst);
   }
@@ -2511,7 +2747,7 @@ uint16 *CheckForNewlyLoadedMapAreas_West(uint16 *dst) {  // 82f345
     pos -= 0x80;
   if (pos == 0)
     return dst;
-  if (!kOverworldMapIsSmall[overworld_screen_index]) {
+  if (!Overworld_IsSmallForStripe()) {
     *dst++ = 0x8040;
     dst = BufferAndBuildMap16Stripes_X(dst);
   }
@@ -2526,7 +2762,7 @@ uint16 *CheckForNewlyLoadedMapAreas_East(uint16 *dst) {  // 82f37f
     pos -= 0x80;
   if (pos >= 0x60)
     return dst;
-  if (!kOverworldMapIsSmall[overworld_screen_index]) {
+  if (!Overworld_IsSmallForStripe()) {
     *dst++ = 0x8040;
     dst = BufferAndBuildMap16Stripes_X(dst);
   }
@@ -2540,7 +2776,7 @@ uint16 *BufferAndBuildMap16Stripes_X(uint16 *dst) {  // 82f3b9
   int d = map16_load_var2;
   uint16 *tmp = dung_replacement_tile_state;
   for (int i = 0; i < 32; i++) {
-    tmp[d] = (pos >= 0x2000) ? 0 : dung_bg2[pos >> 1];
+    tmp[d] = Overworld_ReadStripeWord(pos);
     d = (d + 1) & 0x1f, pos += 128;
   }
   const uint16 *map8 = GetMap16toMap8Table();
@@ -2554,7 +2790,11 @@ uint16 *BufferAndBuildMap16Stripes_X(uint16 *dst) {  // 82f3b9
     dst++;
     for (int j = 0; j < 16; j++) {
       int k = *tmp++;
-      assert(k < 0xea8);
+      if (ZeldaAstOriginalCampaign()) {
+        if ((unsigned)k >= 4096) Die("AST stripe tile index out of range");
+      } else {
+        assert(k < 0xea8);
+      }
       const uint16 *s = map8 + k * 4;
       dst[0] = s[0];
       dst[33] = s[1];
@@ -2572,7 +2812,7 @@ uint16 *BufferAndBuildMap16Stripes_Y(uint16 *dst) {  // 82f482
   int d = map16_load_dst_off;
   uint16 *tmp = dung_replacement_tile_state;
   for (int i = 0; i < 32; i++) {
-    tmp[d] = (pos >= 0x2000) ? 0 : dung_bg2[pos >> 1]; // fixed bug warning. can go negative
+    tmp[d] = Overworld_ReadStripeWord(pos); // fixed bug warning. can go negative
     pos += 2;
     d = (d + 1) & 0x1f;
   }
@@ -2585,7 +2825,11 @@ uint16 *BufferAndBuildMap16Stripes_Y(uint16 *dst) {  // 82f482
     *dst++ = r0;
     for (int j = 0; j < 16; j++) {
       int k = *tmp++;
-      assert(k < 0xea8);
+      if (ZeldaAstOriginalCampaign()) {
+        if ((unsigned)k >= 4096) Die("AST stripe tile index out of range");
+      } else {
+        assert(k < 0xea8);
+      }
       const uint16 *s = map8 + k * 4;
       dst[0] = s[0];
       dst[32] = s[2];
@@ -2600,6 +2844,8 @@ uint16 *BufferAndBuildMap16Stripes_Y(uint16 *dst) {  // 82f482
 
 void Overworld_DecompressAndDrawAllQuadrants() {  // 82f54a
   int si = overworld_screen_index;
+  if (ZeldaAstOriginalCampaign() && (si >= 56 || (si & 7) == 7))
+    Die("AST four-quadrant origin outside ordinary map grid");
   Overworld_DecompressAndDrawOneQuadrant((uint16 *)&g_ram[0x2000], si + 0);
   Overworld_DecompressAndDrawOneQuadrant((uint16 *)&g_ram[0x2040], si + 1);
   Overworld_DecompressAndDrawOneQuadrant((uint16 *)&g_ram[0x3000], si + 8);
@@ -2607,10 +2853,18 @@ void Overworld_DecompressAndDrawAllQuadrants() {  // 82f54a
 }
 
 static const uint8 *GetOverworldHibytes(int i) {
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_ow_ready || !AstOwSupportedQuadrant(i)) Die("AST map quadrant not supported");
+    return ast_ow_streams[0][i];
+  }
   return kOverworld_Hibytes_Comp(i).ptr;
 }
 
 static const uint8 *GetOverworldLobytes(int i) {
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_ow_ready || !AstOwSupportedQuadrant(i)) Die("AST map quadrant not supported");
+    return ast_ow_streams[1][i];
+  }
   return kOverworld_Lobytes_Comp(i).ptr;
 }
 
@@ -2642,8 +2896,11 @@ void Overworld_ParseMap32Definition(uint16 *dst, uint16 input) {  // 82f691
     map16_decode_last = a;
     map16_decode_tmp = a >> 1;
     int x = (a >> 1) + (a >> 2);
+    bool original = ZeldaAstOriginalCampaign();
+    if (original && (!ast_ow_ready || (unsigned)x + 6 > ast_ow_map32_size))
+      Die("AST Map32 definition out of range");
     const uint8 *ov;
-    ov = kMap32ToMap16_0 + x;
+    ov = (original ? ast_ow_map32[0] : kMap32ToMap16_0) + x;
 
     map16_decode_0[0] = ov[0];
     map16_decode_0[2] = ov[1];
@@ -2653,7 +2910,7 @@ void Overworld_ParseMap32Definition(uint16 *dst, uint16 input) {  // 82f691
     map16_decode_0[3] = ov[4] & 0xf;
     map16_decode_0[5] = ov[5] >> 4;
     map16_decode_0[7] = ov[5] & 0xf;
-    ov = kMap32ToMap16_1 + x;
+    ov = (original ? ast_ow_map32[1] : kMap32ToMap16_1) + x;
     map16_decode_1[0] = ov[0];
     map16_decode_1[2] = ov[1];
     map16_decode_1[4] = ov[2];
@@ -2662,7 +2919,7 @@ void Overworld_ParseMap32Definition(uint16 *dst, uint16 input) {  // 82f691
     map16_decode_1[3] = ov[4] & 0xf;
     map16_decode_1[5] = ov[5] >> 4;
     map16_decode_1[7] = ov[5] & 0xf;
-    ov = kMap32ToMap16_2 + x;
+    ov = (original ? ast_ow_map32[2] : kMap32ToMap16_2) + x;
     map16_decode_2[0] = ov[0];
     map16_decode_2[2] = ov[1];
     map16_decode_2[4] = ov[2];
@@ -2671,7 +2928,7 @@ void Overworld_ParseMap32Definition(uint16 *dst, uint16 input) {  // 82f691
     map16_decode_2[3] = ov[4] & 0xf;
     map16_decode_2[5] = ov[5] >> 4;
     map16_decode_2[7] = ov[5] & 0xf;
-    ov = kMap32ToMap16_3 + x;
+    ov = (original ? ast_ow_map32[3] : kMap32ToMap16_3) + x;
     map16_decode_3[0] = ov[0];
     map16_decode_3[2] = ov[1];
     map16_decode_3[4] = ov[2];
@@ -2814,7 +3071,12 @@ int Decompress_bank02(uint8 *dst, const uint8 *src) {  // 82febb
 uint8 Overworld_ReadTileAttribute(uint16 x, uint16 y) {  // 85faa2
   int t = ((x - overworld_offset_base_x) & overworld_offset_mask_x);
   t |= ((y - overworld_offset_base_y) & overworld_offset_mask_y) << 3;
-  return kSomeTileAttr[dung_bg2[t >> 1]];
+  unsigned tile = dung_bg2[t >> 1];
+  if (ZeldaAstOriginalCampaign()) {
+    if (tile >= countof(ast_ow_map16_attr)) Die("AST Map16 collision index out of range");
+    return ast_ow_map16_attr[tile];
+  }
+  return kSomeTileAttr[tile];
 }
 
 void Overworld_SetFixedColAndScroll() {  // 8bfe70
@@ -3033,6 +3295,15 @@ void Overworld_DwDeathMountainPaletteAnimation() {  // 8ef582
 }
 
 void Overworld_LoadEventOverlay() {  // 8ef652
+  if (ZeldaAstOriginalCampaign()) {
+    unsigned sc = overworld_screen_index;
+    if (!ast_ow_ready || sc >= 64) Die("AST special event overlay not ported");
+    for (unsigned i = 0; i < ast_ow_event_count[sc]; i++) {
+      const AstOwOverlayTile *t = &ast_ow_event_tiles[sc][i];
+      dung_bg2[t->pos] = t->tile;
+    }
+    return;
+  }
   int x;
   uint16 *dst = dung_bg2;
   switch (overworld_screen_index) {

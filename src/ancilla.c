@@ -6326,7 +6326,8 @@ void ZeldaAstAddOpeningAnnouncement(void) {
   assert(ZeldaAstOriginalCampaign());
   int k = Ancilla_AddAncilla(0x45, 1);
   if (k < 0) return;
-  sound_effect_2 = Link_CalculateSfxPan() | 0x0f;
+  // Original $89:919E loads the literal after calling the pan helper.
+  sound_effect_2 = 0x0f;
   flag_is_link_immobilized = 1;
   link_pose_for_item = 2;
   ancilla_aux_timer[k] = 0x60;
