@@ -1,4 +1,7 @@
 #include "misc.h"
+#include "audio.h"
+
+static void AstLoadDungeonRoomAndActors(void);
 #include "variables.h"
 #include "hud.h"
 #include "dungeon.h"
@@ -333,10 +336,15 @@ static bool AstDungeonOperationSupported(void) {
 
 void Module_MainRouting() {  // 8080b5
   uint8 module = ZeldaGetMainModule();
-  // World-load handler is verified only for non-upload audio paths.
+  // Original world and ordinary dungeon loaders share the room-load body.
   // Dungeon operation dispatch is independent of the current room and episode.
   if (ZeldaAstOriginalCampaign() && module == 5) {
     ZeldaAstWorldLoadModule();
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && module == 6) {
+    ZeldaAstDungeonEntryPrefix();
+    AstLoadDungeonRoomAndActors();
     return;
   }
   if (ZeldaAstOriginalCampaign() && module == 7 && AstDungeonOperationSupported()) {
@@ -733,7 +741,7 @@ void ZeldaAstDungeonEntryPrefix(void) {
 }
 
 // Original module 01, including restoration of a temporary entrance.
-// The audio control path can complete only when no new SPC bank is needed.
+// Share the original dungeon room and audio-bank loader.
 void ZeldaAstWorldLoadModule() {
   ZeldaAstWorldLoadPrefix();
   uint8 previous = 0;
@@ -741,26 +749,18 @@ void ZeldaAstWorldLoadModule() {
   ZeldaAstWorldLoadHudAndRoute(route);
   if (route == kAstWorldLoad_Overworld) return;
   ZeldaAstWorldLoadDungeonEntrance();
+  AstLoadDungeonRoomAndActors();
+  if (route == kAstWorldLoad_DungeonTemporaryEntrance)
+    g_ram[0xf3ca] = previous;
+}
+
+// Original $82:829F through the song-bank transfer at $82:9BFC.
+static void AstLoadDungeonRoomAndActors(void) {
   ZeldaAstDungeonLoadRoomGraphics();
   ZeldaAstDungeonLoadTilesetsAndLighting();
   ZeldaAstDungeonPreparePlayerAndFollower();
   ZeldaAstDungeonFinalizeActors();
-  // Original $82:9BFC. Do not silently load the ALTTP SPC bank or skip a
-  // transfer required by the original episode. Port that path separately.
-  uint8 q = queued_music_control;
-  if (q == 3 || q == 7 || q == 14) {
-    if (flag_which_music_type) Die("Original AST overworld SPC bank upload not ported");
-    if (link_item_moon_pearl) {
-      link_player_handler_state = 0;
-      link_timer_tempbunny = 0;
-      link_need_for_poof_for_transform = 0;
-      link_is_bunny = link_is_bunny_mirror = 0;
-    }
-  } else if (q != 0xff && q != 0xf2 && !flag_which_music_type) {
-    Die("Original AST dungeon SPC bank upload not ported");
-  }
-  if (route == kAstWorldLoad_DungeonTemporaryEntrance)
-    g_ram[0xf3ca] = previous;
+  ZeldaAstLoadDungeonSpcIfNeeded();
 }
 
 void Module05_LoadFile() {  // 828136
