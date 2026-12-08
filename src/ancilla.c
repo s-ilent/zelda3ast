@@ -705,7 +705,15 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
   if (submodule_index == 0 && ancilla_timer[k] != 0)
     ancilla_timer[k]--;
 
-  if (ZeldaAstOriginalCampaign() && type == 0x45) { AstAncilla45_OpeningAnnouncement(k); return; }
+  if (ZeldaAstOriginalCampaign()) {
+    if (type == 0x45) { AstAncilla45_OpeningAnnouncement(k); return; }
+    if (player_is_indoors && ZeldaGetMainModule() == 7) {
+      switch (type) {
+      case 0x20: case 0x21: case 0x26: break;
+      default: Die("Unsupported original AST auxiliary object handler");
+      }
+    }
+  }
   kAncilla_Funcs[type - 1](k);
 }
 

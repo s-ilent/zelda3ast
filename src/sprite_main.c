@@ -8550,6 +8550,24 @@ static bool AstRunOpeningActor73(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && player_is_indoors && sprite_type[k] == 0xec && sprite_C[k] == 2 &&
+      (sprite_state[k] == 9 || sprite_state[k] == 10)) {
+    Sprite_EC_ThrownItem(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && player_is_indoors && sprite_type[k] >= 0xd9 && sprite_type[k] <= 0xdb &&
+      sprite_state[k] == 9) {
+    Sprite_D9_GreenRupee(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && player_is_indoors &&
+      (sprite_type[k] == 0x4e || sprite_type[k] == 0x4f)) {
+    if (sprite_A[k] >= 4 || sprite_ai_state[k] > 2 ||
+        (sprite_ai_state[k] == 1 && !sprite_delay_main[k] && !Sprite_AstHasCounterSource()))
+      Die("Invalid original AST Popo state");
+    Sprite_4E_Popo(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c) {
     Sprite_6C_MirrorPortal(k);
     return;
@@ -9979,6 +9997,7 @@ void ThrowableScenery_ScatterIntoDebris(int k) {  // 86ac41
     sprite_state[k] = 0;
   } else {
     sprite_state[k] = 0;
+    if (ZeldaAstOriginalCampaign()) g_ram[0x1e62] = sprite_type[k];
     PrepOamCoordsRet info;
     if (Sprite_PrepOamCoordOrDoubleRet(k, &info))
       return;
