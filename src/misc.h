@@ -77,6 +77,7 @@ void Module16_BossVictory_Crystal();
 void Module16_04_FadeAndEnd();
 void TriforceRoom_LinkApproachTriforce();
 void AncillaAdd_ItemReceipt(uint8 ain, uint8 yin, int chest_pos);
+bool ZeldaConfigureAstItemReceipt(const uint8 *rom, size_t size);
 void ItemReceipt_GiveBottledItem(uint8 item);
 void Module17_SaveAndQuit();
 void WallMaster_SendPlayerToLastEntrance();
