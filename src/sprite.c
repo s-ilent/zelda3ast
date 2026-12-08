@@ -1868,10 +1868,9 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   uint16 y = cur_sprite_y - BG2VOFS_copy2;
   bool out_of_bounds = false;
   R0 = x;
-  R2 = y - sprite_z[k];
-  // Original $86:D560 branches on X before loading Z into DP $04.
-  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x6c && (uint16)(x + 0x40) >= 0x170)
-    R2 = y - WORD(g_ram[4]);
+  // Original $86:D56E branches out on X before loading the Z operand.
+  // The off-screen path still publishes Y using the incoming DP $04 word.
+  R2 = y - ((ZeldaAstOriginalCampaign() && (uint16)(x + 0x40) >= 0x170) ? WORD(g_ram[4]) : sprite_z[k]);
   ret->flags = sprite_oam_flags[k] ^ sprite_obj_prio[k];
   ret->r4 = 0;
   int xt = (enhanced_features0 & kFeatures0_ExtendScreen64) ? 0x40 : 0;
@@ -2147,6 +2146,78 @@ ProjectSpeedRet Sprite_ProjectSpeedTowardsLink(int k, uint8 vel) {  // 86e991
 
   };
   return rv;
+}
+
+// Original scripted movement: project 4.4 fixed-point velocity, move, then
+// snap each axis only when its signed distance is strictly below the threshold.
+// The threshold and destination are shared original script scratch words.
+bool Sprite_AstMoveToTarget(int k, uint16 x, uint16 y, uint8 speed) {
+  WORD(g_ram[0x1e62]) = x;
+  WORD(g_ram[0x1e64]) = y;
+  unsigned threshold = (uint8)(speed + ((speed & 15) ? 16 : 0)) >> 4;
+  WORD(g_ram[0x1e6a]) = threshold;
+  ProjectSpeedRet vel = Sprite_ProjectSpeedTowardsLocation(k, x, y, speed);
+  sprite_x_vel[k] = vel.x;
+  sprite_y_vel[k] = vel.y;
+  Sprite_MoveXY(k);
+  uint16 sx = Sprite_GetX(k), sy = Sprite_GetY(k);
+  uint16 dx = sx - x, dy = sy - y;
+  unsigned count = 0;
+  if ((uint16)(sign16(dx) ? -dx : dx) < threshold) sx = x, count++;
+  if ((uint16)(sign16(dy) ? -dy : dy) < threshold) sy = y, count++;
+  Sprite_SetX(k, sx);
+  Sprite_SetY(k, sy);
+  g_ram[0] = count;
+  WORD(g_ram[2]) = sx;
+  WORD(g_ram[4]) = sy;
+  return count == 2;
+}
+
+bool Sprite_AstEndingElderTarget(unsigned index, uint16 *x, uint16 *y) {
+  if (!ast_sprites.enabled || index >= 3 || !x || !y) return false;
+  *x = ast_sprites.ending_elder_x[index];
+  *y = ast_sprites.ending_elder_y[index];
+  return true;
+}
+
+bool Sprite_AstEndingZeldaTarget(unsigned index, uint16 *x, uint16 *y) {
+  if (!ast_sprites.enabled || index >= 3 || !x || !y) return false;
+  *x = ast_sprites.ending_zelda_x[index];
+  *y = ast_sprites.ending_zelda_y[index];
+  return true;
+}
+
+bool Sprite_AstEndingZeldaDirection(unsigned index, uint8 *direction) {
+  if (!ast_sprites.enabled || index >= 4 || !direction) return false;
+  *direction = ast_sprites.ending_zelda_direction[index];
+  return true;
+}
+
+// Original stirring renderer, $9F:9E52. Its two orientations use distinct
+// ROM tables, unlike the ordinary ALTTP witch. Retain the shared coordinate,
+// deferred-allocation and OAM-clipping paths.
+bool Sprite_AstDrawWitch(int k) {
+  if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || (unsigned)k >= 16 || sprite_graphics[k] >= 8)
+    return false;
+  PrepOamCoordsRet info;
+  if (Sprite_PrepOamCoordOrDoubleRet(k, &info)) return true;
+  Oam_AllocateDeferToPlayer(k);
+  unsigned orientation = sprite_D[k] == 0;
+  const uint8 *stir = ast_sprites.witch_stir + 64 * orientation + 8 * sprite_graphics[k];
+  const uint8 *body = ast_sprites.witch_body + 12 * orientation;
+  const uint8 *face = ast_sprites.witch_face + 8 * orientation + (sprite_graphics[k] < 4 ? 4 : 0);
+  OamEnt *oam = GetOamCurPtr();
+  uint8 *ext = g_ram + oam_ext_cur_ptr;
+  for (unsigned i = 0; i < 6; i++) {
+    const uint8 *p = i < 2 ? stir + 4*i : i < 5 ? body + 4*(i-2) : face;
+    oam[i].x = BYTE(dungmap_var7) + p[0];
+    oam[i].y = HIBYTE(dungmap_var7) + p[1];
+    oam[i].charnum = p[2];
+    oam[i].flags = i >= 2 && i < 5 ? p[3] ^ info.flags : p[3] | info.flags;
+    ext[i] = i < 2 ? 0 : 2;
+  }
+  Sprite_CorrectOamEntries(k, 5, 0xff);
+  return true;
 }
 
 void Sprite_ApplySpeedTowardsLink(int k, uint8 vel) {  // 86ea04

@@ -14,13 +14,14 @@ uint8_t __wrap_cart_read(Cart *c, uint8_t b, uint16_t a) {
     return c->ram[(b - 0x10) * 0x1000 + a - 0x5000];
   return __real_cart_read(c, b, a);
 }
-static unsigned minsp, cases, variant, pose, tick;
+static unsigned minsp, cases, variant, pose, tick, witch_entry, witch_slot;
 static bool dialogue_scratch;
 static unsigned long long steps;
 static void Run(Snes *sn, unsigned entry, unsigned end, bool local) {
   Cpu *c = sn->cpu;
   c->k = c->db = entry >> 16; c->pc = entry; c->dp = 0; c->e = false;
   c->sp = local ? 0x1fd : 0x1ff; cpu_setFlags(c, 0x30); c->a = c->x = c->y = 0;
+  if(entry==witch_entry)c->x=witch_slot;
   if (local) WORD(sn->ram[0x1fe]) = 0x7fff;
   unsigned n = 0;
   while (!(c->k == (entry >> 16) && c->sp == 0x1ff &&
@@ -57,6 +58,8 @@ int main(int argc, char **argv) {
   assert(argc == 4); size_t os, as;
   uint8 *rom = ReadWholeFile(argv[1], &os), *assets = ReadWholeFile(argv[2], &as);
   unsigned week = atoi(argv[3]);
+  static const unsigned witch_entries[]={0x9f9e52,0x9fa400,0x9fab44,0x9fa5f8};
+  witch_entry=witch_entries[week-1];
   assert(ZeldaInstallAssetPack(assets, as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
   assert(Sprite_ConfigureAst(rom, os, week, false)); assert(ZeldaConfigureAstCampaign(rom, os, week));
   AstEndingPoseTables poses; assert(ZeldaAstExtractEndingPoseTables(rom, os, &poses));
@@ -85,7 +88,7 @@ int main(int argc, char **argv) {
     unsigned index=ep*4+scene;
     bool supported=tables.spawn_count[index]!=0;
     for(unsigned i=0;i<tables.spawn_count[index];i++)
-      if(tables.spawn[index][i].type!=0x16 && tables.spawn[index][i].type!=0x73) supported=false;
+      if(tables.spawn[index][i].type!=0x16 && tables.spawn[index][i].type!=0x73 && tables.spawn[index][i].type!=0x76) supported=false;
     if(!supported)continue;
     for(variant=0;variant<2;variant++) {
       Init(sn,1,variant,variant,0,variant);g_ram[0x2b2]=ep*2;g_ram[0x1e81]=scene;
@@ -105,7 +108,7 @@ int main(int argc, char **argv) {
       printf("ep=%u scene=%u fixture=%u ticks=%u end=%02x\n",ep,scene,variant,tick,submodule_index);sequences++;
     }
   }
-  assert(sequences==8);
+  assert(sequences==14);
   dialogue_scratch=false;
   unsigned pose_start=cases;
   for(variant=0;variant<12;variant++) {
@@ -118,10 +121,70 @@ int main(int argc, char **argv) {
     }
     assert(submodule_index==0x2e&&music_control==0x14);
   }
+  // Original elder state $15 follows three ROM-backed waypoints and returns
+  // to standing state $14. Exercise the complete wrapper, including drawing
+  // before movement, with both integer and fractional starting positions.
+  unsigned move_start=cases;
+  for (variant=0;variant<16;variant++) {
+    Init(sn,1,variant&1,variant%3,0,variant);
+    BG2HOFS_copy2=0;BG2VOFS_copy2=0x80;
+    link_x_coord=0x40;link_y_coord=0x100;
+    submodule_index=8;WORD(g_ram[0x1e83])=0x700;g_ram[0x2b2]=0;
+    int j=Sprite_AstSpawnScripted(0,0x16);assert(j>=0);
+    Sprite_SetX(j,0x58+(variant&3)*8);Sprite_SetY(j,0x90+(variant>>2)*8);
+    sprite_x_subpixel[j]=variant*17;sprite_y_subpixel[j]=255-variant*17;
+    sprite_subtype2[j]=21;Seed(sn);
+    for(tick=0;sprite_subtype2[j]==21;tick++) {
+      if(tick>=512){fprintf(stderr,"elder timeout variant=%u position=%04x,%04x waypoint=%u active=%u\n",variant,Sprite_GetX(j),Sprite_GetY(j),sprite_E[j],sprite_state[j]);abort();}frame_counter=sn->ram[0x1a]=tick;
+      assert(ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));Run(sn,0x9ccad6,0,false);
+    }
+    assert(sprite_subtype2[j]==20&&sprite_E[j]==3);
+    assert(Sprite_GetX(j)==0x70&&Sprite_GetY(j)==0x140);
+  }
+  printf("elder movement sequences=16 frames=%u\n",cases-move_start);
+  unsigned zelda_start=cases;
+  for (variant=0;variant<16;variant++) {
+    Init(sn,1,variant&1,variant%3,0,variant);
+    BG2HOFS_copy2=0;BG2VOFS_copy2=0x80;
+    link_x_coord=0x40;link_y_coord=0x100;
+    submodule_index=8;WORD(g_ram[0x1e83])=0x700;g_ram[0x2b2]=0;
+    int j=Sprite_AstSpawnScripted(0,0x76);assert(j>=0);
+    Sprite_SetX(j,0x58+(variant&3)*8);Sprite_SetY(j,0x90+(variant>>2)*8);
+    sprite_x_subpixel[j]=variant*17;sprite_y_subpixel[j]=255-variant*17;
+    sprite_ai_state[j]=19;sprite_D[j]=variant%4;Seed(sn);
+    for(tick=0;sprite_ai_state[j]!=11;tick++) {
+      assert(tick<2048);frame_counter=sn->ram[0x1a]=tick;
+      assert(ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));Run(sn,0x9ccad6,0,false);
+    }
+    assert(Sprite_GetX(j)==0x70&&Sprite_GetY(j)==0x140);
+  }
+  printf("zelda movement sequences=16 frames=%u\n",cases-zelda_start);
+  // Original witch stirring renderer: all graphics, both orientations,
+  // floor/OAM order, and edge positions. Call the actual local RTS routine.
+  unsigned witch_start=cases;
+  for (unsigned dir=0;dir<4;dir++)for(unsigned g=0;g<8;g++)for(variant=0;variant<48;variant++) {
+    Init(sn,1,variant&1,variant%3,0,variant);
+    witch_slot=variant%16;
+    for(unsigned i=witch_slot+1;i<16;i++)sprite_state[i]=9;
+    int j=Sprite_AstSpawnScripted(0,0x36);assert(j==(int)witch_slot);
+    sprite_D[j]=dir;sprite_graphics[j]=g;sprite_floor[j]=(variant>>1)&1;
+    static const int dx[]={0x70,0,0xff,0x100,-1,-32,0x110,0x130};
+    static const int dy[]={0x78,0,0xff,-8,0xf0,0x100};
+    Sprite_SetX(j,BG2HOFS_copy2+dx[variant%8]);Sprite_SetY(j,BG2VOFS_copy2+dy[variant/8]);
+    cur_sprite_x=Sprite_GetX(j);cur_sprite_y=Sprite_GetY(j);
+    sprite_z[j]=variant%7;sprite_oam_flags[j]=variant&15;sprite_obj_prio[j]=0x20;
+    oam_cur_ptr=0x840;oam_ext_cur_ptr=0xa30;
+    oam_region_base[1]=0x80;oam_region_base[2]=0x100;
+    WORD(g_ram[4])=variant*0x101;
+    Seed(sn);assert(Sprite_AstDrawWitch(j));
+    // Reference local call requires sprite slot X, unlike the main wrapper.
+    Run(sn,witch_entry,0x8000,true);
+  }
+  printf("witch renderer cases=%u\n",cases-witch_start);
   // Unimplemented loader/terminal entries are rejected without mutation.
   Init(sn,1,0,0,0,0);submodule_index=4;Seed(sn);
   assert(!ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));assert(!memcmp(g_ram,sn->ram,0x20000));
   submodule_index=0x24;Seed(sn);assert(!ZeldaAstEndingRunLocalFrame(&tables,&poses,NULL));assert(!memcmp(g_ram,sn->ram,0x20000));
-  printf("week=%u isolated=%u scenes=%u scene_frames=%u poses=12 pose_frames=%u calls=%u instructions=%llu\n",week,isolated,sequences,frames,cases-pose_start,cases,steps);
+  printf("week=%u isolated=%u scenes=%u scene_frames=%u poses=12 pose_frames=%u calls=%u instructions=%llu\n",week,isolated,sequences,frames,move_start-pose_start,cases,steps);
   snes_free(sn);
 }

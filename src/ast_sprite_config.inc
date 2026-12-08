@@ -7,6 +7,10 @@ static struct {
   void *counter_context;
   uint8 props[8][243], bank9[32768], damage[0x800];
   uint16 dungeon[144], overworld[3][80];
+  uint16 ending_elder_x[3], ending_elder_y[3];
+  uint16 ending_zelda_x[3], ending_zelda_y[3];
+  uint8 ending_zelda_direction[4];
+  uint8 witch_stir[128], witch_body[24], witch_face[16];
 } ast_sprites;
 static unsigned AstRead16(const uint8 *p) { return p[0] | p[1] << 8; }
 static unsigned AstRead24(const uint8 *p) { return AstRead16(p) | p[2] << 16; }
@@ -108,6 +112,50 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   if (ptr < 0x8000) return false;
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
+  if (!restored) {
+    // Original state $15 loads two three-word waypoint tables at $85:E82F.
+    const uint8 *route = rom + AstRomOffset(0x85e82f);
+    if (memcmp(route, "\xbd\x90\x0e\x0a\xa8\xc2\x20\xb9", 8) ||
+        memcmp(route + 10, "\x8d\x62\x1e\xb9", 4) ||
+        memcmp(route + 16, "\x8d\x64\x1e", 3)) return false;
+    unsigned x = AstRead16(route + 8), y = AstRead16(route + 14);
+    if (x < 0x8000 || x > 0xfffa || y < 0x8000 || y > 0xfffa) return false;
+    for (unsigned i = 0; i < 3; i++) {
+      ast_sprites.ending_elder_x[i] = AstRead16(rom + AstRomOffset(0x850000 | x) + 2*i);
+      ast_sprites.ending_elder_y[i] = AstRead16(rom + AstRomOffset(0x850000 | y) + 2*i);
+    }
+    // Original Zelda state $13 uses a three-word pair at $85:F714/F71A;
+    // state $14 indexes the four directions at $85:F766.
+    const uint8 *walk = rom + AstRomOffset(0x85f70c);
+    const uint8 *turn = rom + AstRomOffset(0x85f766);
+    if (memcmp(walk, "\xbd\xb0\x0d\x0a\xa8\xc2\x20\xb9", 8) ||
+        memcmp(walk + 10, "\x8d\x62\x1e\xb9", 4) ||
+        memcmp(walk + 16, "\x8d\x64\x1e", 3) || turn[0] != 0xb9 ||
+        memcmp(turn + 3, "\x9d\xe0\x0d", 3)) return false;
+    x = AstRead16(walk + 8); y = AstRead16(walk + 14);
+    unsigned dirs = AstRead16(turn + 1);
+    if (x < 0x8000 || x > 0xfffa || y < 0x8000 || y > 0xfffa ||
+        dirs < 0x8000 || dirs > 0xfffc) return false;
+    for (unsigned i = 0; i < 3; i++) {
+      ast_sprites.ending_zelda_x[i] = AstRead16(rom + AstRomOffset(0x850000 | x) + 2*i);
+      ast_sprites.ending_zelda_y[i] = AstRead16(rom + AstRomOffset(0x850000 | y) + 2*i);
+    }
+    for (unsigned i = 0; i < 4; i++) {
+      uint8 d = rom[AstRomOffset(0x850000 | dirs) + i];
+      if (d >= 4) return false;
+      ast_sprites.ending_zelda_direction[i] = d;
+    }
+    // Original $9F:9E52 uses three separate packed OAM tables.
+    static const unsigned witch_draw[] = {0x9f9e52, 0x9fa400, 0x9fab44, 0x9fa5f8};
+    const uint8 *draw = rom + AstRomOffset(witch_draw[week-1]) + 0x43;
+    if (draw[0] != 0xbd || draw[0x3f] != 0xbd || draw[0x7b] != 0xbd) return false;
+    unsigned stir = AstRead16(draw + 1), body = AstRead16(draw + 0x40), face = AstRead16(draw + 0x7c);
+    if (stir < 0x8000 || stir > 0xff80 || body < 0x8000 || body > 0xffe8 ||
+        face < 0x8000 || face > 0xfff0) return false;
+    memcpy(ast_sprites.witch_stir, rom + AstRomOffset(0x9f0000 | stir), 128);
+    memcpy(ast_sprites.witch_body, rom + AstRomOffset(0x9f0000 | body), 24);
+    memcpy(ast_sprites.witch_face, rom + AstRomOffset(0x9f0000 | face), 16);
+  }
   memcpy(ast_sprites.bank9,b,32768);
   ast_sprites.week=week; ast_sprites.weather_hook=hook; ast_sprites.enabled=true;
   return true;
