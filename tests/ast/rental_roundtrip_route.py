@@ -7,10 +7,10 @@ The shop entrance and exit run through original gameplay and native gameplay.
 
 
 def rental_roundtrip_source(source):
-    def replace(old, new):
+    def replace(old, new, after=0):
         nonlocal source
-        assert source.count(old) == 1, old
-        source = source.replace(old, new)
+        assert source[after:].count(old) == 1, old
+        source = source[:after] + source[after:].replace(old, new)
     replace('static uint8 AstCounter(void *unused) { (void)unused; return 0xff; }', '''static unsigned native_samples,reference_samples;
 static uint8 Sample(unsigned i) { (void)i; return 0xff; }
 static uint8 AstCounter(void *unused) { (void)unused; return Sample(native_samples++); }
@@ -28,7 +28,7 @@ uint8_t __wrap_ppu_read(Ppu *p, uint8_t adr) { if (adr==0x3c) return Sample(refe
         map16_load_src_off=WORD(ref_ram[0x84])=(map16_load_src_off & 0xff80) | 0x62;''')
     replace('current_area_of_player=WORD(ref_ram[0x700])=0x3c;', 'current_area_of_player=WORD(ref_ram[0x700])=0x3e;')
     replace('assert(submodule_index==1&&overworld_screen_index==0x16);', 'assert(submodule_index==1&&overworld_screen_index==0x17);')
-    start = source.index('        for(unsigned n=0;n<(river_crossing?')
+    start = source.index('        for(unsigned n=0;n<(')
     end = source.index('\n', start)
     source = source[:start] + '        for(unsigned n=0;n<1450;n++) {' + source[end:]
     start = source.index('      uint16 input=crossing && n>=50 ? ')
@@ -39,7 +39,7 @@ uint8_t __wrap_ppu_read(Ppu *p, uint8_t adr) { if (adr==0x3c) return Sample(refe
       if(n>=900) input=n<920?0x20:n<968?0x80:n<1166?0x10:n<1438?0x40:0;''' + source[end:]
     replace('          if(!CheckOpening(sn,minsp,week,id,"transition",fs))return 1;', '''          if(!CheckOpening(sn,minsp,week,id,"transition",fs))return 1;
           assert(native_samples==reference_samples);
-          if(n>=50) fprintf(stderr,"PURCHASE,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\\n",id,n,ZeldaGetMainModule(),submodule_index,link_x_coord,link_y_coord,dialogue_message_index,g_ram[0xf349],WORD(g_ram[0x1e70]),g_ram[0x2b9],g_ram[0xf404],WORD(g_ram[0xf360]),WORD(g_ram[0x1e72]),current_item_y,hud_cur_item,native_samples,reference_samples,overworld_screen_index);''')
+          if(n>=50) fprintf(stderr,"PURCHASE,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\\n",id,n,ZeldaGetMainModule(),submodule_index,link_x_coord,link_y_coord,dialogue_message_index,g_ram[0xf349],WORD(g_ram[0x1e70]),g_ram[0x2b9],g_ram[0xf404],WORD(g_ram[0xf360]),WORD(g_ram[0x1e72]),current_item_y,hud_cur_item,native_samples,reference_samples,overworld_screen_index);''', after=start)
     replace('if (!exploration || n<175) assert(ZeldaGetMainModule()==9', 'if (n<50) assert(ZeldaGetMainModule()==9')
     replace('if (crossing && (!exploration || n<175)) assert(overworld_screen_index==0x16);', 'if (n<50) assert(overworld_screen_index==0x17);')
     return source

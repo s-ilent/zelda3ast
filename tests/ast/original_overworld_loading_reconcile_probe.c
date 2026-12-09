@@ -51,14 +51,17 @@ int main(int argc, char **argv) {
   assert(argc==5 || (argc==6 && !strcmp(argv[5],"roundtrip")));
   bool roundtrip=argc==6;
 #else
-  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening") || !strcmp(argv[5],"crossing") || !strcmp(argv[5],"ledge-crossing") || !strcmp(argv[5],"exploration") || !strcmp(argv[5],"extended-exploration") || !strcmp(argv[5],"waterfall-crossing") || !strcmp(argv[5],"shore-entry") || !strcmp(argv[5],"cave-roundtrip") || !strcmp(argv[5],"water-drop") || !strcmp(argv[5],"river-crossing"))));
+  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening") || !strcmp(argv[5],"crossing") || !strcmp(argv[5],"ledge-crossing") || !strcmp(argv[5],"exploration") || !strcmp(argv[5],"extended-exploration") || !strcmp(argv[5],"waterfall-crossing") || !strcmp(argv[5],"shore-entry") || !strcmp(argv[5],"cave-roundtrip") || !strcmp(argv[5],"water-drop") || !strcmp(argv[5],"river-crossing") || !strcmp(argv[5],"land-entry") || !strcmp(argv[5],"potion-roundtrip") || !strcmp(argv[5],"eastern-grounds"))));
+  bool potion_roundtrip=argc==6 && !strcmp(argv[5],"potion-roundtrip");
+  bool land_entry=argc==6 && (!strcmp(argv[5],"land-entry") || potion_roundtrip);
+  bool eastern_grounds=argc==6 && !strcmp(argv[5],"eastern-grounds");
   bool river_crossing=argc==6 && !strcmp(argv[5],"river-crossing");
   bool water_drop=argc==6 && (!strcmp(argv[5],"water-drop") || river_crossing);
   bool cave_roundtrip=argc==6 && (!strcmp(argv[5],"cave-roundtrip") || water_drop);
   bool shore_entry=argc==6 && (!strcmp(argv[5],"shore-entry") || cave_roundtrip);
   bool waterfall_crossing=argc==6 && (!strcmp(argv[5],"waterfall-crossing") || shore_entry);
   bool extended_exploration=argc==6 && (!strcmp(argv[5],"extended-exploration") || waterfall_crossing);
-  bool exploration=argc==6 && (!strcmp(argv[5],"exploration") || extended_exploration);
+  bool exploration=argc==6 && (!strcmp(argv[5],"exploration") || extended_exploration || land_entry);
   bool ledge_crossing=argc==6 && (!strcmp(argv[5],"ledge-crossing") || exploration);
   bool crossing=argc==6 && (!strcmp(argv[5],"crossing") || ledge_crossing);
   bool extended=argc==6 && (!strcmp(argv[5],"extended") || crossing);
@@ -446,7 +449,31 @@ int main(int argc, char **argv) {
           week,id,f,input,applied,prevx,prevy,link_x_coord,link_y_coord,prevsx,prevsy,BG2HOFS_copy2,BG2VOFS_copy2,stripe);
       }
       assert(ZeldaGetMainModule()==9 && !submodule_index);
-      if (week==1) {
+      if (week==1 && eastern_grounds) {
+        // Recorded controller route from the verified normal starting-room exit.
+        static const uint16 spans[][2]={{27,128},{104,16},{125,64},{236,16},{333,128},{504,32},{519,160},{606,128},{627,32},{643,160},{656,128},{854,32},{918,128},{1187,16}};
+        unsigned waypoint=0;
+        for(unsigned n=0;n<1187;n++) {
+      c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      while (n>=spans[waypoint][0]) waypoint++;
+      uint16 input=spans[waypoint][1];
+      uint16 reversed=0;for(int bit=0;bit<12;bit++)if(input&(1<<bit))reversed|=1<<(15-bit);
+      uint16 prevx=link_x_coord,prevy=link_y_coord;
+      sn->portAutoRead[0]=reversed; unsigned fs=0;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+      ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      ZeldaRunFrameInternal(input,1);
+          if(!CheckOpening(sn,minsp,week,id,"transition",fs))return 1;
+          fprintf(stderr,"EASTERN_PATH,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n,input,prevx,prevy,link_x_coord,link_y_coord,overworld_screen_index,ZeldaGetMainModule(),submodule_index,link_player_handler_state,which_entrance);
+          assert(ZeldaGetMainModule()==9 && overworld_screen_index==0x1e);
+        }
+      } else if (week==1) {
         // New explicit edge fixture, not a controller-reached boundary.
         assert(overworld_screen_index==0x1e);
         link_y_coord=WORD(ref_ram[0x20])=0x602;
@@ -463,9 +490,9 @@ int main(int argc, char **argv) {
         OverworldHandleTransitions();
         if(!CheckOpening(sn,minsp,week,id,"edge",ss))return 1;
         assert(submodule_index==1&&overworld_screen_index==0x16);
-        for(unsigned n=0;n<(river_crossing?4300:water_drop?3650:cave_roundtrip?2985:shore_entry?2784:waterfall_crossing?2500:extended_exploration?2200:exploration?1100:ledge_crossing?175:crossing?122:extended?23:18);n++) {
+        for(unsigned n=0;n<(potion_roundtrip?800:land_entry?508:river_crossing?4300:water_drop?3650:cave_roundtrip?2985:shore_entry?2784:waterfall_crossing?2500:extended_exploration?2200:exploration?1100:ledge_crossing?175:crossing?122:extended?23:18);n++) {
       c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
-      uint16 input=crossing && n>=50 ? (n<82?0x0080:n<102?0x0010:(!exploration || n<175)?0x0040:n<275?0x0020:n<375?0x0080:n<450?0x0010:n<500?0x0040:n<750?0x0020:(!extended_exploration || n<1100)?0x0040:n<1400?0x0020:n<1700?0x0040:n<2000?0x0080:(!waterfall_crossing||n<2315)?0x0010:(!shore_entry||n<2500)?0x0040:n<2600?0x0080:(!cave_roundtrip||n<2860)?0x0010:(!water_drop||n<3120)?0x0020:n<3300?0x0040:!river_crossing?0x0010:n<3500?0x0020:n<3620?0x0080:n<3750?0x0020:n<3805?0x0040:n<3880?0x0020:n<3906?0x0040:0x0020):0;
+      uint16 input=crossing && n>=50 ? (n<82?0x0080:n<102?0x0010:(!exploration || n<175)?0x0040:n<275?0x0020:n<375?0x0080:land_entry?(n<444?0x0040:!potion_roundtrip||n<600?0x0010:0x0020):n<450?0x0010:n<500?0x0040:n<750?0x0020:(!extended_exploration || n<1100)?0x0040:n<1400?0x0020:n<1700?0x0040:n<2000?0x0080:(!waterfall_crossing||n<2315)?0x0010:(!shore_entry||n<2500)?0x0040:n<2600?0x0080:(!cave_roundtrip||n<2860)?0x0010:(!water_drop||n<3120)?0x0020:n<3300?0x0040:!river_crossing?0x0010:n<3500?0x0020:n<3620?0x0080:n<3750?0x0020:n<3805?0x0040:n<3880?0x0020:n<3906?0x0040:0x0020):0;
       uint16 reversed=0;for(int bit=0;bit<12;bit++)if(input&(1<<bit))reversed|=1<<(15-bit);
       uint16 prevx=link_x_coord,prevy=link_y_coord;
       sn->portAutoRead[0]=reversed; unsigned fs=0;
@@ -482,6 +509,14 @@ int main(int argc, char **argv) {
           if (crossing && n>=50) fprintf(stderr,"OW_CROSS_MOVE,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n-50,input,prevx,prevy,link_x_coord,link_y_coord);
           if (!exploration || n<175) assert(ZeldaGetMainModule()==9 && submodule_index==(n<5?n+2:n<32?6:n<41?7:n<49?8:0));
           if (crossing && (!exploration || n<175)) assert(overworld_screen_index==0x16);
+          if (land_entry && n>=506) {
+            unsigned cauldrons=0, helper=0, offer=0;
+            for (unsigned k=0;k<16;k++) if(sprite_state[k] && sprite_type[k]==0xe9) {
+              cauldrons+=sprite_subtype2[k]>=2 && sprite_subtype2[k]<=4;
+              helper+=sprite_subtype2[k]==6; offer+=sprite_subtype2[k]==5;
+            }
+            fprintf(stderr,"LAND_ENTRY,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n,player_is_indoors,dungeon_room_index,dungeon_room_index2,which_entrance,ZeldaGetMainModule(),submodule_index,cauldrons,helper,offer);
+          }
           if (exploration && n>=175) fprintf(stderr,"OW_EXPLORE,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n,input,overworld_screen_index,ZeldaGetMainModule(),submodule_index,link_player_handler_state,link_x_coord,link_y_coord);
           if (waterfall_crossing && n>=2200) fprintf(stderr,"OW_WATER,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n,link_player_handler_state,link_auxiliary_state,link_is_in_deep_water,g_ram[0x2b8],link_item_flippers);
           if (shore_entry && n>=2500) fprintf(stderr,"OW_SHORE,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",

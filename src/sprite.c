@@ -1627,7 +1627,14 @@ void Sprite_PrepAndDrawSingleLargeNoPrep(int k, PrepOamCoordsRet *info) {  // 86
   oam->x = info->x;
   if ((uint16)(info->y + 0x10) < 0x100) {
     oam->y = info->y;
-    oam->charnum = kSprite_PrepAndDrawSingleLarge_Tab2[kSprite_PrepAndDrawSingleLarge_Tab1[sprite_type[k]] + sprite_graphics[k]];
+    if (ZeldaAstOriginalCampaign() && (sprite_type[k] == 8 || sprite_type[k] == 10)) {
+      if (sprite_graphics[k] >= 8) Die("Invalid original AST Octorok body graphic");
+      oam->charnum = ast_sprites.octorok_body[(sprite_type[k]-8)/2][sprite_graphics[k]];
+    } else if (ZeldaAstOriginalCampaign() && sprite_type[k] == 12) {
+      if (sprite_graphics[k]) Die("Invalid original AST Octorok stone graphic");
+      oam->charnum = ast_sprites.octorok_stone_body;
+    } else
+      oam->charnum = kSprite_PrepAndDrawSingleLarge_Tab2[kSprite_PrepAndDrawSingleLarge_Tab1[sprite_type[k]] + sprite_graphics[k]];
     oam->flags = info->flags;
   }
   bytewise_extended_oam[oam - oam_buf] = 2 | ((info->x >= 256) ? 1: 0);
@@ -3543,6 +3550,58 @@ void Sprite_AstRentalOffer(int k) {
   SpriteSfx_QueueSfx2WithPan(k,0x3c);
 }
 
+// Original potion shop active wrapper. Transactions and the moving event
+// helper remain fail-closed; ordinary non-transactional play uses native OAM,
+// collision and player rollback just as other original NPCs do.
+bool Sprite_AstPotionShop(int k) {
+  if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || !player_is_indoors || !sign8(sprite_flags2[k])) return false;
+  unsigned t=sprite_subtype2[k];
+  if (t==6) {
+    if (sprite_B[k]!=g_ram[0x4db]) { sprite_state[k]=0; return true; }
+    return !sprite_ai_state[k] && (!g_ram[0x1e10] || g_ram[0x10]==0x0a);
+  }
+  if (t!=0 && (t<2 || t>4)) return false;
+  if (t==0 && sprite_graphics[k]>=2) return false;
+  sprite_A[k]=(g_ram[0x2b2]>=4 && g_ram[0x1e02])?2:0;
+  unsigned n=t==0?2:t==2?3:(sprite_A[k]?3:4);
+  const uint8 *p=t==0?ast_sprites.potion_assistant_draw[sprite_graphics[k]]:ast_sprites.potion_draw[t-2][sprite_A[k]!=0];
+  PrepOamCoordsRet info;
+  Oam_AllocateDeferToPlayer(k);
+  if (!Sprite_PrepOamCoordOrDoubleRet(k,&info)) {
+    word_7E0CFE=0;
+    OamEnt *oam=GetOamCurPtr();
+    for (unsigned i=0;i<n;i++,p+=8) {
+      unsigned d=AstRead16(p+4)^((unsigned)info.flags<<8);
+      SetOamHelper0(oam+i,info.x+AstRead16(p),info.y+AstRead16(p+2),d,d>>8,p[7]);
+    }
+  }
+  if (t==0) SpriteDraw_Shadow(k,&info);
+  if (Sprite_ReturnIfInactive(k)) return true;
+  if (link_is_on_lower_level==sprite_floor[k]) {
+    WORD(g_ram[0xc])=sprite_z[k];
+    if (Sprite_SetupHitBox00(k)) AstWitchRollback();
+  }
+  bool bottles=(link_bottle_info[0]|link_bottle_info[1]|link_bottle_info[2]|link_bottle_info[3])>=2;
+  if (t==0) {
+    if (Sprite_CheckIfLinkIsBusy()) return true;
+    if (sprite_ai_state[k]) { g_ram[0xf374]=160; sprite_ai_state[k]=0; }
+    sprite_graphics[k]=frame_counter>>5&1;
+    if (!bottles && flag_overworld_area_did_change) return true;
+    if (g_ram[0x1e10]) return false;
+    g_ram[0xf]=0;
+    // Guard actual dialogue until the original relocated message caller is verified.
+    dialogue_message_index=0x19;
+    bool contact;
+    if (!AstCurrentActorContact(k,true,&contact)) return false;
+    return !contact || !(filtered_joypad_L&0x80) || sprite_delay_aux4[k] || link_auxiliary_state==2 ||
+           link_direction_facing!=ast_sprites.witch_facing[Sprite_DirectionToFaceLink(k,NULL)];
+  }
+  if (sprite_delay_main[k] || !bottles) return true;
+  bool contact;
+  if (!AstCurrentActorContact(k,false,&contact)) return false;
+  return !contact || g_ram[0x2e4] || !(filtered_joypad_L&0x80);
+}
+
 // Original shared idle body ($9F:A5D6 in week 1), after drawing.
 bool Sprite_AstWitchIdle(int k) {
   if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || sprite_type[k]!=0x36) return false;
@@ -4658,12 +4717,57 @@ void Sprite_AstCrabChooseDirection(int k, int carry) {
   sprite_delay_main[k] = (r & 63) + 32 + c;
   sprite_D[k] = sprite_delay_main[k] & 3;
 }
+const DrawMultipleData *Sprite_AstArmosTiles(void) {
+  return ast_sprites.armos_tiles;
+}
+
 void Sprite_AstCrabVelocity(int k) {
   unsigned d = sprite_D[k];
   if (d >= 4) Die("AST invalid crab direction");
   sprite_x_vel[k] = ast_sprites.crab_walk[0][d];
   sprite_y_vel[k] = ast_sprites.crab_walk[1][d];
 }
+void Sprite_AstPrepareOctorok(int k) {
+  unsigned i = is_in_dark_world;
+  if (i >= 2) Die("Invalid original AST Octorok world selector");
+  sprite_health[k] = ast_sprites.octorok_health[i];
+  sprite_bump_damage[k] = ast_sprites.octorok_damage[i];
+  bool carry = false;
+  sprite_delay_main[k] = Sprite_AstRandom(&carry) & 127;
+}
+
+uint8 Sprite_AstOctorokDir(unsigned d) { return ast_sprites.octorok_dir[d]; }
+uint8 Sprite_AstOctorokFlags(unsigned d) { return ast_sprites.octorok_flags[d]; }
+uint8 Sprite_AstOctorokDelay(unsigned type) { return ast_sprites.octorok_delay[(type-8)/2]; }
+uint8 Sprite_AstOctorokNext(unsigned d) { return ast_sprites.octorok_next[d]; }
+uint8 Sprite_AstOctorokMouth(unsigned type, unsigned i) {
+  if (i >= (type == 8 ? 20 : 10)) Die("Invalid original AST Octorok mouth index");
+  return ast_sprites.octorok_mouth[(type-8)/2][i];
+}
+void Sprite_AstOctorokVelocity(int k) {
+  unsigned d = sprite_D[k];
+  sprite_x_vel[k] = ast_sprites.octorok_xvel[d];
+  sprite_y_vel[k] = ast_sprites.octorok_yvel[d];
+}
+void Sprite_AstOctorokSpit(int j, const SpriteSpawnInfo *info) {
+  unsigned d = sprite_D[j];
+  Sprite_SetX(j, info->r0_x + ast_sprites.octorok_spit_x[d]);
+  Sprite_SetY(j, info->r2_y + ast_sprites.octorok_spit_y[d]);
+  sprite_x_vel[j] = ast_sprites.octorok_spit_xvel[d];
+  sprite_y_vel[j] = ast_sprites.octorok_spit_yvel[d];
+}
+void Sprite_AstOctorokDrawTile(unsigned j, int16 *x, int16 *y, uint8 *ch, uint8 *flags) {
+  if (j >= 9) Die("Invalid original AST Octorok mouth graphic");
+  *x = ast_sprites.octorok_draw_x[j]; *y = ast_sprites.octorok_draw_y[j];
+  *ch = ast_sprites.octorok_draw_char[j]; *flags = ast_sprites.octorok_draw_flags[j];
+}
+
+void Sprite_AstOctorokStoneTile(unsigned j, int16 *x, int16 *y, uint8 *ch, uint8 *flags) {
+  assert(j < 16);
+  *x = ast_sprites.octorok_stone_x[j]; *y = ast_sprites.octorok_stone_y[j];
+  *ch = ast_sprites.octorok_stone_crumble_char; *flags = ast_sprites.octorok_stone_flags[j];
+}
+
 void Sprite_AstCrabDrawTile(unsigned j, int16 *x, uint8 *ch, uint8 *flags) {
   if (!ast_sprites.enabled || j >= 4) Die("AST invalid crab drawing index");
   *x = ast_sprites.crab_x[j]; *ch = ast_sprites.crab_chars[j]; *flags = ast_sprites.crab_flags[j];
@@ -5288,6 +5392,38 @@ void Sprite_AstPrepareRentalOffer(int k) {
       sprite_ai_state[j] = 0;
     }
   }
+}
+
+// Original relocated potion shop setup: three cauldrons, an optional
+// mushroom/powder offer and the original broadcast helper actor.
+void Sprite_AstPreparePotionShop(int k) {
+  assert(ZeldaAstOriginalCampaign() && ast_sprites.enabled);
+  unsigned episode = g_ram[0x2b2] >> 1;
+  if (episode >= 4) Die("Invalid original potion shop episode selector");
+  bool event = g_ram[0x1e10] != 0;
+  bool offer = event && !(g_ram[0xf2ef] & ast_sprites.potion_mask[episode]);
+  unsigned free = 0;
+  for (unsigned j=0;j<16;j++) free += !sprite_state[j];
+  if (free < 3 + !event + offer) Die("Original potion shop allocator exhausted");
+  for (unsigned i=0;i<3;i++) {
+    int j=Sprite_AstSpawnScripted(k,0xe9);
+    Sprite_SetY(j, Sprite_GetY(k)+ast_sprites.potion_dy[i]);
+    Sprite_SetX(j, Sprite_GetX(k)+ast_sprites.potion_dx[i]);
+    sprite_subtype2[j]=i+2; sprite_flags4[j]=3; sprite_defl_bits[j]|=0x20;
+  }
+  if (!event) {
+    int j=Sprite_AstSpawnScripted(k,0xe9);
+    sprite_subtype2[j]=6; Sprite_SetY(j,ast_sprites.potion_helper_y); Sprite_SetX(j,ast_sprites.potion_helper_x);
+    sprite_D[j]=3; g_ram[0]=0; sprite_ai_state[j]=g_ram[0]; sprite_B[j]=g_ram[0x4db];
+  }
+  g_ram[0]=g_ram[0xf2ef]&ast_sprites.potion_mask[episode];
+  if (offer) {
+    int j=Sprite_AstSpawnScripted(k,0xe9);
+    Sprite_SetY(j, Sprite_GetY(k)+ast_sprites.potion_dy[3]);
+    Sprite_SetX(j, Sprite_GetX(k)+ast_sprites.potion_dx[3]);
+    sprite_subtype2[j]=5; sprite_flags4[j]=3; sprite_defl_bits[j]|=0x20;
+  }
+  sprite_ignore_projectile[k]++;
 }
 
 // Shared original scripted allocator, also used by broadcast actor cues.
