@@ -1,9 +1,13 @@
 #ifndef ZELDA3_AST_ROM_H_
 #define ZELDA3_AST_ROM_H_
 #include "types.h"
+#include <stdio.h>
+#include <stdint.h>
 
 // One-shot SHA-256, used only for authenticating startup inputs.
 void AstSha256(const uint8 *data, size_t size, uint8 digest[32]);
+// Hash an open seekable file with bounded memory. Leaves position at EOF.
+bool AstSha256File(FILE *file, uint8 digest[32]);
 
 typedef enum AstRomResult {
   kAstRomOk,

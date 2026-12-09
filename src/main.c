@@ -432,8 +432,17 @@ int main(int argc, char** argv) {
         SDL_CloseAudioDevice(device);
         return 1;
       }
+      if (programme->map && !AstSoundLinkLoadMap(&g_ast_programme, programme->map, programme->episode,
+          !strcmp(programme->kind, "japanese-recording") ? 1 : 3)) {
+        fprintf(stderr, "AST broadcast audio: invalid alignment map or media identity mismatch.\n");
+        AstSoundLinkClose(&g_ast_programme);
+        SDL_CloseAudioDevice(device);
+        return 1;
+      }
       AstSoundLinkSync(&g_ast_programme, g_ram[0x1ffff], WORD(g_ram[0x1fffa]));
-      printf("AST broadcast audio: %s, %u Hz, %u channel(s), minute-six offset %d ms.\n",
+      if (programme->map)
+        printf("AST broadcast audio: %s, %u aligned interval(s).\n", programme->kind, g_ast_programme.segment_count);
+      else printf("AST broadcast audio: %s, %u Hz, %u channel(s), minute-six offset %d ms.\n",
              programme->kind, g_ast_programme.rate, g_ast_programme.channels, programme->offset_ms);
     }
   }

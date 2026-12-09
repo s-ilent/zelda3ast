@@ -42,7 +42,8 @@ bool AstHostRequested(int argc, char **argv) {
   for (int i = 0; i < argc; i++)
     if (!strcmp(argv[i], "--campaign") || !strcmp(argv[i], "--boot-check") ||
         !strcmp(argv[i], "--opening-preview") || !strcmp(argv[i], "--broadcast-audio") ||
-        !strcmp(argv[i], "--broadcast-kind") || !strcmp(argv[i], "--broadcast-offset-ms")) return true;
+        !strcmp(argv[i], "--broadcast-kind") || !strcmp(argv[i], "--broadcast-offset-ms") ||
+        !strcmp(argv[i], "--broadcast-map") || !strcmp(argv[i], "--broadcast-packets")) return true;
   return false;
 }
 
@@ -56,7 +57,7 @@ static int Usage(void) {
         "Optional preview only: --save-out FILE (explicit SRAM output).\n"
         "Optional read-only offline: --broadcast-packets FILE (synthetic/reconstruction replay).\n"
         "Optional desktop programme: --broadcast-audio FILE --broadcast-kind japanese-recording|english-recreation\n"
-        "  --broadcast-offset-ms SIGNED_MS (media time at minute 6).\n"
+        "  (--broadcast-offset-ms SIGNED_MS | --broadcast-map FILE).\n"
         "Paths are relative to the invocation directory. Boot checks never write saves.\n", stderr);
   return 2;
 }
@@ -93,7 +94,7 @@ static int Prepare(int argc, char **argv, bool *opening_preview, bool desktop) {
   if (opening_preview) *opening_preview = false;
   const char *campaign = NULL, *rom = NULL, *supplement = NULL, *assets = NULL;
   const char *sram = NULL, *modem = NULL, *episode = NULL, *identity = NULL, *avatar = NULL;
-  const char *save_out = NULL, *broadcast = NULL, *audio = NULL, *kind = NULL, *offset = NULL;
+  const char *save_out = NULL, *broadcast = NULL, *audio = NULL, *kind = NULL, *offset = NULL, *map = NULL;
   bool check = false, preview = false, fresh = false;
   for (int i = 0; i < argc; i++) {
     const char *key = argv[i];
@@ -111,6 +112,7 @@ static int Prepare(int argc, char **argv, bool *opening_preview, bool desktop) {
     else if (!strcmp(key, "--broadcast-audio")) slot = &audio;
     else if (!strcmp(key, "--broadcast-kind")) slot = &kind;
     else if (!strcmp(key, "--broadcast-offset-ms")) slot = &offset;
+    else if (!strcmp(key, "--broadcast-map")) slot = &map;
     else if (!strcmp(key, "--modem")) slot = &modem;
     else if (!strcmp(key, "--episode")) slot = &episode;
     else if (!strcmp(key, "--identity")) slot = &identity;
@@ -125,15 +127,18 @@ static int Prepare(int argc, char **argv, bool *opening_preview, bool desktop) {
       !modem || (!offline && strcmp(modem, "idle") && strcmp(modem, "unavailable")) ||
       !ParseDigit(episode, 1, 4, &w) || !ParseDigit(identity, 1, 7, &id) || !ParseDigit(avatar, 0, 1, &av))
     return Usage();
-  if (audio || kind || offset) {
-    if (!desktop || !preview || !audio || !kind || !offset ||
+  if (audio || kind || offset || map) {
+    if (!desktop || !preview || !audio || !kind || ((offset != NULL) == (map != NULL)) ||
         (strcmp(kind, "japanese-recording") && strcmp(kind, "english-recreation"))) return Usage();
-    char *end;
-    errno = 0;
-    long ms = strtol(offset, &end, 10);
-    if (errno || end == offset || *end || ms < -3600000 || ms > 3600000 ||
-        ((*offset < '0' || *offset > '9') && *offset != '-' && *offset != '+')) return Usage();
-    programme = (AstHostProgramme){audio, kind, (int32)ms};
+    long ms = 0;
+    if (offset) {
+      char *end;
+      errno = 0;
+      ms = strtol(offset, &end, 10);
+      if (errno || end == offset || *end || ms < -3600000 || ms > 3600000 ||
+          ((*offset < '0' || *offset > '9') && *offset != '-' && *offset != '+')) return Usage();
+    }
+    programme = (AstHostProgramme){audio, kind, map, (int32)ms, w};
   }
   if (g_zenv.ram) return InputError("runtime already initialized");
   if (broadcast && !ReadBroadcastReplay(broadcast, w))

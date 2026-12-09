@@ -5,6 +5,9 @@ import struct
 import subprocess
 import tempfile
 import wave
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/ast"))
+import soundlink_align as align
 
 ROOT = Path(__file__).resolve().parents[2]
 with tempfile.TemporaryDirectory() as t:
@@ -17,7 +20,23 @@ with tempfile.TemporaryDirectory() as t:
             f.setparams((1, 2, 32000, 0, 'NONE', 'not compressed'))
             f.writeframes(data)
     bad.write_bytes(wav.read_bytes()[:-1])
-    exe = root / 'soundlink-test'
+    mapped = root / 'cut.wav'
+    with wave.open(str(mapped), 'wb') as f:
+        f.setparams((1, 2, 32000, 0, 'NONE', 'not compressed'))
+        f.writeframes(struct.pack('<h', 1111) * 32000 + struct.pack('<h', 9999) * 32000 + struct.pack('<h', -2222) * 32000)
+    actual = align.inspect(mapped)
+    def a(ms, frame):
+        return dict(ms=ms, frame=frame, uncertainty_ms=0, evidence='synthetic generated boundary')
+    manifest = dict(version=1, episode=2, kind='synthetic', provenance='generated marker PCM', pcm=actual, segments=[
+        dict(anchors=[a(360000, 0), a(361000, 32000)]),
+        dict(anchors=[a(362000, 64000), a(364000, 96000)])])
+    amap = root / 'cut.map'
+    amap.write_bytes(align.pack_map(manifest, actual))
+    corrupt = root / 'bad.map'
+    data = bytearray(amap.read_bytes()); data[32] ^= 1; corrupt.write_bytes(data)
+    malformed = root / 'overlap.map'
+    data = bytearray(amap.read_bytes()); struct.pack_into('<I', data, 80, 360500); malformed.write_bytes(data)
+    exe = root / 'soundlink-test' 
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I.',
-                    'src/ast_soundlink.c', 'tests/ast/ast_soundlink_test.c', '-o', str(exe)], cwd=ROOT, check=True)
-    subprocess.run([str(exe), str(msu), str(wav), str(ramp), str(bad)], check=True)
+                    'src/ast_soundlink.c', 'src/ast_rom.c', 'tests/ast/ast_soundlink_test.c', '-o', str(exe)], cwd=ROOT, check=True)
+    subprocess.run([str(exe), str(msu), str(wav), str(ramp), str(bad), str(mapped), str(amap), str(corrupt), str(malformed)], check=True)

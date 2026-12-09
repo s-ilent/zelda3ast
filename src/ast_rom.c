@@ -30,10 +30,7 @@ static void ShaBlock(uint32 state[8], const uint8 block[64]) {
   state[0]+=a; state[1]+=b; state[2]+=c; state[3]+=d;
   state[4]+=e; state[5]+=f; state[6]+=g; state[7]+=h;
 }
-void AstSha256(const uint8 *data, size_t size, uint8 digest[32]) {
-  uint32 state[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
-  uint64 bits = (uint64)size * 8;
-  while (size >= 64) { ShaBlock(state, data); data += 64; size -= 64; }
+static void ShaFinish(uint32 state[8], const uint8 *data, size_t size, uint64 bits, uint8 digest[32]) {
   uint8 tail[64] = {0};
   if (size) memcpy(tail, data, size);
   tail[size] = 0x80;
@@ -41,6 +38,30 @@ void AstSha256(const uint8 *data, size_t size, uint8 digest[32]) {
   for (unsigned i = 0; i < 8; i++) tail[63-i] = (uint8)(bits >> (8*i));
   ShaBlock(state, tail);
   for (unsigned i = 0; i < 32; i++) digest[i] = (uint8)(state[i/4] >> (24-8*(i%4)));
+}
+void AstSha256(const uint8 *data, size_t size, uint8 digest[32]) {
+  uint32 state[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
+  uint64 bits = (uint64)size * 8;
+  while (size >= 64) { ShaBlock(state, data); data += 64; size -= 64; }
+  ShaFinish(state, data, size, bits, digest);
+}
+bool AstSha256File(FILE *file, uint8 digest[32]) {
+  uint32 state[8] = {0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19};
+  uint8 buffer[16384];
+  uint64 total = 0;
+  if (!file || fseek(file, 0, SEEK_SET)) return false;
+  for (;;) {
+    size_t n = fread(buffer, 1, sizeof(buffer), file);
+    if (ferror(file) || total > UINT64_MAX / 8 - n) return false;
+    total += n;
+    size_t i = 0;
+    for (; n - i >= 64; i += 64) ShaBlock(state, buffer + i);
+    if (n != sizeof(buffer)) {
+      if (!feof(file)) return false;
+      ShaFinish(state, buffer + i, n - i, total * 8, digest);
+      return true;
+    }
+  }
 }
 
 // Same revisions as tests/ast/input-hashes.json. The private test verifies
