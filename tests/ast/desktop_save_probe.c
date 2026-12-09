@@ -158,7 +158,13 @@ int SDL_PollEvent(SDL_Event *e) {
   if (!quit && getenv("AST_TEST_PAUSE")) PauseRoute();
   if (!quit && scheduled != frames) {
     scheduled = frames;
-    bool finish = getenv("AST_TEST_ROUTE") ? PlayRoute() : frames >= 32;
+    bool alttp_input = getenv("ALTTP_TEST_INPUT") != NULL;
+    bool finish = alttp_input ? (frames >= 300 && InputRoute()) :
+        getenv("AST_TEST_ROUTE") ? PlayRoute() : frames >= 32;
+    if (finish && alttp_input) {
+      SDL_Event q = {.type = SDL_QUIT}; assert(SDL_PushEvent(&q) == 1); quit = true;
+      return real(e);
+    }
     if (finish) {
       if (getenv("AST_TEST_PAUSE")) {
         assert(pause_state == 3);
