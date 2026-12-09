@@ -232,6 +232,7 @@ void Link_ResetProperties_A();
 void Link_ResetProperties_B();
 void Link_ResetProperties_C();
 void Link_AstResetEndingProperties(void);
+void Link_AstResetSceneProperties(void);
 bool Link_CheckForEdgeScreenTransition();
 void CacheCameraPropertiesIfOutdoors();
 void SomariaBlock_HandlePlayerInteraction(int k);
