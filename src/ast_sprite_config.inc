@@ -9,7 +9,9 @@ static struct {
   uint8 buzzblob_walk[3][8], recoil_masks[32];
   uint8 crab_walk[2][4], crab_chars[4], crab_flags[4];
   int16 crab_x[4], shop_item_x[9];
-  uint8 shop_rooms[13];
+  uint8 shop_rooms[13], potion_mask[4];
+  int16 potion_dy[4], potion_dx[4];
+  uint16 potion_helper_y, potion_helper_x;
   uint16 shop_prep[13];
   uint8 secret[5][23], secret_subst[64], secret_mask[16], secret_item[16], terrain_flags[9], terrain_sfx[9];
   uint8 event_actor_home[4], event_actor_mask[4], event_actor_location[32], event_actor_indoors[32];
@@ -278,6 +280,33 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    // The E9 prep wrapper is fixed, but its bank $9F target relocates per episode.
+    const uint8 *pot = rom + AstRomOffset(0x86b5df);
+    unsigned pp = AstRead16(pot + 1);
+    if (pot[0] != 0x22 || pot[3] != 0x9f || pot[4] != 0x60 || pp < 0x8000 || pp > 0xfeb0) return false;
+    pot = rom + AstRomOffset(0x9f0000 | pp);
+    if (memcmp(pot, "\x8b\x4b\xab\x20", 4) || AstRead16(pot+4) != pp+12 || pot[6]!=0xab || pot[7]!=0x6b ||
+        memcmp(pot+30, "\xad\xb2\x02\x4a\xaa\xaf\xef\xf2\x7e\x3d",10) || AstRead16(pot+40)!=pp+8) return false;
+    if (pot[12]!=0x20 || AstRead16(pot+13)!=pp+0x3d || pot[15]!=0x20 || AstRead16(pot+16)!=pp+0x6e ||
+        pot[18]!=0x20 || AstRead16(pot+19)!=pp+0x9f || memcmp(pot+21,"\xad\x10\x1e\xd0\x03\x20",6) ||
+        AstRead16(pot+27)!=pp+0x10a || memcmp(pot+42,"\x85\x00\xfa\xa5\x00\xd0\x08\xad\x10\x1e\xf0\x03\x20",13) ||
+        AstRead16(pot+55)!=pp+0xda || memcmp(pot+57,"\xfe\xa0\x0b\x60",4)) return false;
+    memcpy(ast_sprites.potion_mask, pot+8, 4);
+    const unsigned poff[] = {0x3d,0x6e,0x9f,0xda};
+    for (unsigned i=0;i<4;i++) {
+      const uint8 *q=pot+poff[i];
+      if (memcmp(q,"\xa9\xe9\x22\x9c\xe8\x9d\xa9",7) || q[7]!=i+2 ||
+          memcmp(q+11,"\xbd\x00\x0d\x38\xe9",5) || memcmp(q+17,"\x99\x00\x0d\xbd\x20\x0d\xe9",7) ||
+          memcmp(q+25,"\x99\x20\x0d\xbd\x10\x0d",6) ||
+          (q[31]!=0x18 && q[31]!=0x38) || (q[31]==0x18 ? q[32]!=0x69 || q[40]!=0x69 : q[32]!=0xe9 || q[40]!=0xe9) ||
+          memcmp(q+34,"\x99\x10\x0d\xbd\x30\x0d",6) || memcmp(q+42,"\x99\x30\x0d",3)) return false;
+      ast_sprites.potion_dy[i]=-(int16)(q[16] | q[24]<<8);
+      ast_sprites.potion_dx[i]=(q[31]==0x18?1:-1)*(q[33] | q[41]<<8);
+    }
+    const uint8 *h=pot+0x10a;
+    if (memcmp(h,"\xa9\xe9\x22\x9c\xe8\x9d\xa9\x06\x99\x80\x0e\xa9",12) || h[16]!=0xa9 || h[21]!=0xa9 || h[26]!=0xa9) return false;
+    ast_sprites.potion_helper_y=h[12]|h[17]<<8;
+    ast_sprites.potion_helper_x=h[22]|h[27]<<8;
     // Original $85:EE43/EE47 selects separate message low/high tables.
     const uint8 *piece_msg = rom + AstRomOffset(0x85ee43);
     unsigned piece_lo = AstRead16(piece_msg + 1), piece_hi = AstRead16(piece_msg + 5);

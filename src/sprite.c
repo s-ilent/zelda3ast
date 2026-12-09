@@ -5099,6 +5099,38 @@ void Sprite_AstPrepareShopkeeper(int k) {
   }
 }
 
+// Original relocated potion shop setup: three cauldrons, an optional
+// mushroom/powder offer and the original broadcast helper actor.
+void Sprite_AstPreparePotionShop(int k) {
+  assert(ZeldaAstOriginalCampaign() && ast_sprites.enabled);
+  unsigned episode = g_ram[0x2b2] >> 1;
+  if (episode >= 4) Die("Invalid original potion shop episode selector");
+  bool event = g_ram[0x1e10] != 0;
+  bool offer = event && !(g_ram[0xf2ef] & ast_sprites.potion_mask[episode]);
+  unsigned free = 0;
+  for (unsigned j=0;j<16;j++) free += !sprite_state[j];
+  if (free < 3 + !event + offer) Die("Original potion shop allocator exhausted");
+  for (unsigned i=0;i<3;i++) {
+    int j=Sprite_AstSpawnScripted(k,0xe9);
+    Sprite_SetY(j, Sprite_GetY(k)+ast_sprites.potion_dy[i]);
+    Sprite_SetX(j, Sprite_GetX(k)+ast_sprites.potion_dx[i]);
+    sprite_subtype2[j]=i+2; sprite_flags4[j]=3; sprite_defl_bits[j]|=0x20;
+  }
+  if (!event) {
+    int j=Sprite_AstSpawnScripted(k,0xe9);
+    sprite_subtype2[j]=6; Sprite_SetY(j,ast_sprites.potion_helper_y); Sprite_SetX(j,ast_sprites.potion_helper_x);
+    sprite_D[j]=3; g_ram[0]=0; sprite_ai_state[j]=g_ram[0]; sprite_B[j]=g_ram[0x4db];
+  }
+  g_ram[0]=g_ram[0xf2ef]&ast_sprites.potion_mask[episode];
+  if (offer) {
+    int j=Sprite_AstSpawnScripted(k,0xe9);
+    Sprite_SetY(j, Sprite_GetY(k)+ast_sprites.potion_dy[3]);
+    Sprite_SetX(j, Sprite_GetX(k)+ast_sprites.potion_dx[3]);
+    sprite_subtype2[j]=5; sprite_flags4[j]=3; sprite_defl_bits[j]|=0x20;
+  }
+  sprite_ignore_projectile[k]++;
+}
+
 // Shared original scripted allocator, also used by broadcast actor cues.
 int Sprite_AstSpawnScripted(unsigned source_slot, uint8 what) {
   assert(ast_sprites.enabled && source_slot <= 24);
