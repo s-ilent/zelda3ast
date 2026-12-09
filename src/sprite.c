@@ -4664,6 +4664,15 @@ void Sprite_AstCrabVelocity(int k) {
   sprite_x_vel[k] = ast_sprites.crab_walk[0][d];
   sprite_y_vel[k] = ast_sprites.crab_walk[1][d];
 }
+void Sprite_AstPrepareOctorok(int k) {
+  unsigned i = is_in_dark_world;
+  if (i >= 2) Die("Invalid original AST Octorok world selector");
+  sprite_health[k] = ast_sprites.octorok_health[i];
+  sprite_bump_damage[k] = ast_sprites.octorok_damage[i];
+  bool carry = false;
+  sprite_delay_main[k] = Sprite_AstRandom(&carry) & 127;
+}
+
 void Sprite_AstCrabDrawTile(unsigned j, int16 *x, uint8 *ch, uint8 *flags) {
   if (!ast_sprites.enabled || j >= 4) Die("AST invalid crab drawing index");
   *x = ast_sprites.crab_x[j]; *ch = ast_sprites.crab_chars[j]; *flags = ast_sprites.crab_flags[j];

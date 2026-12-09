@@ -8,6 +8,7 @@ static struct {
   uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
   uint8 buzzblob_walk[3][8], recoil_masks[32];
   uint8 crab_walk[2][4], crab_chars[4], crab_flags[4];
+  uint8 octorok_health[2], octorok_damage[2];
   int16 crab_x[4], shop_item_x[9];
   uint8 shop_rooms[13], rental_sword[3], rental_shovel[4];
   uint8 rental_draw_parent[32], rental_draw_offer[56];
@@ -308,6 +309,19 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
       if(p[0]!=0xa9 || p[2]!=0xa0) return false;
       ast_sprites.attendant_message[i]=p[1]|p[3]<<8;
     }
+    // Both original Octorok types use the relocated prep body at $86:8E9A.
+    const uint8 *ow = rom + AstRomOffset(0x868e9a);
+    if (ow[0] != 0x22 || ow[3] != 0x9f || ow[4] != 0x60) return false;
+    unsigned oa = AstRead24(ow + 1);
+    if ((oa & 65535) < 0x8000 || (oa & 65535) > 0xffe3) return false;
+    const uint8 *octorok = rom + AstRomOffset(oa);
+    if (memcmp(octorok, "\x8b\x4b\xab\xac\xff\x0f\xb9", 7) ||
+        memcmp(octorok+9, "\x9d\x50\x0e\xb9", 4) ||
+        memcmp(octorok+15, "\x9d\xd2\x0c\x22\xd7\xb9\x8d\x29\x7f\x9d\xf0\x0d\xab\x6b", 14)) return false;
+    unsigned hp = AstRead16(octorok+7), dmg = AstRead16(octorok+13);
+    if (hp < 0x8000 || hp > 0xfffe || dmg < 0x8000 || dmg > 0xfffe) return false;
+    memcpy(ast_sprites.octorok_health, rom + AstRomOffset(0x9f0000 | hp), 2);
+    memcpy(ast_sprites.octorok_damage, rom + AstRomOffset(0x9f0000 | dmg), 2);
     // Original $B5 prep/active bodies are relocated as a single bank block.
     static const unsigned rental_prep[] = {0x9852, 0x9e00, 0xa544, 0x9ff8};
     const uint8 *rental = rom + AstRomOffset(0x9f0000 | rental_prep[week-1]);
