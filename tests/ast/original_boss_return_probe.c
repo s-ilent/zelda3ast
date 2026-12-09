@@ -6,10 +6,11 @@
 static const uint8 *supplement;
 uint8_t __real_cart_read(Cart *, uint8_t, uint16_t);
 void __real_cart_write(Cart *, uint8_t, uint16_t, uint8_t);
-void __wrap_cart_write(Cart *c,uint8_t bank,uint16_t addr,uint8_t value) { __real_cart_write(c,bank,addr,value); }
+void __wrap_cart_write(Cart *c,uint8_t bank,uint16_t addr,uint8_t value) { if(bank>=0x10&&bank<=0x12&&addr>=0x5000&&addr<0x6000){c->ram[(bank-0x10)*0x1000+addr-0x5000]=value;return;} __real_cart_write(c,bank,addr,value); }
 uint8_t __wrap_cart_read(Cart *c, uint8_t bank, uint16_t addr) {
   if (bank >= 0x4a && bank <= 0x4f && addr >= 0x8000)
     return supplement[(bank - 0x20)*0x8000u + (addr & 0x7fff)];
+  if(bank>=0x10&&bank<=0x12&&addr>=0x5000&&addr<0x6000)return c->ram[(bank-0x10)*0x1000+addr-0x5000];
   return __real_cart_read(c,bank,addr);
 }
 static void RunTo(Snes *sn, unsigned start, unsigned end, uint8 db, uint8 flags, unsigned sp) {
@@ -50,11 +51,11 @@ int main(int argc,char **argv) {
   assert(argc==5);size_t rs,as,fs;uint8 *rom=ReadWholeFile(argv[1],&rs),*assets=ReadWholeFile(argv[2],&as);
   unsigned week=atoi(argv[3]);
   assert(week>=1&&week<=4&&ZeldaInstallAssetPack(assets,as));
-  ZeldaInitializeAst();ZeldaSetLanguage(NULL);assert(ZeldaConfigureAstCampaign(rom,rs,week));
+  ZeldaInitializeAst();ZeldaSetLanguage(NULL);assert(Sprite_ConfigureAst(rom,rs,week,false));assert(ZeldaConfigureAstCampaign(rom,rs,week));
   supplement=ReadWholeFile(argv[4],&fs);assert(ZeldaConfigureAstDungeonFloors(supplement,fs));
   uint8 ref_ram[0x20000];Snes *sn=snes_init(ref_ram);cart_load(sn->cart,1,rom,rs,0x4000);sn->astReference=true;
   const uint8 *op=rom+0x6165,*limit=rom+(op[1]|op[2]<<8)-0x8000,*from=rom+(op[9]|op[10]<<8)-0x8000,*to=rom+(op[15]|op[16]<<8)-0x8000;
-  unsigned chains=0,ticks=0;unsigned long long instructions=0;
+  unsigned chains=0,ticks=0,loads=0;unsigned long long instructions=0;
   for(unsigned room=0;room<144;room++) {
     int match=limit[week-1];while(match&&from[match-1]!=room)--match;if(!match)continue;
     for(unsigned f=0;f<8;f++) {
@@ -83,7 +84,18 @@ int main(int argc,char **argv) {
         if(!Compare(sn,low)){fprintf(stderr,"stage w=%u room=%02x f=%u tick=%u stage=%u native=%u ref=%u\n",week,room,f,tick,stage,submodule_index,ref_ram[0x11]);return 1;}
       }
       assert(mask==63&&main_module_index==4&&!submodule_index&&!subsubmodule_index&&dungeon_room_index==to[match-1]);chains++;
+      // Both W1 bosses have ordinary outdoor return destinations. Later
+      // cumulative table entries can refer to inactive earlier-week rooms;
+      // their destination/iris handoff is tested above, not the loader.
+      if(week==1) {
+        for(unsigned load=0;load<3;load++) {
+          assert(main_module_index==4 && submodule_index==load);
+          instructions+=CallLong(sn,0x8283a2,&low);Module_MainRouting();loads++;
+          if(!Compare(sn,low)){fprintf(stderr,"outdoor load w=%u room=%02x f=%u stage=%u\n",week,room,f,load);return 1;}
+        }
+        assert(main_module_index==0x0c && !submodule_index && !player_is_indoors);
+      }
     }
   }
-  printf("week=%u chains=%u ticks=%u instructions=%llu\n",week,chains,ticks,instructions);snes_free(sn);return 0;
+  printf("week=%u chains=%u ticks=%u loads=%u instructions=%llu\n",week,chains,ticks,loads,instructions);snes_free(sn);return 0;
 }
