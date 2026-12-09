@@ -52,5 +52,15 @@ int main(int argc,char **argv){
   sprcoll_x_base=sprcoll_y_base=0x1200;sprcoll_x_size=sprcoll_y_size=0x200;g_ram[0xf36f]=40;cur_object_index=k;Oam_ResetRegionBases();oam_cur_ptr=0x800;oam_ext_cur_ptr=0xa20;memset(g_ram+0x800,0xf0,0x200);
   if(!Compare(sn,0x91b3,k,SpriteActive_Main)){fprintf(stderr,"armos w=%u k=%u f=%u\n",week,k,f);return 1;}armos++;
  }
- printf("week=%u prep=%u active=%u armos=%u aggro=%u opened=%u contact=%u steps=%u\n",week,prep,active,armos,aggro,opened,contact,steps);snes_free(sn);return 0;
+  unsigned c5=0;
+  for(unsigned k=0;k<16;k++)for(unsigned f=0;f<512;f++){
+   Clear(sn);player_is_indoors=1;main_module_index=3;sprite_type[k]=0xc5;SpritePrep_LoadProperties(k);sprite_state[k]=9;Sprite_LoadAstDamageData();
+   BG2HOFS_copy2=BG2VOFS_copy2=0x1200;Sprite_SetX(k,0x1280);Sprite_SetY(k,0x1240);cur_sprite_x=Sprite_GetX(k);cur_sprite_y=Sprite_GetY(k);link_x_coord=0x1280;link_y_coord=0x1240;
+   sprite_subtype2[k]=f;sprite_floor[k]=(f>>1)&1;link_is_on_lower_level=(f>>2)&1;sprite_delay_main[k]=(uint8[]){0,1,24,63}[(f>>4)&3];
+   sprite_graphics[k]=(f>>2)%12;sprite_obj_prio[k]=0x20;frame_counter=f;seed=f*13;byte_7E0FA1=f*7;
+   if(f&128){sprite_F[k]=8;sprite_x_recoil[k]=16;sprite_y_recoil[k]=-16;}
+   sprcoll_x_base=sprcoll_y_base=0x1200;sprcoll_x_size=sprcoll_y_size=0x200;g_ram[0xf36f]=40;cur_object_index=k;Oam_ResetRegionBases();oam_cur_ptr=0x800;oam_ext_cur_ptr=0xa20;memset(g_ram+0x800,0xf0,0x200);
+   if(!Compare(sn,0x91b3,k,SpriteActive_Main)){fprintf(stderr,"c5 w=%u k=%u f=%u\n",week,k,f);return 1;}c5++;
+  }
+ printf("week=%u prep=%u active=%u armos=%u c5=%u aggro=%u opened=%u contact=%u steps=%u\n",week,prep,active,armos,c5,aggro,opened,contact,steps);snes_free(sn);return 0;
 }
