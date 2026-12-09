@@ -1906,6 +1906,8 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   R2 = y - ((ZeldaAstOriginalCampaign() && (uint16)(x + 0x40) >= 0x170) ? WORD(g_ram[4]) : sprite_z[k]);
   ret->flags = sprite_oam_flags[k] ^ sprite_obj_prio[k];
   ret->r4 = 0;
+  // Original $86:D5A0 publishes flags in DP $05 and clears $04, even when clipped.
+  if (ZeldaAstOriginalCampaign()) WORD(g_ram[4]) = (uint16)ret->flags << 8;
   int xt = (enhanced_features0 & kFeatures0_ExtendScreen64) ? 0x40 : 0;
 
   if ((uint16)(x + 0x40 + xt) >= (0x170 + xt * 2) ||
@@ -4366,8 +4368,11 @@ void Sprite_KillSelf(int k) {  // 89f1f8
 
   uint8 *loadedp = &g_ram[addr + 0x10000];
 
-  if (blk < 0xffff)
+  if (blk < 0xffff) {
+    // Original $89:CFF1 uses the bank byte of the loaded-sprite pointer.
+    if (ZeldaAstOriginalCampaign()) g_ram[3] = 0x7f;
     *loadedp &= ~loadedmask;
+  }
   if (!player_is_indoors)
     sprite_N_word[k] = 0xffff;
   else
