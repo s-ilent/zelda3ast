@@ -157,3 +157,48 @@ parity claimed. These are connected start-building routes, not evidence
 of every dungeon or screen being playable. The exact native engine is
 unchanged, so D28's 68-case mandatory-gate evidence remains applicable
 to the same five engine-directory hashes and unchanged mandatory probes.
+
+## Host hardware-counter input (D30)
+
+Original RNG consumes the low byte of the latched horizontal PPU counter
+($213C) through Sprite_SetAstCounterSource. Headless differential probes
+supply their own explicit samples; do not change them or the RNG arithmetic.
+The actual offline SDL preview installs a host source after successful
+initialization and before its first interactive frame. It maps elapsed
+SDL monotonic ticks to a nominal 5,369,318 Hz dot oscillator, modulo 341
+dots, then returns the low eight bits. This is an approximate offline
+hardware-input policy, not cycle-accurate timing, not a constant test
+sample, not a new RNG, and not a reference-state seed. Real-time RNG
+outcomes may vary between host executions. ALTTP and diagnostic startup
+paths are unaffected. The frequency guard ensures safe 64-bit conversion;
+the whole-second reduction avoids overflow for long-running hosts.
+
+ROM-free arithmetic test (GNU C with 128-bit oracle):
+
+```sh
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
+  -I. -iquote src -ffunction-sections -fdata-sections \
+  tests/ast/ast_host_counter_test.c src/ast_host.c \
+  -Wl,--gc-sections -o /tmp/ast-host-counter-test
+/tmp/ast-host-counter-test
+```
+
+100,042 independently computed cases, plus explicit frequency and
+rollover assertions, passed. Rebuilt desktop executable: all 224
+D29 muted routes passed with identical complete records and all eight
+audio-enabled round trips passed (6,897 real callbacks, 7,062,528 PCM
+values, 1,614,699 nonzero).
+
+Longer controller exploration, starting from independent original boot,
+identified real guard boundaries rather than fabricated edge fixtures.
+Week 2 reaches an unsupported $E3 initializer; Week 3 reaches an
+unsupported outdoor player mechanic. A separate local reconciliation
+of #124 (915f5f0) and D29 advances Week 4 beyond the previously unported
+active Buzzblob, but requires this host counter source. With the source
+installed, ordinary input naturally initiates $13 -> $14 horizontal
+scroll with Zelda following; it stops during destination scroll at
+unsupported active sprite $C5. This is a diagnostic result on a local
+combined variant, not an integrated engine claim or a passed screen
+crossing. Do not relax the sprite/player guards to make it pass.
+All newer master verification-file changes are retained; fresh full
+combined gate is still required for the new engine tree.

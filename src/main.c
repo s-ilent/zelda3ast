@@ -27,9 +27,20 @@
 #include "util.h"
 #include "audio.h"
 #include "ast_host.h"
+#include "sprite.h"
 
 static bool g_run_without_emu = 0;
 static bool g_ast_preview;
+
+// The original RNG samples a latched PPU H counter. The offline native
+// host has no cycle-level PPU clock; model that external input using SDL's
+// monotonic counter. Original differential probes supply their own source.
+static uint64 g_ast_counter_epoch, g_ast_counter_frequency;
+static uint8 AstDesktopCounterSample(void *context) {
+  (void)context;
+  return AstHostHorizontalCounter(SDL_GetPerformanceCounter() - g_ast_counter_epoch,
+                                  g_ast_counter_frequency);
+}
 
 // Forwards
 static bool LoadRom(const char *filename);
@@ -429,6 +440,14 @@ int main(int argc, char** argv) {
   uint32 curTick = 0;
   uint32 frameCtr = 0;
   bool audiopaused = true;
+
+  if (g_ast_preview) {
+    g_ast_counter_frequency = SDL_GetPerformanceFrequency();
+    if (!AstHostCounterFrequencySupported(g_ast_counter_frequency))
+      Die("AST: unsupported host counter frequency");
+    g_ast_counter_epoch = SDL_GetPerformanceCounter();
+    Sprite_SetAstCounterSource(AstDesktopCounterSample, NULL);
+  }
 
   if (g_config.autosave)
     HandleCommand(kKeys_Load + 0, true);

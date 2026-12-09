@@ -72,3 +72,84 @@ def failure_summary(stdout, stderr):
                 observed_reference_pc=None if failed_prefix else pc,
                 expected_prefix_reference_pc={'OW_FINAL':'82852b','OW_PREFIX':'8283c3','OW_GFX':'82846a','OW_PAL':'82848f','OW_ACTOR':'8284b2'}.get(marker.split(',')[0]) if failed_prefix else None,
                 stderr_tail=errors[-6:])
+
+
+# The worker performs only a subprocess invocation. Report mutations, raw
+# output writes and validation stay in the original deterministic order.
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
+from dataclasses import dataclass
+import subprocess
+import time
+
+
+@dataclass(frozen=True)
+class ProbeExecution:
+    outcome: object
+    seconds: float
+
+    def result(self):
+        if isinstance(self.outcome, subprocess.TimeoutExpired):
+            raise self.outcome
+        return self.outcome
+
+
+def execute_probe(command, **kwargs):
+    started = time.monotonic()
+    try:
+        outcome = subprocess.run(command, check=False, **kwargs)
+    except subprocess.TimeoutExpired as exc:
+        outcome = exc
+    return ProbeExecution(outcome, round(time.monotonic() - started, 3))
+
+
+class OrderedCapture:
+    """Bounded independent processes; consume and record in fixture order."""
+    def __init__(self, capture, jobs):
+        if jobs < 1:
+            raise ValueError('Probe jobs must be positive')
+        self.capture = capture
+        self.jobs = jobs
+
+    def __call__(self, *args, **kwargs):
+        return self.capture(*args, **kwargs)
+
+    @contextmanager
+    def batch(self, specs):
+        specs = list(specs)
+        labels = [label for label, _, _ in specs]
+        if len(labels) != len(set(labels)):
+            raise ValueError('Duplicate probe label')
+        cursor = 0
+        pool = ThreadPoolExecutor(max_workers=self.jobs) if self.jobs > 1 else None
+        pending = {}
+
+        def submit(index):
+            if index < len(specs):
+                _, command, kwargs = specs[index]
+                pending[index] = pool.submit(execute_probe, command, **kwargs)
+
+        def take(label):
+            nonlocal cursor
+            if cursor >= len(specs) or label != labels[cursor]:
+                raise ValueError(f'Unexpected probe order: {label}; expected {labels[cursor:cursor+1]}')
+            _, command, kwargs = specs[cursor]
+            if pool is None:
+                result = self.capture(label, command, **kwargs)
+            else:
+                execution = pending.pop(cursor).result()
+                result = self.capture(label, command, _execution=execution, **kwargs)
+            cursor += 1
+            return result
+
+        try:
+            if pool is not None:
+                for index in range(len(specs)):
+                    submit(index)
+            yield take
+            if cursor != len(specs):
+                raise ValueError(f'Unconsumed probes: {labels[cursor:]}')
+        finally:
+            if pool is not None:
+                # Never let workers outlive the temporary ROM/build directory.
+                pool.shutdown(wait=True, cancel_futures=True)

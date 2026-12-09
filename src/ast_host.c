@@ -160,3 +160,17 @@ bool AstHostAdvanceOpeningFrame(uint16 input) {
   return ZeldaAstBootAdvance(kAstBootNeedsLandingNmi, input) == kAstBootNeedsOpeningMain &&
          ZeldaAstBootAdvance(kAstBootNeedsOpeningMain, 0) == kAstBootNeedsLandingNmi;
 }
+
+// Nominal NTSC dot rate (21.477272 MHz / 4) and 341 dots per line.
+// This is a free-running offline host model, not cycle-exact SNES timing.
+enum { kAstDotRate = 5369318, kAstDotsPerLine = 341 };
+bool AstHostCounterFrequencySupported(uint64 frequency) {
+  return frequency != 0 && frequency <= UINT64_MAX / kAstDotRate;
+}
+uint8 AstHostHorizontalCounter(uint64 ticks, uint64 frequency) {
+  assert(AstHostCounterFrequencySupported(frequency));
+  // Reduce whole seconds before multiplication to avoid overflow on long runs.
+  uint64 whole = (ticks / frequency % kAstDotsPerLine) * kAstDotRate;
+  uint64 partial = (ticks % frequency) * kAstDotRate / frequency;
+  return (uint8)((whole + partial) % kAstDotsPerLine);
+}
