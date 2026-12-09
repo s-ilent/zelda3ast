@@ -13,6 +13,7 @@ import tempfile
 import zipfile
 
 from run_export_gate import copy_verified, git_hash
+from buried_treasure_route import buried_treasure_route_source, validate_buried_treasure_route
 
 
 def main():
@@ -37,7 +38,7 @@ def main():
         if args.manifest:
             manifest = json.loads(args.manifest.read_text())
             copy_verified(source, src, t / 'gate-tests', manifest, {})
-            for name in ('original_heart_piece_probe.c', 'run_heart_piece_compare.py'):
+            for name in ('original_heart_piece_probe.c', 'run_heart_piece_compare.py', 'buried_treasure_route.py'):
                 assert git_hash('blob', (here / name).read_bytes()) == manifest['files']['tests/ast/' + name]
         else:
             for name in subprocess.check_output(['git', 'ls-files', '-z'], cwd=source).decode().split('\0'):
@@ -57,6 +58,11 @@ def main():
                 assert hashlib.sha256(data).hexdigest() == hashes[f'original_w{week}' if week else 'us']
                 path = t / f'original{week}.bs' if week else src / 'zelda3.sfc'
                 path.write_bytes(data)
+                if week:
+                    name = next(n for n in z.namelist() if f'(Week {week})' in n and n.endswith('.sfc'))
+                    data = z.read(name)
+                    assert hashlib.sha256(data).hexdigest() == hashes[f'supplement_w{week}']
+                    (t / f'supplement{week}.sfc').write_bytes(data)
         subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, check=True, stdout=subprocess.DEVNULL)
         common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
         units = [str(p.relative_to(src)) for p in sorted((src / 'src').glob('*.c')) if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')]
@@ -87,6 +93,16 @@ def main():
         with ThreadPoolExecutor(max_workers=min(args.jobs, 4)) as pool:
             for line in pool.map(run_week, range(1, 5)):
                 print(line, flush=True)
+        route = t / 'buried_treasure_route.c'
+        original = (t / 'gate-tests' / 'original_overworld_loading_reconcile_probe.c') if args.manifest else here / 'original_overworld_loading_reconcile_probe.c'
+        route.write_text(buried_treasure_route_source(original.read_text()))
+        route_exe = t / 'buried_treasure_route'
+        subprocess.run(common + ['-I'+str(here), str(route)] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(route_exe)], cwd=src, check=True)
+        r = subprocess.run([str(route_exe), str(t/'original1.bs'), str(src/'zelda3_assets.dat'), '1', str(t/'supplement1.sfc'), 'extended-exploration'], capture_output=True, text=True, timeout=480)
+        (out/'route.stdout').write_text(r.stdout)
+        (out/'route.stderr').write_text(r.stderr)
+        r.check_returncode()
+        print(validate_buried_treasure_route(r.stdout, r.stderr), flush=True)
 
 
 if __name__ == '__main__':

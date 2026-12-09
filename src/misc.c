@@ -382,8 +382,9 @@ void Module_MainRouting() {  // 8080b5
     Module09_Overworld();
     return;
   }
-  // Shared dialogue module, with unsupported text commands guarded by its consumer.
-  if (ZeldaAstOriginalCampaign() && module == 14 && (submodule_index == 1 || submodule_index == 2) && player_is_indoors) {
+  // Shared dialogue module works outdoors as well as indoors. The existing
+  // inventory path remains indoor-only until outdoor menu handling is verified.
+  if (ZeldaAstOriginalCampaign() && module == 14 && (submodule_index == 2 || (submodule_index == 1 && player_is_indoors))) {
     Module0E_Interface();
     return;
   }
