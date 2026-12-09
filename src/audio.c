@@ -415,6 +415,11 @@ void ZeldaPushApuState() {
   ZeldaApuUnlock();
 }
 
+// Caller holds the audio lock. Used by the desktop before a destructive bank upload.
+bool ZeldaApuHasPendingFrames(void) {
+  return g_apu_write_count != 0;
+}
+
 static void ZeldaPopApuState() {
   if (g_apu_write_count != 0)
     memcpy(g_zenv.player->input_ports, &g_apu_write_ents[(g_apu_write_ent_pos - g_apu_write_count--) & 0xf], 4);

@@ -247,6 +247,9 @@
     <ClCompile Include="src\ast_host.c">
       <Filter>Zelda</Filter>
     </ClCompile>
+    <ClCompile Include="src\ast_soundlink.c">
+      <Filter>Zelda</Filter>
+    </ClCompile>
     <ClCompile Include="src\ast_rom.c">
       <Filter>Zelda</Filter>
     </ClCompile>
@@ -466,6 +469,9 @@
       <Filter>Zelda</Filter>
     </ClInclude>
     <ClInclude Include="src\ast_host.h">
+      <Filter>Zelda</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ast_soundlink.h">
       <Filter>Zelda</Filter>
     </ClInclude>
     <ClInclude Include="src\ast_rom.h">

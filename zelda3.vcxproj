@@ -441,6 +441,7 @@
     <ClCompile Include="src\zelda_cpu_infra.c" />
     <ClCompile Include="src\ast_boot.c" />
     <ClCompile Include="src\ast_host.c" />
+    <ClCompile Include="src\ast_soundlink.c" />
     <ClCompile Include="src\ast_rom.c" />
     <ClCompile Include="src\ast_save.c" />
     <ClCompile Include="src\ast_broadcast.c" />
@@ -750,6 +751,7 @@
     <ClInclude Include="src\zelda_cpu_infra.h" />
     <ClInclude Include="src\ast_boot.h" />
     <ClInclude Include="src\ast_host.h" />
+    <ClInclude Include="src\ast_soundlink.h" />
     <ClInclude Include="src\ast_rom.h" />
     <ClInclude Include="src\ast_save.h" />
     <ClInclude Include="src\ast_broadcast.h" />
