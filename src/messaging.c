@@ -604,7 +604,115 @@ draw:
   GameOverText_Draw();
 }
 
+// The original game reuses the iris, faint and fade animation, but
+// replaces the save menu with an automatic cartridge-save/reload path.
+static uint8 ast_recovery_health[21];
+static bool ast_recovery_ready;
+
+static void AstDeathPrepareReload(void) {
+  unsigned palace = BYTE(cur_palace_index_x2);
+  if (!ast_recovery_ready || g_ram[0xf36e] > 160 ||
+      (palace != 0xff && (palace > 26 || (palace & 1))))
+    Die("Invalid original AST death recovery state");
+  unsigned episode = WORD(g_ram[0x2b2]);
+  if (episode > 6 || (episode & 1)) Die("Invalid original AST death episode");
+  music_control = 0xf1;
+  if (player_is_indoors) Dungeon_FlagRoomData_Quadrants();
+  if (link_item_moon_pearl) ForceNonbunnyStatus();
+  g_ram[0xf3cc] = 0;
+  ForceNonbunnyStatus();
+  // Original $8C:91EA, not ALTTP's room-number speed setting.
+  link_is_in_deep_water = link_speed_setting = link_on_conveyor_belt = byte_7E0322 = 0;
+  flag_is_link_immobilized = palette_swap_flag = player_unk1 = link_give_damage = 0;
+  link_actual_vel_y = link_actual_vel_x = link_actual_vel_z = BYTE(link_z_coord) = 0;
+  draw_water_ripples_or_grass = byte_7E0316 = countdown_for_blink = 0;
+  link_player_handler_state = link_visibility_status = 0;
+  Ancilla_TerminateSelectInteractives(0);
+  Link_AstResetSceneProperties();
+  g_ram[0x112] = 0;
+  if (g_ram[0xf3ce] == 6 || g_ram[0xf3ce] == 10 || g_ram[0xf3ce] == 13) g_ram[0xf3ce] = 0;
+  death_var4 = g_ram[0xf36f] = ast_recovery_health[g_ram[0xf36e] >> 3];
+  if (palace != 0xff) g_ram[0xf37e + palace/2] = g_ram[0xf371];
+  Sprite_ResetAll();
+  WORD(g_ram[0xf3e5 + episode])++;
+  death_var5++;
+  if (player_is_indoors) {
+    if (palace != 0xff) death_var4 = 0;
+    else player_is_indoors = 0;
+  }
+  ZeldaAstCommitWorkingSave();
+  ZeldaSetMainModule(5);
+  submodule_index = subsubmodule_index = 0;
+}
+
+static void AstDeathRun(void) {
+  switch (submodule_index) {
+  case 0: submodule_index++; // fall through
+  case 1:
+    sound_effect_ambient_last_death = sound_effect_ambient_last;
+    music_control = 0xf1;
+    sound_effect_ambient = overworld_map_state = 5;
+    link_on_conveyor_belt = byte_7E0322 = link_cape_mode = 0;
+    mapbak_bg1_x_offset = palette_filter_countdown;
+    mapbak_bg1_y_offset = darkening_or_lightening_screen;
+    memcpy(mapbak_palette, aux_palette_buffer, 256);
+    memset(aux_palette_buffer + 32, 0, 192);
+    palette_filter_countdown = darkening_or_lightening_screen = 0;
+    bg1_x_offset = bg1_y_offset = 0;
+    mapbak_CGWSEL = WORD(CGWSEL_copy);
+    some_menu_ctr = 32;
+    hud_floor_changed_timer = 0;
+    Hud_FloorIndicator();
+    flag_update_hud_in_nmi++;
+    submodule_index++;
+    break;
+  case 2:
+    if (!--some_menu_ctr) {
+      IrisSpotlight_close();
+      WOBJSEL_copy = 0x30;
+      W34SEL_copy = 0;
+      submodule_index++;
+    }
+    break;
+  case 3:
+    GameOver_IrisWipe();
+    break;
+  case 4:
+    Death_PlayerSwoon();
+    break;
+  case 5:
+    if (some_menu_ctr) { some_menu_ctr--; break; }
+    PaletteFilter_RestoreBGSubstractiveStrict();
+    main_palette_buffer[0] = main_palette_buffer[32];
+    if (BYTE(darkening_or_lightening_screen) == 0xff) {
+      mosaic_level = mosaic_inc_or_dec = 0;
+      MOSAIC_copy = 3;
+      for (unsigned i=0; i<4; i++) if (link_bottle_info[i] == 6)
+        Die("Unsupported original AST bottled fairy revival");
+      index_of_changable_dungeon_objs[0] = index_of_changable_dungeon_objs[1] = 0;
+      submodule_index++;
+    }
+    break;
+  case 6:
+    palette_sp6r_indoors = 5;
+    HIBYTE(overworld_palette_aux_or_main) = 2;
+    Palette_Load_SpriteEnvironment_Dungeon();
+    Palette_Load_SpriteMain();
+    flag_update_cgram_in_nmi++;
+    submodule_index++;
+    Death_PlayerSwoon();
+    break;
+  case 7:
+    AstDeathPrepareReload();
+    break;
+  default:
+    Die("Unsupported original AST death submodule");
+  }
+  if (submodule_index != 7) LinkOam_Main();
+}
+
 void Module12_GameOver() {  // 89f290
+  if (ZeldaAstOriginalCampaign()) { AstDeathRun(); return; }
   kModule_Death[submodule_index]();
   if (submodule_index != 9)
     LinkOam_Main();
@@ -2137,7 +2245,14 @@ static struct {
 
 bool ZeldaConfigureAstDialogue(const uint8 *rom, size_t size) {
   ast_dialogue.ready = false;
+  ast_recovery_ready = false;
   if (!rom || size != 0x100000) return false;
+  const uint8 *death = rom + 9 * 0x8000;
+  // $89:D261 LDA long,X reads the health-after-death table.
+  if (death[0x5261] != 0xbf || death[0x5264] != 0x89) return false;
+  unsigned recovery = WORD(death[0x5262]);
+  if (recovery < 0x8000 || recovery > 0x10000 - sizeof(ast_recovery_health)) return false;
+  memcpy(ast_recovery_health, death + recovery - 0x8000, sizeof(ast_recovery_health));
   const uint8 *bank = rom + 0xe0000;
   static const uint8 lengths[] = {1,1,1,1,1,1,1,2,2,2,1};
   if (memcmp(bank + 0x4073, lengths, sizeof(lengths))) return false;
@@ -2168,7 +2283,7 @@ bool ZeldaConfigureAstDialogue(const uint8 *rom, size_t size) {
     if (ast_dialogue.choice_message[i] >= 365) return false;
   }
   memcpy(ast_dialogue.stream, bank, sizeof(ast_dialogue.stream));
-  ast_dialogue.ready = true;
+  ast_dialogue.ready = ast_recovery_ready = true;
   return true;
 }
 
@@ -3234,9 +3349,14 @@ void Death_PrepFaint() {  // 8ffa6f
   link_var30d = 0;
   some_animation_timer_steps = 0;
   some_animation_timer = 5;
-  link_hearts_filler = 0;
-  link_health_current = 0;
-  Link_ResetProperties_C();
+  if (ZeldaAstOriginalCampaign()) {
+    g_ram[0xf374] = g_ram[0xf36f] = 0;
+    Link_AstResetEndingProperties();
+  } else {
+    link_hearts_filler = 0;
+    link_health_current = 0;
+    Link_ResetProperties_C();
+  }
   player_on_somaria_platform = 0;
   draw_water_ripples_or_grass = 0;
   link_is_bunny_mirror = 0;
