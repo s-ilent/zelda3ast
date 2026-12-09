@@ -771,6 +771,7 @@ void DecodeAnimatedSpriteTile_variable(uint8 a) {  // 80d4ed
     if (a >= countof(kDecodeAnimatedSpriteTile_Tab)) Die("Invalid original AST receipt graphic");
     AstDecompressTileset(&g_ram[0x14600], true, y);
     AstDecompressTileset(&g_ram[0x14000], true, 0x5a);
+    AstTilesetStreamScratch(true, 0x5a);
   } else {
     Decomp_spr(&g_ram[0x14600], y);
     Decomp_spr(&g_ram[0x14000], 0x5a);

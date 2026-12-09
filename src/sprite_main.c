@@ -980,7 +980,8 @@ void GiantMoldorm_DrawSegment_AB(int k, int lookback) {
   cur_sprite_y = moldorm_y_lo[j] | moldorm_y_hi[j] << 8;
   oam_cur_ptr += 0x10;
   oam_ext_cur_ptr += 4;
-  Sprite_DrawMultiple(k, &kGiantMoldorm_SegA_Dmd[(sprite_subtype2[k] >> 1 & 1) * 4], 4, NULL);
+  const DrawMultipleData *tiles = ZeldaAstOriginalCampaign() ? Sprite_AstMoldormTiles(false) : kGiantMoldorm_SegA_Dmd;
+  Sprite_DrawMultiple(k, &tiles[(sprite_subtype2[k] >> 1 & 1) * 4], 4, NULL);
 }
 
 void GiantMoldorm_DrawSegment_C_OrTail(int k, int lookback) {
@@ -8861,6 +8862,12 @@ void SpriteActive_Main(int k) {  // 869271
     Sprite_E4_SmallKey(k);
     return;
   }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 9) {
+    if (sprite_D[k] >= 16 || sprite_ai_state[k] > 3)
+      Die("Invalid original AST Moldorm direction or state");
+    Sprite_09_GiantMoldorm(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x53) {
     if (sprite_graphics[k] >= 6 || sprite_G[k] >= 4 || (sprite_state[k] != 6 && sprite_state[k] != 9))
       Die("Invalid original AST Armos Knight state");
@@ -8968,7 +8975,8 @@ void Sprite_09_GiantMoldorm(int k) {  // 869469
   }
 
   Sprite_CheckDamageFromLink(k);
-  bool low_health = (sprite_health[k] < 3);
+  bool original = ZeldaAstOriginalCampaign();
+  bool low_health = !original && (sprite_health[k] < 3);
   sprite_subtype2[k] += low_health ? 2 : 1;
   if (!(frame_counter & (low_health ? 3 : 7)))
     SpriteSfx_QueueSfx3WithPan(k, 0x31);
@@ -8988,7 +8996,7 @@ void Sprite_09_GiantMoldorm(int k) {  // 869469
     link_incapacitated_timer = 24;
     sprite_delay_aux1[k] = 48;
     // For some reason they forgot to or in the sfx.
-    sound_effect_2 = Sprite_CalculateSfxPan(k) | (enhanced_features0 & kFeatures0_MiscBugFixes ? 0x32 : 0);
+    sound_effect_2 = Sprite_CalculateSfxPan(k) | ((original || (enhanced_features0 & kFeatures0_MiscBugFixes)) ? 0x32 : 0);
   }
 
   int j = sprite_D[k] + low_health * 16;
@@ -9006,13 +9014,17 @@ void Sprite_09_GiantMoldorm(int k) {  // 869469
       if (++sprite_G[k] == 3)
         sprite_G[k] = 0, j = 2;
       sprite_ai_state[k] = j;
-      sprite_head_dir[k] = (GetRandomNumber() & 2) - 1;
-      sprite_delay_main[k] = (GetRandomNumber() & 31) + 32;
+      bool carry = j == 2;
+      sprite_head_dir[k] = ((original ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 2) - 1;
+      unsigned delay = (original ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 31;
+      sprite_delay_main[k] = delay + 32 + (original && carry);
     }
     break;
   case 1:  // spinning meander
     if (!sprite_delay_main[k]) {
-      sprite_delay_main[k] = (GetRandomNumber() & 15) + 8;
+      bool carry = false;
+      unsigned delay = (original ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 15;
+      sprite_delay_main[k] = delay + 8 + (original && carry);
       sprite_ai_state[k] = 0;
     } else if (!(sprite_delay_main[k] & 3)) {
       sprite_D[k] = (sprite_D[k] + sprite_head_dir[k]) & 0xf;
@@ -9027,6 +9039,7 @@ void Sprite_09_GiantMoldorm(int k) {  // 869469
         sprite_delay_main[k] = 48;
       } else {
         sprite_D[k] += sign8(dir) ? -1 : 1;
+        if (original) sprite_D[k] &= 15;
       }
     }
     break;
@@ -18728,7 +18741,8 @@ void SpriteDraw_Moldorm_Head(int k) {  // 9dd993
     { 6,  6, 0x40a0, 2},
   };
   int t = (sprite_subtype2[k] >> 1 & 1) + (sprite_delay_aux1[k] & 2);
-  Sprite_DrawMultiple(k, &kGiantMoldorm_Head_Dmd[t * 4], 4, NULL);
+  const DrawMultipleData *tiles = ZeldaAstOriginalCampaign() ? Sprite_AstMoldormTiles(true) : kGiantMoldorm_Head_Dmd;
+  Sprite_DrawMultiple(k, &tiles[t * 4], 4, NULL);
 }
 
 void SpriteDraw_Moldorm_SegmentC(int k) {  // 9dda5f
@@ -18776,7 +18790,7 @@ void SpriteDraw_Moldorm_Eyeballs(int k, PrepOamCoordsRet *info) {  // 9ddb9e
   for (int i = 1; i >= 0; i--, oam++, r6 += 2) {
     uint16 x = info->x + kGiantMoldorm_Eye_X[r6 & 0xf];
     uint16 y = info->y + kGiantMoldorm_Eye_Y[r6 & 0xf];
-    SetOamHelper0(oam, x, y, kGiantMoldorm_Eye_Char[(r6 + r7) & 0xf], info->flags | kGiantMoldorm_Eye_Flags[(r6 + r7) & 0xf], 2);
+    SetOamHelper0(oam, x, y, (ZeldaAstOriginalCampaign() ? Sprite_AstMoldormEyeChars() : kGiantMoldorm_Eye_Char)[(r6 + r7) & 0xf], info->flags | kGiantMoldorm_Eye_Flags[(r6 + r7) & 0xf], 2);
   }
 }
 
