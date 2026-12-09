@@ -2860,6 +2860,20 @@ bool ZeldaAstEndingSceneLoadGraphics(const AstEndingTables *tables, const AstEnd
 
 // Original loader continuations, not replacements for the overlay/map calls.
 // Invoke only after $82:AD83 or $82:E1B9 respectively has actually returned.
+bool ZeldaAstEndingSceneLoadOverlay(void) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17 || subsubmodule_index != 1) return false;
+  Overworld_LoadOverlays2();
+  return ZeldaAstEndingSceneFinishMapStage();
+}
+
+bool ZeldaAstEndingSceneLoadMap(void) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17 || subsubmodule_index != 2) return false;
+  Overworld_LoadAndBuildScreen();
+  // The common original caller increments $11 once; the ending tail
+  // increments it twice more and clears the scene substage.
+  return ZeldaAstEndingSceneFinishMapStage();
+}
+
 bool ZeldaAstEndingSceneFinishMapStage(void) {
   if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17) return false;
   if (subsubmodule_index == 1) {
@@ -2996,4 +3010,34 @@ bool ZeldaAstEndingRunLocalFrame(const AstEndingTables *tables, const AstEndingP
     ok = AstBroadcast_EndingTransitionStep(); break;
   }
   return ok && ZeldaAstEndingRunPostamble();
+}
+
+// Original $9C:CBCE invokes the shared loader once per logical frame,
+// saves/restores the ending submodule, and constructs actors only after
+// the map stage clears $B0. NMI upload remains a separate consumer.
+bool ZeldaAstEndingRunFrame(const AstEndingTables *tables, const AstEndingSceneMessages *messages,
+                            const AstEndingPoseTables *poses, const AstBroadcastIo *io) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17 || !Sprite_IsAstConfigured()) return false;
+  switch (submodule_index) {
+  case 4: case 0xc: case 0x14: case 0x1c: case 0x26: case 0x30: case 0x38: case 0x40: {
+    uint8 saved = submodule_index;
+    bool ok;
+    switch (subsubmodule_index) {
+    case 0: ok = ZeldaAstEndingSceneLoadGraphics(tables, messages); break;
+    case 1: ok = ZeldaAstEndingSceneLoadOverlay(); break;
+    case 2: ok = ZeldaAstEndingSceneLoadMap(); break;
+    default: return false;
+    }
+    return ok && AstBroadcast_EndingSceneAfterLoad(tables, saved) && ZeldaAstEndingRunPostamble();
+  }
+  default: return ZeldaAstEndingRunLocalFrame(tables, poses, io);
+  }
+}
+
+AstEndingFrameResult ZeldaAstEndingAdvance(const AstEndingTables *tables, const AstEndingSceneMessages *messages,
+                                           const AstEndingPoseTables *poses, const AstBroadcastIo *io) {
+  if (!ZeldaAstOriginalCampaign() || main_module_index != 0x17) return kAstEndingFrameUnsupported;
+  if (submodule_index == 0x24)
+    return ZeldaAstPrepareEpisodeExit(io) ? kAstEndingFrameComplete : kAstEndingFrameUnsupported;
+  return ZeldaAstEndingRunFrame(tables, messages, poses, io) ? kAstEndingFrameAdvanced : kAstEndingFrameUnsupported;
 }

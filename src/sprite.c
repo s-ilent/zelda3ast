@@ -1905,6 +1905,9 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   // The off-screen path still publishes Y using the incoming DP $04 word.
   R2 = y - ((ZeldaAstOriginalCampaign() && (uint16)(x + 0x40) >= 0x170) ? WORD(g_ram[4]) : sprite_z[k]);
   ret->flags = sprite_oam_flags[k] ^ sprite_obj_prio[k];
+  // $86:D5A2 publishes flags as the high byte of the coordinate scratch.
+  // A following off-screen sprite reads this word before loading its Z.
+  if (ZeldaAstOriginalCampaign()) WORD(g_ram[4]) = (uint16)ret->flags << 8;
   ret->r4 = 0;
   int xt = (enhanced_features0 & kFeatures0_ExtendScreen64) ? 0x40 : 0;
 

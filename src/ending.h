@@ -105,6 +105,8 @@ bool ZeldaAstExtractEndingSceneMessages(const uint8 *rom, size_t size, AstEnding
 bool ZeldaAstEndingSceneFinishGraphics(const AstEndingSceneMessages *messages);
 bool ZeldaAstEndingSceneLoadGraphics(const struct AstEndingTables *tables, const AstEndingSceneMessages *messages);
 bool ZeldaAstEndingSceneFinishMapStage(void);
+bool ZeldaAstEndingSceneLoadOverlay(void);
+bool ZeldaAstEndingSceneLoadMap(void);
 
 // Original final-week pose table, extracted from $9D:EF9C operands.
 typedef struct AstEndingPoseTables {
@@ -123,3 +125,12 @@ bool ZeldaAstEndingRunPostamble(void);
 // Complete original wrapper for supported transition, timed and pose bodies.
 // No scene loader, terminal handoff or NMI; caller stops on failure.
 bool ZeldaAstEndingRunLocalFrame(const struct AstEndingTables *tables, const AstEndingPoseTables *poses, const struct AstBroadcastIo *io);
+bool ZeldaAstEndingRunFrame(const struct AstEndingTables *tables, const AstEndingSceneMessages *messages,
+                            const AstEndingPoseTables *poses, const struct AstBroadcastIo *io);
+// Completion is a terminal result, not a normal frame: the caller must stop
+// frame/NMI dispatch and persist the SRAM before returning to the host.
+typedef enum AstEndingFrameResult {
+  kAstEndingFrameUnsupported, kAstEndingFrameAdvanced, kAstEndingFrameComplete,
+} AstEndingFrameResult;
+AstEndingFrameResult ZeldaAstEndingAdvance(const struct AstEndingTables *tables, const AstEndingSceneMessages *messages,
+                                           const AstEndingPoseTables *poses, const struct AstBroadcastIo *io);
