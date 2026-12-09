@@ -45,8 +45,8 @@ int main(int argc, char **argv) {
   uint8 ref_ram[0x20000]; Snes *sn = snes_init(ref_ram);
   cart_load(sn->cart, 1, rom, rs, 0x4000);
   if(argc==5){
-    // Guard on successful activation, not on owning/selecting the potion.
-    unsigned kind=atoi(argv[4]);assert(kind==6||kind==7||kind==8||kind==9);
+    // Unsupported creature release still fails closed.
+    unsigned kind=atoi(argv[4]);assert(kind==6||kind==7||kind==8);
     memset(g_ram,0,0x20000);hud_cur_item=15;g_ram[0xf34e]=1;
     link_bottle_info[0]=kind;g_ram[0xf36e]=80;g_ram[0xf36f]=24;
     main_module_index=3;player_is_indoors=1;
@@ -82,16 +82,14 @@ int main(int argc, char **argv) {
     button_mask_b_y=flags&4?0x40:0;
     link_is_bunny_mirror=(flags>>3)&1;
     Hud_UpdateEquippedItem(); assert(current_item_y==11);
-    // Successful content-9 activation has an unported effect; ordinary
-    // no-input and refused uses are still compared, not masked.
-    if(contents[kind]==9 && (flags&7)==1 && !(health==2 && magic==2 && timer)) {guarded++;continue;}
     memcpy(ref_ram,g_ram,sizeof(ref_ram));
     steps_total+=CompareCall(sn,ref_ram,0x87,0x9d25-(week>=3?5:0),false,Link_HandleYItem);
     cases++;
     refused+=sound_effect_1!=0;
     if(main_module_index==10){
       assert(link_bottle_info[slot-1]==2 && saved_module_for_menu==(indoors?3:5));
-      drinks++;assert(contents[kind]!=9);
+      drinks++;
+      if(contents[kind]==9) assert(WORD(g_ram[0x2b6])==36000);
       // Every successful activation is covered above; complete one chain
       // per slot/content/health/magic/timer/environment (normal Y press).
       if(flags==1){

@@ -56,7 +56,8 @@ int main(int argc, char **argv) {
   assert(argc==6 || argc==7);
   bool potion = !strncmp(argv[5], "potion-", 7);
   unsigned potion_kind = potion ? atoi(argv[5]+7) : 0;
-  assert(!potion || potion_kind==3 || potion_kind==4 || potion_kind==5);
+  assert(!potion || potion_kind==3 || potion_kind==4 || potion_kind==5 || potion_kind==9);
+  bool power_expiry = !strcmp(argv[5], "power-expiry");
   bool acquisition = !strcmp(argv[5], "acquisition");
   progression = acquisition || !strcmp(argv[5], "progression");
   moving_attack = !strcmp(argv[5], "moving-attack");
@@ -68,7 +69,7 @@ int main(int argc, char **argv) {
   bool contact = patrol || !strcmp(argv[5], "contact");
   bool no_source = !strcmp(argv[5], "no-source");
   unsigned expected_drop_mask = 0, expected_score = 0;
-  if (potion || progression || !strcmp(argv[5], "sword")) {
+  if (potion || power_expiry || progression || !strcmp(argv[5], "sword")) {
     samples[0] = samples[1] = 255; expected_drop_mask = 3; expected_score = 6;
   } else if (!strcmp(argv[5], "right-only")) {
     samples[0] = 0; samples[1] = 1; expected_drop_mask = 2; expected_score = 5;
@@ -131,6 +132,7 @@ int main(int argc, char **argv) {
     g_ram[0xf360]=ref_ram[0xf360]=0x35;g_ram[0xf361]=ref_ram[0xf361]=0x42;g_ram[0xf362]=ref_ram[0xf362]=0;
     g_ram[0xf363]=ref_ram[0xf363]=0x35;g_ram[0xf364]=ref_ram[0xf364]=0x42;g_ram[0xf365]=ref_ram[0xf365]=0;
     g_ram[0x202]=ref_ram[0x202]=f;g_ram[0x203]=ref_ram[0x203]=0;
+    if(power_expiry) WORD(g_ram[0x2b6])=WORD(ref_ram[0x2b6])=512;
     if(potion){
       // Warm-save bottle ownership only; all subsequent use is controller driven.
       g_ram[0xf34e]=ref_ram[0xf34e]=1;
@@ -187,7 +189,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=potion ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
+    unsigned last_frame=potion || power_expiry ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -200,6 +202,8 @@ int main(int argc, char **argv) {
     unsigned arrived_frame=0, return_started=0, returned_frame=0;
     unsigned chest_frame=0, message_frame=0, dismiss_frame=0, finish_frame=0, sword_frame=0, walk_frame=0;
     unsigned chest_score=0, potion_frame=0, potion_return=0, potion_walk=0;
+    unsigned expired=0, spark_first=0, spark_last=0;
+    if(power_expiry) assert(WORD(g_ram[0x2b6])>0);
     uint8 initial_keys=g_ram[0xf371];
     uint8 initial_health=g_ram[0xf36f];
     uint16 initial_damage=WORD(g_ram[0xf3ed]);
@@ -225,6 +229,7 @@ int main(int argc, char **argv) {
         frame<1737 ? 0x80 : frame<1951 ? 0x10 : frame==1951 || frame==1986 ? 0x100 :
         frame<2020 ? 0 : frame<2038 ? 0x10 : frame<2049 ? 0x40 : frame<2600 ? 0x10 : 0x20;
     }
+    if (power_expiry && frame>655) input=0;
     if (potion && frame>655)
       input=frame==660 ? 2 : frame>=820 && frame<835 ? 0x20 : 0;
     if (acquisition && frame>=2486) {
@@ -330,6 +335,11 @@ int main(int argc, char **argv) {
       if(potion_frame && !potion_return && main_module_index==3)potion_return=frame;
       if(potion_return && !potion_walk && link_y_coord!=prev_y)potion_walk=frame;
     }
+    if(power_expiry){
+      if(!expired && !WORD(g_ram[0x2b6]))expired=frame;
+      for(int k=0;k<5;k++)if(ancilla_type[k]==0x44){if(!spark_first)spark_first=frame;spark_last=frame;}
+      if(expired && frame>expired+20)assert(spark_last<frame);
+    }
     assert(native_samples==reference_samples);
     scroll |= submodule_index==1;
     shutter |= submodule_index==5;
@@ -360,7 +370,12 @@ int main(int argc, char **argv) {
       assert(main_module_index==3 && !submodule_index && link_bottle_info[0]==2);
       assert(potion_kind==4 ? g_ram[0xf36f]==initial_health : g_ram[0xf36f]==g_ram[0xf36e]);
       assert(potion_kind==3 ? g_ram[0xf370]==32 : g_ram[0xf370]==128);
-      assert(!WORD(g_ram[0x2b6]));
+      assert(potion_kind==9 ? WORD(g_ram[0x2b6])==35811 : !WORD(g_ram[0x2b6]));
+      assert(hit_mask==3 && dead_mask==3 && collected_mask==3);
+      assert(ScoreGoal()==initial_score+6 && DisplayedScore()==ScoreGoal());
+    } else if (power_expiry) {
+      fprintf(stderr,"POWER_EXPIRY,%u,%u,%u\n",spark_first,expired,spark_last);
+      assert(spark_first && expired && spark_first<expired && spark_last<=expired+20 && !WORD(g_ram[0x2b6]));
       assert(hit_mask==3 && dead_mask==3 && collected_mask==3);
       assert(ScoreGoal()==initial_score+6 && DisplayedScore()==ScoreGoal());
     } else if (acquisition) {

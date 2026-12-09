@@ -56,7 +56,7 @@ static int Usage(void) {
         "Experimental desktop opening: replace --boot-check with\n"
         "  --opening-preview and use --modem offline.\n"
         "Optional preview only: --save-out FILE (explicit SRAM output).\n"
-        "Optional read-only offline: --broadcast-packets FILE (synthetic/reconstruction replay).\n"
+        "Optional offline: --broadcast-packets FILE (synthetic/reconstruction replay).\n"
         "Optional desktop programme: --broadcast-audio FILE --broadcast-kind japanese-recording|english-recreation\n"
         "  (--broadcast-offset-ms SIGNED_MS | --broadcast-map FILE).\n"
         "Paths are relative to the invocation directory. Boot checks never write saves.\n", stderr);
@@ -124,7 +124,7 @@ static int Prepare(int argc, char **argv, bool *opening_preview, bool desktop) {
   unsigned w, id, av;
   bool offline = modem && !strcmp(modem, "offline");
   if (!campaign || strcmp(campaign, "ast") || check == preview || !rom || !supplement || !assets ||
-      (preview && (!opening_preview || !offline)) || (save_out && !preview) || (broadcast && (!offline || save_out)) || fresh == (sram != NULL) ||
+      (preview && (!opening_preview || !offline)) || (save_out && !preview) || (broadcast && !offline) || fresh == (sram != NULL) ||
       !modem || (!offline && strcmp(modem, "idle") && strcmp(modem, "unavailable")) ||
       !ParseDigit(episode, 1, 4, &w) || !ParseDigit(identity, 1, 7, &id) || !ParseDigit(avatar, 0, 1, &av))
     return Usage();
@@ -185,6 +185,7 @@ static int Prepare(int argc, char **argv, bool *opening_preview, bool desktop) {
     STEP(ZeldaAstBootAttachBroadcastReplay(&broadcast_replay), kAstBootNeedsBsxDetection);
     printf("AST broadcast source: %s replay, %zu packet arrivals.\n",
            broadcast_replay.kind == kAstBroadcastSynthetic ? "synthetic" : "reconstruction", broadcast_replay.count);
+    if (save_out) puts("AST replay: explicit SRAM output selected; replay provenance is not stored in cartridge SRAM.");
   }
   STEP(ZeldaAstContinueOriginalBoot(offline ? kAstBootModemOffline :
        !strcmp(modem, "idle") ? kAstBootModemIdle : kAstBootModemUnavailable), kAstBootNeedsFirstNmi);

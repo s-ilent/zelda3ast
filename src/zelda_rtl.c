@@ -1,5 +1,6 @@
 #include "zelda_rtl.h"
 #include "ast_broadcast.h"
+#include "ending.h"
 #include "ast_restored_title.h"
 #include "messaging.h"
 #include "dungeon.h"
@@ -275,6 +276,10 @@ static struct {
   AstEventTables event_tables;
   AstScoreTables score_tables;
   AstEndingExitProgram ending_exit;
+  AstEndingTables ending_tables;
+  AstEndingSceneMessages ending_messages;
+  AstEndingPoseTables ending_poses;
+  bool episode_completed;
   uint16 glyph_index[513];
   uint8 save_defaults[62], save_defaults_debug[62];
   uint16 start_identity_masks[7], start_signature, start_thresholds[4][2];
@@ -351,6 +356,7 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   static const uint32 roots[] = {0x8cd63a, 0x8ce4de, 0x8ce7f4, 0x8cee75};
   ast_campaign.configured = false;
   ast_campaign.start_ready = false;
+  ast_campaign.episode_completed = false;
   ast_campaign.logo_steps = ast_campaign.title_steps = ast_campaign.title_page = ast_campaign.save_fade_steps = 0;
   ast_campaign.title_state = (AstRestoredTitlePage){0};
   if (!rom || (size != 0x400000 && size != 0x100000) || week < 1 || week > 4) return false;
@@ -359,6 +365,9 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
                    !AstRental_Configure(rom, size, week) ||
                    !AstBroadcast_ExtractScoreTables(rom, size, &ast_campaign.score_tables) ||
                    !AstBroadcast_ExtractEndingExit(rom, size, &ast_campaign.ending_exit) ||
+                   !AstBroadcast_ExtractEndingTables(rom, size, &ast_campaign.ending_tables) ||
+                   !ZeldaAstExtractEndingSceneMessages(rom, size, &ast_campaign.ending_messages) ||
+                   !ZeldaAstExtractEndingPoseTables(rom, size, &ast_campaign.ending_poses) ||
                    !LinkOam_ConfigureAst(rom, size) ||
                    !ZeldaConfigureAstEntranceTriggers(rom, size))) return false;
   const uint8 *p = rom + AstCampaignRomOffset(roots[week - 1]);
@@ -885,6 +894,10 @@ static void AstCampaignPreFrame(void) {
   unsigned h = g_ram[0x1fff9], m = g_ram[0x1ffff];
   unsigned bcd = (m / 10) * 16 + m % 10;
   if (!ast_campaign.configured) abort();
+  AstBroadcastIo receiver;
+  if (ast_broadcast_replay) receiver = AstBroadcastReplay_Io(ast_broadcast_replay);
+  AstEventContext event = {&ast_campaign.event_tables, g_zenv.sram, g_zenv.sram_size,
+                           ast_broadcast_replay ? &receiver : NULL};
   AstCampaignSet(0x4cb, h / 10 * 2);
   AstCampaignSet(0x4cd, h % 10 * 2);
   AstCampaignSet(0x4cf, m / 10 * 2);
@@ -899,7 +912,7 @@ static void AstCampaignPreFrame(void) {
     AstCampaignSet(0x4d9, ast_campaign.delays[e / 2][m]);
     if (ast_campaign.original) {
       if (!AstBroadcast_ActivateEvents(g_ram, mask, ast_campaign.delays[e / 2][m],
-                                       AstBroadcast_NativeEvent, &ast_campaign.event_tables)) abort();
+                                       AstBroadcast_NativeEvent, &event)) abort();
     } else {
       // Keep the previously bounded restoration path unchanged.
       for (int slot = 30; slot >= 0; slot -= 2, mask >>= 1) {
@@ -916,7 +929,7 @@ static void AstCampaignPreFrame(void) {
     sound_effect_1 = 6;
   }
   if (ast_campaign.original) {
-    if (!AstBroadcast_UpdateEvents(g_ram, AstBroadcast_NativeEvent, &ast_campaign.event_tables)) abort();
+    if (!AstBroadcast_UpdateEvents(g_ram, AstBroadcast_NativeEvent, &event)) abort();
   } else {
     for (unsigned slot = 0; slot < 32; slot += 2)
       if (AstCampaignGet(0x1e40 + slot)) abort();
@@ -962,6 +975,23 @@ void ZeldaAstClockTick(void) {
     abort(); // restoration timed overlay hook, not yet implemented
 }
 
+bool ZeldaAstEpisodeCompleted(void) {
+  return ZeldaAstOriginalCampaign() && ast_campaign.episode_completed;
+}
+
+// The terminal program disables hardware before committing SRAM. Native
+// NMI dispatch stops via the completion latch; there is no BS-X BIOS call.
+static void AstEndingShutdownWrite(void *context, uint16_t address, uint8_t value) {
+  (void)context;
+  switch (address) {
+  case NMITIMEN: assert(value == 0); break;
+  case INIDISP: zelda_ppu_write(address, value); break;
+  case HDMAEN: dma_startDma(g_zenv.dma, value, true); break;
+  case MDMAEN: dma_startDma(g_zenv.dma, value, false); break;
+  default: abort();
+  }
+}
+
 static void ZeldaPrepareGameLoop() {
   if (g_zenv.ast_mode) AstCampaignPreFrame();
   frame_counter++;
@@ -976,7 +1006,23 @@ static void ZeldaFinishGameLoop(void) {
 
 static void ZeldaRunGameLoop() {
   ZeldaPrepareGameLoop();
-  Module_MainRouting();
+  if (ZeldaAstOriginalCampaign() && main_module_index == 0x17) {
+    // This is the original wire module, not ALTTP's canonical ending.
+    const AstBroadcastIo shutdown = {NULL, NULL, AstEndingShutdownWrite};
+    AstBroadcastIo receiver;
+    if (ast_broadcast_replay) receiver = AstBroadcastReplay_Io(ast_broadcast_replay);
+    const AstBroadcastIo *io = submodule_index == 0x24 ? &shutdown :
+                               ast_broadcast_replay ? &receiver : NULL;
+    AstEndingFrameResult result = ZeldaAstEndingAdvance(&ast_campaign.ending_tables,
+        &ast_campaign.ending_messages, &ast_campaign.ending_poses, io);
+    if (result == kAstEndingFrameUnsupported) abort();
+    if (result == kAstEndingFrameComplete) {
+      ast_campaign.episode_completed = true;
+      return;
+    }
+  } else {
+    Module_MainRouting();
+  }
   ZeldaFinishGameLoop();
 }
 
@@ -1028,6 +1074,7 @@ void ZeldaAstBootRunOpeningMain(void) {
 static void ZeldaInitializeForGame(bool ast) {
   size_t sram_size = ast ? 0x4000 : 0x2000;
   ast_campaign.configured = false;
+  ast_campaign.episode_completed = false;
   g_zenv.ast_mode = ast;
   g_zenv.ast_reference_seeded = false;
   g_zenv.ast_intro_presentation_pending = false;
@@ -1060,6 +1107,7 @@ static void ZeldaRunPolyLoop() {
 }
 
 void ZeldaRunFrameInternal(uint16 input, int run_what) {
+  if (ZeldaAstEpisodeCompleted()) return;
   if (g_zenv.ast_mode) {
     // Native AST reset has not been ported yet. Never run ALTTP reset over
     // a reference-seeded AST state (animated_tile_data_src can be zero).
@@ -1072,7 +1120,7 @@ void ZeldaRunFrameInternal(uint16 input, int run_what) {
     ZeldaRunPolyLoop();
   if (run_what & 1)
     ZeldaRunGameLoop();
-  if (!g_zenv.ast_intro_presentation_pending && !g_zenv.ast_intro_save_pending) Interrupt_NMI(input);
+  if (!ZeldaAstEpisodeCompleted() && !g_zenv.ast_intro_presentation_pending && !g_zenv.ast_intro_save_pending) Interrupt_NMI(input);
 }
 
 
@@ -1163,6 +1211,7 @@ static void InternalSaveLoad(SaveLoadFunc *func, void *ctx) {
 void ZeldaReset(bool preserve_sram) {
   ast_broadcast_replay = NULL;
   frame_ctr_dbg = 0;
+  ast_campaign.episode_completed = false;
   g_zenv.ast_reference_seeded = false;
   dma_reset(g_zenv.dma);
   ppu_reset(g_zenv.ppu);
@@ -1520,6 +1569,8 @@ int InputStateReadFromFile() {
 #endif
 
 bool ZeldaRunFrame(int inputs) {
+  // Terminal SRAM belongs to the host; do not record or execute another frame.
+  if (ZeldaAstEpisodeCompleted()) return false;
 
   // Avoid up/down and left/right from being pressed at the same time
   if ((inputs & 0x30) == 0x30) inputs ^= 0x30;
@@ -1539,7 +1590,7 @@ bool ZeldaRunFrame(int inputs) {
       g_emu_runframe(inputs, 1);
     else
       ZeldaRunFrameInternal(inputs, 1);
-    ZeldaPushApuState();
+    if (!ZeldaAstEpisodeCompleted()) ZeldaPushApuState();
     return replay;
   }
 

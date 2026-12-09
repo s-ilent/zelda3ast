@@ -118,6 +118,7 @@ static void CopyFixture(Snes *sn) {
   minsp=0x1ff;
   memcpy(sn->ram,g_ram,0x20000);memcpy(sn->cart->ram,g_zenv.sram,0x4000);
 }
+#ifndef AST_ENDING_SCENE_NO_MAIN
 int main(int argc,char **argv) {
   assert(argc==4);size_t os,as;
   uint8 *rom=ReadWholeFile(argv[1],&os),*assets=ReadWholeFile(argv[2],&as);
@@ -241,3 +242,4 @@ int main(int argc,char **argv) {
   printf("week=%u comparisons=%u special_placements=%u cpu_steps=%llu\n",week,cases,special,steps);
   snes_free(sn);free(rom);free(assets);return 0;
 }
+#endif

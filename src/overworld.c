@@ -1675,8 +1675,9 @@ void PreOverworld_LoadOverlays() {  // 82af19
 static void AstOwLoadOverlays(void) {
   unsigned sc = overworld_screen_index, mode = WORD(g_ram[0x4db]);
   bool ending = main_module_index == 0x17 && subsubmodule_index == 1;
+  bool weather = main_module_index == 0x16 && submodule_index == 4;
   if (!ast_ow_ready || (sc >= 64 && !(ending && sc == 0x80)) ||
-      (!ending && (ZeldaGetMainModule() != 8 || submodule_index != 1)) ||
+      (!ending && !weather && (ZeldaGetMainModule() != 8 || submodule_index != 1)) ||
       mode > 2)
     Die("AST overlay caller not ported");
   overworld_screen_index_prev = overworld_screen_index;
@@ -1707,6 +1708,57 @@ static void AstOwLoadOverlays(void) {
   WORD(g_ram[0x418]) = WORD(g_ram[0xc21b]);
   overworld_screen_trans_dir_bits = overworld_screen_trans_dir_bits_prev;
   overworld_screen_trans_dir_bits2 = overworld_screen_trans_dir_bits2_prev;
+}
+
+// Original $9C:C89D weather transition. Each invocation advances one
+// logical frame; the existing NMI owns the CGRAM and overlay uploads.
+// Palette backups use the original WRAM identities in bank $7F.
+void ZeldaAstWeatherRunFrame(void) {
+  switch (submodule_index) {
+  case 0: // $C8AF: save six BG palette rows, target black.
+    submodule_index += 2;
+    darkening_or_lightening_screen = palette_filter_countdown = 0;
+    memcpy(g_ram + 0x1ddc0, g_ram + 0xc340, 0xc0);
+    memset(g_ram + 0xc340, 0, 0xc0);
+    break;
+  case 2: case 8: // $C91C: shared one-step RGB555 palette filters.
+    g_ram[0xe] = 0; g_ram[0xf] = 1;
+    if (darkening_or_lightening_screen == 2)
+      PaletteFilter_RestoreAdditive(0x40, 0x100);
+    else
+      PaletteFilter_RestoreSubtractive(0x40, 0x100);
+    main_palette_buffer[0] = main_palette_buffer[0x20];
+    palette_filter_countdown++;
+    if (darkening_or_lightening_screen) {
+      if (palette_filter_countdown == 0x42) {
+        darkening_or_lightening_screen = 0xff;
+        submodule_index += 2;
+      }
+    } else if (palette_filter_countdown == 0x1f) {
+      darkening_or_lightening_screen ^= 2;
+      submodule_index += 2;
+    }
+    flag_update_cgram_in_nmi++;
+    break;
+  case 4: { // $C987: original $82:C182 overlay caller.
+    uint8 saved = submodule_index;
+    PreOverworld_LoadOverlays();
+    submodule_index = saved + 2;
+    break;
+  }
+  case 6: // $C994: recover the six original palette targets.
+    submodule_index += 2;
+    memcpy(g_ram + 0xc340, g_ram + 0x1ddc0, 0xc0);
+    break;
+  case 10: // $C9D7: restore the interrupted raw module and submodule.
+    main_module_index = g_ram[0x4dd];
+    submodule_index = g_ram[0x4df];
+    break;
+  default:
+    Die("AST invalid weather transition submodule");
+  }
+  Sprite_Main();
+  LinkOam_Main();
 }
 
 void Overworld_LoadOverlays2() {  // 82af1e

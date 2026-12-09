@@ -337,6 +337,10 @@ static bool AstDungeonOperationSupported(void) {
 }
 
 void Module_MainRouting() {  // 8080b5
+  if (ZeldaAstOriginalCampaign() && main_module_index == 0x16) {
+    ZeldaAstWeatherRunFrame();
+    return;
+  }
   uint8 module = ZeldaGetMainModule();
   // Original world and ordinary dungeon loaders share the room-load body.
   // Dungeon operation dispatch is independent of the current room and episode.

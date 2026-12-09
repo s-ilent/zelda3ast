@@ -65,6 +65,7 @@ void Overworld_StartMosaicTransition();
 void Overworld_LoadOverlays();
 void PreOverworld_LoadOverlays();
 void Overworld_LoadOverlays2();
+void ZeldaAstWeatherRunFrame(void);
 void Module09_FadeBackInFromMosaic();
 void Overworld_Func1C();
 void OverworldMosaicTransition_LoadSpriteGraphicsAndSetMosaic();
