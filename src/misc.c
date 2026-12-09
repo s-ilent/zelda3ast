@@ -384,7 +384,9 @@ void Module_MainRouting() {  // 8080b5
   }
   // Shared dialogue module works outdoors as well as indoors. The existing
   // inventory path remains indoor-only until outdoor menu handling is verified.
-  if (ZeldaAstOriginalCampaign() && module == 14 && (submodule_index == 2 || (submodule_index == 1 && player_is_indoors))) {
+  if (ZeldaAstOriginalCampaign() && module == 14 &&
+      (submodule_index == 2 || (submodule_index == 1 && player_is_indoors) ||
+       submodule_index == 4 || submodule_index == 8 || submodule_index == 9)) {
     Module0E_Interface();
     return;
   }

@@ -2223,7 +2223,7 @@ void Link_HandleYItem() {  // 879b0e
   if (current_item_active == 5 || current_item_active == 6)
     eq_selected_rod = current_item_active - 5 + 1;
 
-  if (ZeldaAstOriginalCampaign() && player_is_indoors && current_item_active > 3 && current_item_active != 9 &&
+  if (ZeldaAstOriginalCampaign() && player_is_indoors && current_item_active > 3 && current_item_active != 9 && current_item_active != 11 &&
       ((joypad1H_last & kJoypadH_Y) || link_item_in_hand || link_position_mode || (button_mask_b_y & 0x40)))
     Die("Unsupported original AST Y-item use");
 
@@ -2683,7 +2683,50 @@ void LinkItem_Bombs() {  // 87a138
   link_item_in_hand = 0;
 }
 
+// Original $87:A3BA (weeks 3/4: -5). Bottle contents remain in the
+// shared array, but the selected bottle and health/magic fields moved.
+static void LinkItem_AstBottle(void) {
+  if (!CheckYButtonPress()) return;
+  button_mask_b_y &= ~0x40;
+  unsigned selected = g_ram[0xf34e];
+  if (selected < 1 || selected > 4) Die("Invalid original AST selected bottle");
+  uint8 *bottle = &link_bottle_info[selected - 1];
+  unsigned content = *bottle;
+  if (!content) return;
+  bool full_health = g_ram[0xf36e] == g_ram[0xf36f];
+  bool full_magic = g_ram[0xf370] == 128;
+  unsigned submodule;
+  switch (content) {
+  case 1: case 2: goto fail;
+  case 3: if (full_health) goto fail; submodule = 4; break;
+  case 4: if (full_magic) goto fail; submodule = 8; break;
+  case 5: if (full_health && full_magic) goto fail; submodule = 9; break;
+  case 9:
+    // Original content 9 grants a timed power ($02B6) and emits
+    // original ancilla $44. Ordinary refusal is supported; activation
+    // must wait for the power's complete auxiliary-object lifecycle.
+    if (full_health && full_magic && WORD(g_ram[0x2b6])) goto fail;
+    Die("Unsupported original AST timed potion effect");
+    return;
+  case 6: case 7: case 8:
+    Die("Unsupported original AST bottled creature release");
+    return;
+  default: Die("Invalid original AST bottle content"); return;
+  }
+  *bottle = 2;
+  link_item_in_hand = 0;
+  submodule_index = submodule;
+  saved_module_for_menu = main_module_index;
+  ZeldaSetMainModule(14);
+  animate_heart_refill_countdown = 7;
+  Hud_Rebuild();
+  return;
+fail:
+  Ancilla_Sfx2_Near(60);
+}
+
 void LinkItem_Bottle() {  // 87a15b
+  if (ZeldaAstOriginalCampaign()) { LinkItem_AstBottle(); return; }
   if (!CheckYButtonPress())
     return;
   button_mask_b_y &= ~0x40;
