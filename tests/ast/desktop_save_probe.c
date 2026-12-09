@@ -96,6 +96,7 @@ static void *game_userdata;
 static _Atomic unsigned startup_nonzero, pcm_nonzero, callbacks;
 static void ObserveAudio(void *unused, Uint8 *stream, int len) {
   (void)unused;
+  if (!atomic_load(&callbacks) && getenv("AST_TEST_LATE_AUDIO")) SDL_Delay(200);
   game_callback(game_userdata, stream, len);
   const int16_t *pcm = (const int16_t *)stream;
   unsigned nonzero = 0;

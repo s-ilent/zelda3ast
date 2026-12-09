@@ -440,6 +440,8 @@ int main(int argc, char** argv) {
   uint32 curTick = 0;
   uint32 frameCtr = 0;
   bool audiopaused = true;
+  bool ast_audio_waiting = false;
+  uint32 ast_audio_wait_started = 0;
 
   if (g_ast_preview) {
     g_ast_counter_frequency = SDL_GetPerformanceFrequency();
@@ -499,6 +501,7 @@ int main(int argc, char** argv) {
     }
 
     if (g_paused) {
+      ast_audio_waiting = false;
       SDL_Delay(16);
       continue;
     }
@@ -511,6 +514,25 @@ int main(int argc, char** argv) {
 
     if (g_ast_preview && !running) break;
     SDL_LockMutex(g_audio_mutex);
+    // A synchronous SPC bank upload resets the command queue. Let the real
+    // audio callback render all startup commands first, even if it is late.
+    if (g_ast_preview && device && AstHostDesktopNeedsWorldAudio() && ZeldaApuHasPendingFrames()) {
+      SDL_UnlockMutex(g_audio_mutex);
+      uint32 now = SDL_GetTicks();
+      if (!ast_audio_waiting) {
+        ast_audio_waiting = true;
+        ast_audio_wait_started = now;
+      }
+      if (now - ast_audio_wait_started >= 5000) {
+        fprintf(stderr, "AST opening preview: startup audio device did not drain.\n");
+        exit_status = 1;
+        break;
+      }
+      lastTick = now;
+      SDL_Delay(1);
+      continue;
+    }
+    ast_audio_waiting = false;
     bool is_replay = false;
     bool frame_ok = true;
     if (g_ast_preview) {

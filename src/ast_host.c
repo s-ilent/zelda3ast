@@ -193,6 +193,10 @@ bool AstHostAdvanceOpeningFrame(uint16 input) {
 // Advance the reset phases at the same frame boundary as ordinary gameplay.
 // Do not expose a partial main-loop operation or consume startup joypad input
 // where the existing independent boot path uses zero.
+bool AstHostDesktopNeedsWorldAudio(void) {
+  return ZeldaAstBootGetPhase() == kAstBootNeedsWorldNmi;
+}
+
 bool AstHostAdvanceDesktopFrame(uint16 input) {
   AstBootResult before = ZeldaAstBootGetPhase();
   if (before == kAstBootNeedsLandingNmi)

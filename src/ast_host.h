@@ -17,6 +17,7 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview);
 // Diagnostics retain the synchronous AstHostPrepare contract.
 int AstHostPrepareDesktop(int argc, char **argv, bool *opening_preview);
 bool AstHostAdvanceDesktopFrame(uint16 input);
+bool AstHostDesktopNeedsWorldAudio(void);
 // One independent native NMI/main pair. The host owns audio submission; no recorder,
 // synthetic gameplay state, audio queue or disk persistence side effects.
 bool AstHostAdvanceOpeningFrame(uint16 input);

@@ -27,7 +27,10 @@ def main():
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--routes', action='store_true', help='drive normal room exit, outdoor movement and re-entry before clean exit')
     parser.add_argument('--audio-samples', type=int, choices=(512, 2048), help='paced startup audio and reload subset')
+    parser.add_argument('--late-audio', action='store_true', help='delay first real callback to exercise startup queue drain')
     args = parser.parse_args()
+    if args.late_audio and not args.audio_samples:
+        parser.error('--late-audio requires --audio-samples')
     if args.audio_samples and not args.routes:
         parser.error('--audio-samples requires --routes')
     if args.jobs < 1:
@@ -52,6 +55,8 @@ def main():
             if args.audio_samples:
                 env['AST_TEST_STARTUP_AUDIO'] = '1'
                 env['SDL_AUDIODRIVER'] = 'dummy'
+                if args.late_audio:
+                    env['AST_TEST_LATE_AUDIO'] = '1'
             if args.routes:
                 env['AST_TEST_ROUTE'] = '1'
                 if (i + a) % 2:
