@@ -2,23 +2,61 @@
 from verification_integrity import read_csv, validate_room_identities
 from full_gate_cases import ROOM_PROPERTY_FIELDS
 
-PROBES = ["original_overworld_loading_reconcile_probe","original_overworld_transition_probe","original_overworld_scroll_transition_probe","original_overworld_entrance_probe","original_overworld_reentry_reconcile_probe","original_overworld_actor_probe","original_custom_actor_probe"]
+PROBES = ["original_overworld_loading_reconcile_probe","original_overworld_transition_probe","original_overworld_scroll_transition_probe","original_overworld_entrance_probe","original_overworld_reentry_reconcile_probe","original_overworld_actor_probe","original_custom_actor_probe","original_buzzblob_active_probe"]
 WRAPPED = ('original_overworld_loading_reconcile_probe','original_overworld_reentry_reconcile_probe')
-COUNTS = dict(loading_frames=84,iris_frames=252,walkout_frames=224,movement_frames=2002,transition_cases=38432,entrance_lookups=34372,scroll_transition_cases=153228,screen_transition_frames=126,screen_transition_edges=7,entrance_activation_cases=95840,reentry_frames=378,dungeon_entrance_prefixes=14,dungeon_roundtrip_frames=714,indoor_movement_frames=448,actor_cases=49088,extended_movement_frames=266,extended_transition_frames=35,week4_outdoor_frames=1078,custom_actor_cases=186880,week3_outdoor_frames=812,opening_stage_cases=140)
+COUNTS = dict(loading_frames=84,iris_frames=252,walkout_frames=224,movement_frames=2002,transition_cases=38432,entrance_lookups=34372,scroll_transition_cases=153228,screen_transition_frames=126,screen_transition_edges=7,entrance_activation_cases=95840,reentry_frames=378,dungeon_entrance_prefixes=14,dungeon_roundtrip_frames=714,indoor_movement_frames=448,actor_cases=49088,extended_movement_frames=266,extended_transition_frames=35,week4_outdoor_frames=1078,custom_actor_cases=186880,week3_outdoor_frames=812,opening_stage_cases=140,buzzblob_active_cases=65536,buzzblob_hit_timer_cases=16384,buzzblob_combat_cases=262144,buzzblob_recoil_cases=131072)
 REQUIRED_CASES = ({f'overworld-{kind}-w{w}' for kind in ('loading','transition','scroll-transition','entrance-activation') for w in range(1,5)}
                   | {f'overworld-reentry-w{w}' for w in (1,2)}
                   | {f'overworld-roundtrip-w{w}' for w in (1,2)}
                   | {f'overworld-actor-w{w}' for w in range(1,5)}
                   | {f'overworld-extended-w{w}' for w in (1,2,3,4)}
                   | {f'overworld-custom-actor-w{w}' for w in range(1,5)}
-                  | {f'overworld-opening-stages-w{w}' for w in range(1,5)})
+                  | {f'overworld-opening-stages-w{w}' for w in range(1,5)}
+                  | {f'overworld-buzzblob-active-w{w}' for w in range(1,5)})
+
+def probe_specs(t, assets):
+    """All commands use immutable inputs and separate process-local state."""
+    for w in range(1, 5):
+        orig = t / f'original{w}.bs'
+        common = [str(orig), str(assets), str(w)]
+        supplement = str(t / f'supplement{w}.sfc')
+        cases = [
+            ('loading', 'loading_reconcile', [supplement], 480),
+            ('opening-stages', 'loading_reconcile', [supplement, 'direct-opening'], 480),
+            ('transition', 'transition', [], 180),
+            ('scroll-transition', 'scroll_transition', [], 180),
+            ('entrance-activation', 'entrance', [], 120),
+            ('actor', 'actor', [], 120),
+            ('custom-actor', 'custom_actor', [], 180),
+            ('buzzblob-active', 'buzzblob_active', [], 180),
+            ('extended', 'loading_reconcile', [supplement, 'extended'], 480),
+        ]
+        if w <= 2:
+            cases += [('reentry', 'reentry_reconcile', [supplement], 480),
+                      ('roundtrip', 'reentry_reconcile', [supplement, 'roundtrip'], 480)]
+        for label, name, extra, timeout in cases:
+            exe = t / ('original_custom_actor_probe' if name == 'custom_actor' else 'original_buzzblob_active_probe' if name == 'buzzblob_active' else f'original_overworld_{name}_probe')
+            yield (f'overworld-{label}-w{w}', [str(exe), *common, *extra],
+                   dict(capture_output=True, text=True, timeout=timeout))
+
 
 def execute(t,assets,out,capture,require_rows,write_rows):
-    load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[];scroll_transition=[];transition_frames=[];entrance_activation=[];reentry=[];roundtrips=[];inside=[];actors=[];extended_frames=[];extended_positions=[];custom_actors=[];week3_frames=[];week3_positions=[];opening_stages=[]
+    specs = list(probe_specs(t, assets))
+    assert {label for label, _, _ in specs} == REQUIRED_CASES
+    # Separate working directories prevent accidental relative-file sharing.
+    for label, _, kwargs in specs:
+        work = t / 'world-probe-work' / label
+        work.mkdir(parents=True)
+        kwargs['cwd'] = work
+    with capture.batch(specs) as take:
+        return validate_results(out,take,require_rows,write_rows)
+
+
+def validate_results(out,capture,require_rows,write_rows):
+    load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[];scroll_transition=[];transition_frames=[];entrance_activation=[];reentry=[];roundtrips=[];inside=[];actors=[];extended_frames=[];extended_positions=[];custom_actors=[];week3_frames=[];week3_positions=[];opening_stages=[];buzzblob=[]
     for w in range(1,5):
-        orig=t/f'original{w}.bs'
         label=f'overworld-loading-w{w}'
-        r=capture(label,[str(t/'original_overworld_loading_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
+        r=capture(label)
         prior=read_csv(r.stdout)
         require_rows(prior,{1:4683,2:3920,3:3605,4:1515}[w],ROOM_PROPERTY_FIELDS,label)
         validate_room_identities(prior,w)
@@ -62,7 +100,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
         assert all(int(x['steps'])>0 for x in loaded)
         load_frames.extend(loaded)
         label=f'overworld-opening-stages-w{w}'
-        r=capture(label,[str(t/'original_overworld_loading_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc'),'direct-opening'],capture_output=True,text=True,timeout=480)
+        r=capture(label)
         assert read_csv(r.stdout)==prior
         direct=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
         require_rows(direct,35,ROOM_PROPERTY_FIELDS,label)
@@ -71,7 +109,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
         assert all(int(x['steps'])>0 for x in direct)
         opening_stages.extend(direct)
         label=f'overworld-transition-w{w}'
-        r=capture(label,[str(t/'original_overworld_transition_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
+        r=capture(label)
         tr=read_csv(r.stdout)
         require_rows(tr,9608,('wram_outside_scratch','sram','vram','cgram','oam'),label)
         assert all(int(x['week'])==w and int(x['steps'])>0 for x in tr)
@@ -86,7 +124,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
         assert all(int(x['steps'])>0 for x in el)
         entrance_lookups.extend(el)
         label=f'overworld-scroll-transition-w{w}'
-        r=capture(label,[str(t/'original_overworld_scroll_transition_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
+        r=capture(label)
         st=read_csv(r.stdout)
         expected_scroll_transition={'rebuild':784,'initial':784,'initial_upload':784,'aux':128,'aux_upload0':128,'aux_finish':128,'aux_upload1':128,'map_gfx':98,'map_gfx_upload':98,'reload':768,'camera':14336,'scroll_rebuild':182,'scroll_initial':182,'scroll_initial_upload':182,'scroll_start':182,'scroll_start_upload':91,'scroll_run':5824,'scroll_run_upload':2912,'scroll_ease':1554,'scroll_ease_upload':758,'start':768,'ease':6528,'finalize':980}
         require_rows(st,38307,('wram_outside_scratch','sram','vram','cgram','oam'),label)
@@ -95,7 +133,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
         assert all(int(x['week'])==w and int(x['steps'])>0 for x in st)
         scroll_transition.extend(st)
         label=f'overworld-entrance-activation-w{w}'
-        r=capture(label,[str(t/'original_overworld_entrance_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=120)
+        r=capture(label)
         ea=read_csv(r.stdout)
         expected_ea={'activate':22272,'terrain':300,'terrain_entrance':300,'door':96,'door_upload':32,'animation':816,'animation_upload':144}
         require_rows(ea,23960,('wram_outside_scratch','sram','vram','cgram','oam'),label)
@@ -105,7 +143,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
         assert f'TERRAIN_ACTIVATIONS,{w},'+str({1:60,2:70,3:74,4:75}[w]) in r.stderr.splitlines()
         entrance_activation.extend(ea)
         label=f'overworld-actor-w{w}'
-        r=capture(label,[str(t/'original_overworld_actor_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=120)
+        r=capture(label)
         ar=read_csv(r.stdout)
         require_rows(ar,12272,('wram_outside_scratch','sram','vram','cgram','oam'),label)
         expected=[(stage,k,f) for stage,start in [('flute',0),('buzzblob_draw',0),('apple_idle',1)] for k in range(16) for f in range(start,256)]
@@ -113,14 +151,23 @@ def execute(t,assets,out,capture,require_rows,write_rows):
         assert all(int(x['week'])==w and int(x['steps'])>0 for x in ar)
         actors.extend(ar)
         label=f'overworld-custom-actor-w{w}'
-        r=capture(label,[str(t/'original_custom_actor_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
+        r=capture(label)
         ca=[dict(zip(('week','stage','cases','steps'),x.split(','),strict=True)) for x in r.stdout.splitlines()]
         assert [(int(x['week']),x['stage'],int(x['cases'])) for x in ca]==[(w,'prep36',4096),(w,'prep11',32768),(w,'active11',7168),(w,'chain11',2688)]
         assert all(int(x['steps'])>0 for x in ca)
         custom_actors.extend(ca)
+        label=f'overworld-buzzblob-active-w{w}'
+        r=capture(label)
+        bb=read_csv(r.stdout)
+        require_rows(bb,118784,('wram_outside_scratch','sram','vram','cgram','oam'),label)
+        stages=(('buzzblob_active',1024),('buzzblob_hit_timer',256),('buzzblob_combat',4096),('buzzblob_recoil',2048))
+        assert [(x['stage'],int(x['screen']),int(x['fixture'])) for x in bb]==[(stage,k,f) for stage,n in stages for k in range(16) for f in range(n)]
+        assert all(int(x['week'])==w and int(x['steps'])>0 for x in bb)
+        assert r.stderr.splitlines()==['BUZZ_ACTIVE,512,9216,5120,5632,8544,512','BUZZ_COMBAT,4160,12480,18432']
+        buzzblob.extend(bb)
         if w==3:
             label=f'overworld-extended-w{w}'
-            r=capture(label,[str(t/'original_overworld_loading_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc'),'extended'],capture_output=True,text=True,timeout=480)
+            r=capture(label)
             assert read_csv(r.stdout)==prior
             xc=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
             require_rows(xc,833,ROOM_PROPERTY_FIELDS,label)
@@ -143,7 +190,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
                 week3_positions.extend(mi)
         if w in (1,2,4):
             label=f'overworld-extended-w{w}'
-            r=capture(label,[str(t/'original_overworld_loading_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc'),'extended'],capture_output=True,text=True,timeout=480)
+            r=capture(label)
             assert read_csv(r.stdout)==prior
             xc=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
             require_rows(xc,{1:1561,2:1393,4:1099}[w],ROOM_PROPERTY_FIELDS,label)
@@ -167,7 +214,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
                 extended_positions.extend(mi[len(old):])
         if w<=2:
             label=f'overworld-reentry-w{w}'
-            r=capture(label,[str(t/'original_overworld_reentry_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
+            r=capture(label)
             assert read_csv(r.stdout)==prior
             rc=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
             rn=16 if w==1 else 2
@@ -179,7 +226,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
             assert all(int(x['week'])==w and int(x['steps'])>0 and (int(x['module']),int(x['submodule']))==rs[x['stage']] for x in rr)
             reentry.extend(rr)
             label=f'overworld-roundtrip-w{w}'
-            r=capture(label,[str(t/'original_overworld_reentry_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc'),'roundtrip'],capture_output=True,text=True,timeout=480)
+            r=capture(label)
             assert read_csv(r.stdout)==prior
             rc2=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
             reload=[x for x in rc2 if x['stage'].startswith('reload')]
@@ -217,6 +264,7 @@ def execute(t,assets,out,capture,require_rows,write_rows):
     write_rows(out/'original-custom-actor-comparison.csv',custom_actors)
     write_rows(out/'original-overworld-week3-frames.csv',week3_frames)
     write_rows(out/'original-overworld-week3-positions.csv',week3_positions)
-    actual=dict(loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups),scroll_transition_cases=len(scroll_transition),screen_transition_frames=sum(x['stage']=='transition' for x in transition_frames),screen_transition_edges=sum(x['stage']=='edge' for x in transition_frames),entrance_activation_cases=len(entrance_activation),reentry_frames=sum(x['stage']!='dungeon_entrance' for x in reentry),dungeon_entrance_prefixes=sum(x['stage']=='dungeon_entrance' for x in reentry),dungeon_roundtrip_frames=len(roundtrips),indoor_movement_frames=len(inside),actor_cases=len(actors),extended_movement_frames=sum(x['stage']=='movement' for x in extended_frames),extended_transition_frames=sum(x['stage']=='transition' for x in extended_frames),week4_outdoor_frames=sum(x['week']=='4' for x in extended_frames),custom_actor_cases=sum(int(x['cases']) for x in custom_actors),week3_outdoor_frames=len(week3_frames),opening_stage_cases=len(opening_stages))
+    write_rows(out/'original-buzzblob-active-comparison.csv',buzzblob)
+    actual=dict(loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups),scroll_transition_cases=len(scroll_transition),screen_transition_frames=sum(x['stage']=='transition' for x in transition_frames),screen_transition_edges=sum(x['stage']=='edge' for x in transition_frames),entrance_activation_cases=len(entrance_activation),reentry_frames=sum(x['stage']!='dungeon_entrance' for x in reentry),dungeon_entrance_prefixes=sum(x['stage']=='dungeon_entrance' for x in reentry),dungeon_roundtrip_frames=len(roundtrips),indoor_movement_frames=len(inside),actor_cases=len(actors),extended_movement_frames=sum(x['stage']=='movement' for x in extended_frames),extended_transition_frames=sum(x['stage']=='transition' for x in extended_frames),week4_outdoor_frames=sum(x['week']=='4' for x in extended_frames),custom_actor_cases=sum(int(x['cases']) for x in custom_actors),week3_outdoor_frames=len(week3_frames),opening_stage_cases=len(opening_stages),buzzblob_active_cases=sum(x['stage']=='buzzblob_active' for x in buzzblob),buzzblob_hit_timer_cases=sum(x['stage']=='buzzblob_hit_timer' for x in buzzblob),buzzblob_combat_cases=sum(x['stage']=='buzzblob_combat' for x in buzzblob),buzzblob_recoil_cases=sum(x['stage']=='buzzblob_recoil' for x in buzzblob))
     assert actual==COUNTS
     return actual

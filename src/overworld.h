@@ -21,6 +21,7 @@ void MirrorWarp_BuildWavingHDMATable();
 void MirrorWarp_BuildDewavingHDMATable();
 void TakeDamageFromPit();
 void Module08_OverworldLoad();
+bool ZeldaAstEndingPlaceScene(void);
 void ZeldaAstOverworldExitPrefix(void);
 void ZeldaAstOverworldGraphicsPrefix(void);
 void ZeldaAstOverworldPalettePrefix(void);

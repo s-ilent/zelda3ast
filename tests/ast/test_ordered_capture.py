@@ -1,0 +1,96 @@
+"""ROM-free controls for parallel mandatory world probe execution."""
+from pathlib import Path
+import subprocess
+import sys
+import threading
+import unittest
+from unittest.mock import patch
+
+from track_a_gate import REQUIRED_CASES, probe_specs
+from verification_integrity import OrderedCapture, ProbeExecution, execute_probe
+
+
+class OrderedCaptureTests(unittest.TestCase):
+    def setUp(self):
+        self.recorded = []
+
+    def capture(self, label, command, _execution=None, **kwargs):
+        execution = _execution if _execution is not None else execute_probe(command, **kwargs)
+        self.recorded.append(label)
+        result = execution.result()
+        result.check_returncode()
+        return result
+
+    def specs(self, *labels):
+        return [(label, [sys.executable, '-c', f'print({label!r})'], dict(capture_output=True, text=True, timeout=5)) for label in labels]
+
+    def test_out_of_order_worker_completion(self):
+        finished = threading.Event()
+        def worker(command, **kwargs):
+            label = command[0]
+            if label == 'first':
+                if not finished.wait(5):
+                    raise RuntimeError('Second worker did not execute concurrently')
+            else:
+                finished.set()
+            return ProbeExecution(subprocess.CompletedProcess(command, 0, label, ''), 0.01)
+        with patch('verification_integrity.execute_probe', side_effect=worker):
+            with OrderedCapture(self.capture, 2).batch([(x, [x], {}) for x in ('first', 'second')]) as take:
+                self.assertEqual(take('first').stdout, 'first')
+                self.assertEqual(take('second').stdout, 'second')
+        self.assertEqual(self.recorded, ['first', 'second'])
+
+    def test_serial_and_parallel_equivalent(self):
+        for jobs in (1, 2):
+            self.recorded.clear()
+            with OrderedCapture(self.capture, jobs).batch(self.specs('a', 'b', 'c')) as take:
+                self.assertEqual([take(x).stdout for x in ('a', 'b', 'c')], ['a\n', 'b\n', 'c\n'])
+            self.assertEqual(self.recorded, ['a', 'b', 'c'])
+
+    def test_nonzero_exit_stops_ordered_validation(self):
+        specs = self.specs('a', 'b', 'c')
+        specs[1][1][-1] = 'import sys; print("failure", file=sys.stderr); sys.exit(9)'
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            with OrderedCapture(self.capture, 2).batch(specs) as take:
+                take('a')
+                take('b')
+        self.assertEqual(caught.exception.returncode, 9)
+        self.assertEqual(caught.exception.stderr, 'failure\n')
+        self.assertEqual(self.recorded, ['a', 'b'])
+
+    def test_timeout_retains_partial_output(self):
+        execution = execute_probe([sys.executable, '-c', 'import time; print("prefix", flush=True); time.sleep(5)'], capture_output=True, timeout=1)
+        with self.assertRaises(subprocess.TimeoutExpired) as caught:
+            execution.result()
+        self.assertEqual(caught.exception.stdout, b'prefix\n')
+        self.assertGreater(execution.seconds, 0)
+
+    def test_invalid_plan_or_consumption(self):
+        with self.assertRaises(ValueError):
+            OrderedCapture(self.capture, 0)
+        for jobs in (1, 2):
+            with self.assertRaisesRegex(ValueError, 'Duplicate probe label'):
+                with OrderedCapture(self.capture, jobs).batch(self.specs('a', 'a')):
+                    pass
+            with self.assertRaisesRegex(ValueError, 'Unexpected probe order'):
+                with OrderedCapture(self.capture, jobs).batch(self.specs('a', 'b')) as take:
+                    take('b')
+            with self.assertRaisesRegex(ValueError, 'Unconsumed probes'):
+                with OrderedCapture(self.capture, jobs).batch(self.specs('a', 'b')) as take:
+                    take('a')
+
+    def test_world_plan_keeps_all_required_cases(self):
+        specs = list(probe_specs(Path('/build'), Path('/assets.dat')))
+        self.assertEqual(len(specs), 40)
+        self.assertEqual({label for label, _, _ in specs}, REQUIRED_CASES)
+        self.assertEqual(specs[0][1], ['/build/original_overworld_loading_reconcile_probe', '/build/original1.bs', '/assets.dat', '1', '/build/supplement1.sfc'])
+        self.assertEqual(specs[0][2], dict(capture_output=True, text=True, timeout=480))
+        self.assertEqual(specs[1][1][-1], 'direct-opening')
+        self.assertEqual(specs[6][1][0], '/build/original_custom_actor_probe')
+        self.assertEqual(specs[7][1][0], '/build/original_buzzblob_active_probe')
+        self.assertEqual(specs[10][1][-1], 'roundtrip')
+        self.assertEqual(specs[-1][1][-1], 'extended')
+
+
+if __name__ == '__main__':
+    unittest.main()

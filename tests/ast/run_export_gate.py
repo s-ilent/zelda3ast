@@ -20,7 +20,7 @@ import zipfile
 # The export allowlist must be known before importing authenticated modules.
 A_PROBES = ('original_overworld_loading_reconcile_probe', 'original_overworld_transition_probe',
             'original_overworld_scroll_transition_probe', 'original_overworld_entrance_probe',
-            'original_overworld_reentry_reconcile_probe', 'original_overworld_actor_probe', 'original_custom_actor_probe')
+            'original_overworld_reentry_reconcile_probe', 'original_overworld_actor_probe', 'original_custom_actor_probe', 'original_buzzblob_active_probe')
 A_WRAPPED = ('original_overworld_loading_reconcile_probe', 'original_overworld_reentry_reconcile_probe')
 
 SOURCE_DIRS = ('assets', 'other', 'snes', 'src', 'third_party')
@@ -118,10 +118,11 @@ def main():
     parser.add_argument('manifest', type=Path)
     parser.add_argument('--suite', choices=('full', 'base'), default='full')
     parser.add_argument('--jobs', type=int, default=2)
+    parser.add_argument('--probe-jobs', type=int, default=2, help='parallel independent world probe processes (1 = serial)')
     parser.add_argument('--pristine-upstream', type=Path)
     args = parser.parse_args()
-    if args.jobs < 1:
-        parser.error('--jobs must be positive')
+    if args.jobs < 1 or args.probe_jobs < 1:
+        parser.error('--jobs and --probe-jobs must be positive')
     source = Path(__file__).resolve().parents[2]
     corpus, out = args.corpus.resolve(), args.results.resolve()
     if out.is_relative_to(source):
@@ -136,19 +137,19 @@ def main():
         (out / 'verification-report.json').write_text(json.dumps(report, indent=2) + '\n')
     def run(cmd, **kw):
         return subprocess.run(cmd, check=True, **kw)
-    def capture(label, cmd, **kw):
-        before = time.monotonic()
+    def capture(label, cmd, _execution=None, **kw):
+        execution = _execution if _execution is not None else execute_probe(cmd, **kw)
         def record(stdout, stderr, status, returncode=None):
             for suffix, data in (('stdout', stdout), ('stderr', stderr)):
                 if data is not None:
                     (out / (label + '.' + suffix)).write_bytes(data.encode() if isinstance(data, str) else data)
-            case = dict(test=label, status=status, returncode=returncode, seconds=round(time.monotonic() - before, 3))
+            case = dict(test=label, status=status, returncode=returncode, seconds=execution.seconds)
             if status != 'EXECUTED':
                 case['diagnostics'] = failure_summary(stdout, stderr)
             report['cases'].append(case)
             save_report()
         try:
-            r = subprocess.run(cmd, check=False, **kw)
+            r = execution.result()
         except subprocess.TimeoutExpired as e:
             record(e.stdout or b'', e.stderr or b'', 'TIMEOUT')
             raise
@@ -170,11 +171,11 @@ def main():
             from full_gate_cases import execute_full
             from matching_control import instrument, prepare_legacy_probe
             from pristine_control import export_upstream, install_headless_loader, extract_assets
-            from verification_integrity import failure_summary
+            from verification_integrity import failure_summary, execute_probe, OrderedCapture
             (out / 'source-export-manifest.json').write_bytes(manifest_data)
             hashes = json.loads((here / 'input-hashes.json').read_text())
             report.update(expected_rom_sha256=hashes, validated_rom_sha256={},
-                          compiler=subprocess.check_output(['cc', '--version'], text=True).splitlines()[0], jobs=args.jobs)
+                          compiler=subprocess.check_output(['cc', '--version'], text=True).splitlines()[0], jobs=args.jobs, probe_jobs=args.probe_jobs)
             save_report()
             inc = t / 'include'; inc.mkdir()
             (inc / 'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
@@ -221,7 +222,7 @@ def main():
             report['build_and_setup_seconds'] = round(time.monotonic() - started, 3)
             save_report()
             print('compiled', len(selected), 'selected probes', flush=True)
-            execute_full(args, t, src, assets, out, hashes, report, capture, save_report, here, corpus, base, base_assets)
+            execute_full(args, t, src, assets, out, hashes, report, OrderedCapture(capture, args.probe_jobs), save_report, here, corpus, base, base_assets)
     except BaseException as exc:
         report.update(status='FAIL', error_type=type(exc).__name__, error=str(exc)); save_report()
         raise

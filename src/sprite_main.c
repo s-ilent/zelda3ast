@@ -12626,7 +12626,6 @@ void Sprite_0D_Buzzblob(int k) {  // 86d89a
   sprite_graphics[k] = kBuzzBlob_Gfx[sprite_subtype2[k] >> 3 & 3] + (sprite_delay_aux1[k] ? 3 : 0);
   if (Sprite_ReturnIfInactive(k))
     return;
-  if (ZeldaAstOriginalCampaign()) Die("AST active Buzzblob AI not ported");
   if (Sprite_ReturnIfRecoiling(k))
     return;
   sprite_subtype2[k]++;
@@ -12643,6 +12642,10 @@ void Buzzblob_SelectNewDirection(int k) {  // 86d906
   static const int8 kBuzzBlob_Xvel[8] = {3, 2, -2, -3, -2, 2, 0, 0};
   static const int8 kBuzzBlob_Yvel[8] = {0, 2, 2, 0, -2, -2, 0, 0};
   static const uint8 kBuzzBlob_Delay[8] = {48, 48, 48, 48, 48, 48, 64, 64};
+  if (ZeldaAstOriginalCampaign()) {
+    Sprite_AstBuzzblobSelectNewDirection(k);
+    return;
+  }
   int j = GetRandomNumber() & 7;
   sprite_x_vel[k] = kBuzzBlob_Xvel[j];
   sprite_y_vel[k] = kBuzzBlob_Yvel[j];
