@@ -12,6 +12,18 @@ int AstHostRun(int argc, char **argv);
 // preview. A non-NULL output is required for preview, and becomes true only
 // after successful native boot. The caller owns presentation and lifetime.
 int AstHostPrepare(int argc, char **argv, bool *opening_preview);
+// Explicit programme selection is independent of ROM and packet provenance.
+typedef struct AstHostProgramme {
+  const char *path, *kind;
+  int32 offset_ms;
+} AstHostProgramme;
+const AstHostProgramme *AstHostGetProgramme(void);
+// Desktop preview: validate and initialize through the first NMI boundary;
+// the host advances startup only after the real renderer/audio are ready.
+// Diagnostics retain the synchronous AstHostPrepare contract.
+int AstHostPrepareDesktop(int argc, char **argv, bool *opening_preview);
+bool AstHostAdvanceDesktopFrame(uint16 input);
+bool AstHostDesktopNeedsWorldAudio(void);
 // One independent native NMI/main pair. The host owns audio submission; no recorder,
 // synthetic gameplay state, audio queue or disk persistence side effects.
 bool AstHostAdvanceOpeningFrame(uint16 input);

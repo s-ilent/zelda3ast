@@ -46,6 +46,10 @@ typedef enum AstBootModem {
 } AstBootModem;
 // Continue exactly once after a successful Begin; do not dispatch frames yet.
 AstBootResult ZeldaAstContinueOriginalBoot(AstBootModem modem);
+struct AstBroadcastReplay;
+// Explicit synthetic/reconstruction platform channel input before the first
+// clock poll. This is not a recovered BIOS service or physical receiver.
+AstBootResult ZeldaAstBootAttachBroadcastReplay(struct AstBroadcastReplay *replay);
 // Optional raw 16 KiB cartridge SRAM, plus explicit original platform inputs.
 // NULL/0 selects fresh SRAM. Call once before Continue; no WRAM seed.
 AstBootResult ZeldaAstBootSetPersistentInput(const uint8 *sram, size_t size,
