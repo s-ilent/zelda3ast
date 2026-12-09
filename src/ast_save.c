@@ -148,21 +148,33 @@ AstSaveResult AstSaveSessionBegin(AstSaveSession *session, const char *path,
   return kAstSaveOk;
 }
 
-AstSaveResult AstSaveSessionCheckpoint(AstSaveSession *session, const uint8 *data, size_t size) {
+static AstSaveResult SaveSessionCheckpoint(AstSaveSession *session, const uint8 *data, size_t size,
+                                           bool verify_unchanged) {
   if (!session || !session->path || AstSaveValidate(data, size) != kAstSaveOk ||
       Read16(data + 0x240e) != 2 * (session->week - 1) ||
       !SaveIdentityMatches(data, session->identity, session->avatar))
     return kAstSaveInvalid;
-  if (session->exists && !memcmp(session->last, data, size)) return kAstSaveOk;
+  bool unchanged = session->exists && !memcmp(session->last, data, size);
+  if (unchanged && !verify_unchanged) return kAstSaveOk;
   uint8 actual[kAstSaveSize];
   AstSaveResult status = AstSaveRead(session->path, actual);
+  if (status == kAstSaveInvalid) return kAstSaveConflict;
   if (status != kAstSaveOk && status != kAstSaveMissing) return status;
   if (session->exists ? status != kAstSaveOk || memcmp(actual, session->last, size) : status != kAstSaveMissing)
     return kAstSaveConflict;
+  if (unchanged) return kAstSaveOk; // verified existing image, no replacement needed
   status = AstSaveWrite(session->path, data, size);
   if (status == kAstSaveOk || status == kAstSaveDurabilityUncertain) {
     memcpy(session->last, data, size);
     session->exists = true;
   }
   return status;
+}
+
+AstSaveResult AstSaveSessionCheckpoint(AstSaveSession *session, const uint8 *data, size_t size) {
+  return SaveSessionCheckpoint(session, data, size, false);
+}
+
+AstSaveResult AstSaveSessionFinish(AstSaveSession *session, const uint8 *data, size_t size) {
+  return SaveSessionCheckpoint(session, data, size, true);
 }

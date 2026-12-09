@@ -4,16 +4,81 @@
 #include <assert.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <string.h>
+#include <unistd.h>
 #include "src/zelda_rtl.h"
-static unsigned frames;
-static bool quit;
+#include "src/variables.h"
+static unsigned frames, scheduled = ~0u, outdoor_frames, outdoor_moves, indoor_frames, indoor_moves;
+static bool quit, outside;
+static uint16_t held, x, y;
+
+static void Key(unsigned bit, bool down) {
+  static const SDL_Keycode keys[12] = {[4]=SDLK_UP,[5]=SDLK_DOWN,[6]=SDLK_LEFT,[7]=SDLK_RIGHT,[8]=SDLK_x};
+  static const unsigned buttons[12] = {[4]=SDL_CONTROLLER_BUTTON_DPAD_UP,[5]=SDL_CONTROLLER_BUTTON_DPAD_DOWN,[6]=SDL_CONTROLLER_BUTTON_DPAD_LEFT,[7]=SDL_CONTROLLER_BUTTON_DPAD_RIGHT,[8]=SDL_CONTROLLER_BUTTON_B};
+  SDL_Event e = {0};
+  if (getenv("CONTROLLER")) {
+    e.type = down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
+    e.cbutton.which = 0; e.cbutton.button = buttons[bit]; e.cbutton.state = down;
+  } else {
+    e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+    e.key.keysym.sym = keys[bit]; e.key.state = down;
+  }
+  assert(SDL_PushEvent(&e) == 1);
+}
+
+// Observe ordinary native gameplay on both fresh and loaded saves. Do not
+// assume the fresh opening dialogue occurs when reloading an existing save.
+static bool PlayRoute(void) {
+  unsigned week = g_ram[0x1fff9], module = ZeldaGetMainModule();
+  assert(week >= 1 && week <= 4 && frames < 3000 && !g_zenv.ast_reference_seeded);
+  static const uint16_t rooms[] = {0x61,0x4e,0x60,0x0e};
+  static const uint16_t screens[] = {0x1e,0x18,0x2c,0x13};
+  static const uint16_t target[] = {0x278,0x1d78,0x178,0x1cf8};
+  bool control = module == 7 && !submodule_index && !link_player_handler_state &&
+      !flag_is_link_immobilized && !player_sleep_in_bed_state && !link_pose_for_item && !messaging_module;
+  uint16_t input = 0;
+  if (module == 9 && !submodule_index && !player_is_indoors) {
+    assert(overworld_screen_index == screens[week-1]);
+    outside = true;
+    if (++outdoor_frames > 1 && (x != link_x_coord || y != link_y_coord)) outdoor_moves++;
+    input = outdoor_frames <= 12 ? 0x20 : 0x10;
+  } else if (outside && module == 7 && !submodule_index && player_is_indoors) {
+    assert(dungeon_room_index == rooms[week-1]);
+    if (++indoor_frames > 1 && (x != link_x_coord || y != link_y_coord)) indoor_moves++;
+    input = indoor_frames <= 16 ? 0x10 : 0x20;
+  } else if (module == 14 && frames % (week == 4 ? 8 : 2) == 0) input = 0x100;
+  else if (!outside && control)
+    input = link_x_coord > target[week-1]+1 ? 0x40 : link_x_coord+1 < target[week-1] ? 0x80 : 0x20;
+  if (indoor_frames == 33) {
+    assert(outdoor_moves >= 10 && indoor_moves >= 20);
+    printf("SAVE_ROUTE episode=%u frames=%u outdoor_moves=%u indoor_moves=%u\n",week,frames,outdoor_moves,indoor_moves);
+    return true;
+  }
+  for (unsigned b = 4; b <= 8; b++) if ((held ^ input) & (1u << b)) Key(b, !!(input & (1u << b)));
+  held = input; x = link_x_coord; y = link_y_coord;
+  return false;
+}
+
 int SDL_PollEvent(SDL_Event *e) {
   static int (*real)(SDL_Event *); if (!real) real=dlsym(RTLD_NEXT,"SDL_PollEvent");
-  if (!quit && frames >= 32) {
-    assert(!g_zenv.ast_reference_seeded && g_zenv.sram_size==0x4000);
-    const char *path=getenv("AST_TEST_SRAM"); assert(path);
-    FILE *f=fopen(path,"wb"); assert(f && fwrite(g_zenv.sram,1,g_zenv.sram_size,f)==g_zenv.sram_size && !fclose(f));
-    SDL_Event q={.type=SDL_QUIT}; assert(SDL_PushEvent(&q)==1); quit=true;
+  if (!quit && scheduled != frames) {
+    scheduled = frames;
+    bool finish = getenv("AST_TEST_ROUTE") ? PlayRoute() : frames >= 32;
+    if (finish) {
+      assert(!g_zenv.ast_reference_seeded && g_zenv.sram_size==0x4000);
+      const char *path=getenv("AST_TEST_SRAM"); assert(path);
+      FILE *f=fopen(path,"wb"); assert(f && fwrite(g_zenv.sram,1,g_zenv.sram_size,f)==g_zenv.sram_size && !fclose(f));
+      const char *remove = getenv("AST_TEST_REMOVE_OUTPUT"), *replace = getenv("AST_TEST_REPLACE_OUTPUT");
+      if (remove) assert(!unlink(remove));
+      if (replace) {
+        // The fourth bank is outside the native checksum. Modify it on disk
+        // without changing native state or making the cartridge invalid.
+        f = fopen(replace,"r+b"); assert(f && !fseek(f,0x3fff,SEEK_SET));
+        int byte = fgetc(f); assert(byte != EOF && !fseek(f,0x3fff,SEEK_SET));
+        assert(fputc(byte ^ 1,f) != EOF && !fclose(f));
+      }
+      SDL_Event q={.type=SDL_QUIT}; assert(SDL_PushEvent(&q)==1); quit=true;
+    }
   }
   return real(e);
 }

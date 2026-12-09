@@ -25,6 +25,7 @@ def main():
     parser.add_argument('corpus', type=Path)
     parser.add_argument('assets', type=Path)
     parser.add_argument('--jobs', type=int, default=4)
+    parser.add_argument('--routes', action='store_true', help='drive normal room exit, outdoor movement and re-entry before clean exit')
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error('--jobs must be positive')
@@ -41,17 +42,26 @@ def main():
         # Test-only fast, muted software renderer. Never read a user's config.
         (root / 'zelda3.ini').write_text('[Graphics]\nOutputMethod=SDL-Software\nWindowScale=1\nNewRenderer=1\n[General]\nDisableFrameDelay=1\n')
 
-        def run(w, i, a, case, source=None, output=None, mode='--opening-preview', expect=0):
+        def run(w, i, a, case, source=None, output=None, mode='--opening-preview', expect=0, conflict=None):
             snapshot = case / 'snapshot.sram'
             snapshot.unlink(missing_ok=True)
             env = dict(os.environ, SDL_VIDEODRIVER='dummy', LD_PRELOAD=str(observer), AST_TEST_SRAM=str(snapshot))
+            if args.routes:
+                env['AST_TEST_ROUTE'] = '1'
+                if (i + a) % 2:
+                    env['CONTROLLER'] = '1'
+            if conflict:
+                assert output
+                env['AST_TEST_' + conflict.upper() + '_OUTPUT'] = str(output)
             command = [str(exe), '--campaign', 'ast', mode, '--episode', str(w), '--rom', str(root / f'original{w}.rom'), '--supplement', str(root / f'supplement{w}.rom'), '--assets', str(assets), '--identity', str(i), '--avatar', str(a), '--modem', 'offline']
             command += ['--sram', str(source)] if source else ['--fresh']
             if output:
                 command += ['--save-out', str(output)]
             result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=30)
             assert result.returncode == expect, (w, i, a, mode, result.returncode, result.stdout, result.stderr)
-            if expect == 0 and mode == '--opening-preview':
+            if (expect == 0 or conflict) and mode == '--opening-preview':
+                if args.routes:
+                    assert 'SAVE_ROUTE ' in result.stdout, result.stdout
                 data = snapshot.read_bytes()
                 assert len(data) == 16384
                 checksum = int.from_bytes(data[4:6], 'little')
@@ -60,7 +70,13 @@ def main():
                 assert int.from_bytes(data[0x23e3:0x23e5], 'little') == 0x55aa
                 assert int.from_bytes(data[0x240e:0x2410], 'little') == 2 * (w - 1)
                 assert int.from_bytes(data[0x2416:0x2418], 'little') == i and data[0x1c] == a
-                if output:
+                if conflict:
+                    assert 'output changed or disappeared' in result.stderr
+                    if conflict == 'remove':
+                        assert not output.exists()
+                    else:
+                        assert output.read_bytes() == data[:-1] + bytes([data[-1] ^ 1])
+                elif output:
                     assert output.read_bytes() == data
             else:
                 assert not snapshot.exists()
@@ -82,6 +98,10 @@ def main():
             if w < 4:
                 run(w + 1, i, a, case, source=dest, output=carry)
                 assert dest.read_bytes() == before
+            if i == 1 and a == 0:
+                run(w, i, a, case, source=dest, output=case / 'remove.sram', expect=1, conflict='remove')
+                run(w, i, a, case, source=dest, output=case / 'replace.sram', expect=1, conflict='replace')
+                assert dest.read_bytes() == before
             assert not list(case.glob('*.tmp.*'))
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
@@ -89,7 +109,7 @@ def main():
             for n, _ in enumerate(pool.map(test, cases), 1):
                 if n % 14 == 0:
                     print(f'{n}/56 passed', flush=True)
-    print('PASS: 56 fresh, reload, read-only, existing-destination rejection and boot-check rejection cases; 42 carry cases')
+    print('PASS: 56 fresh, reload, read-only, existing-destination rejection and boot-check rejection cases; 42 carry cases; 8 final output removal/replacement rejections')
 
 
 if __name__ == '__main__':
