@@ -28,6 +28,7 @@
 #include "audio.h"
 #include "ast_soundlink.h"
 #include "ast_host.h"
+#include "ast_boot.h"
 #include "sprite.h"
 
 static bool g_run_without_emu = 0;
@@ -410,7 +411,7 @@ int main(int argc, char** argv) {
     g_renderer_funcs = kSdlRendererFuncs;
   }
 
-  const char *window_title = g_ast_preview ? "Ancient Stone Tablets (opening preview)" : kWindowTitle;
+  const char *window_title = g_ast_preview ? "Ancient Stone Tablets (development build)" : kWindowTitle;
   SDL_Window* window = SDL_CreateWindow(window_title, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, window_width, window_height, g_win_flags);
   if(window == NULL) {
     printf("Failed to create window: %s\n", SDL_GetError());
@@ -601,7 +602,9 @@ int main(int argc, char** argv) {
     ast_audio_waiting = false;
     bool is_replay = false;
     bool frame_ok = true;
+    AstBootResult ast_phase_before = kAstBootInvalidPhase;
     if (g_ast_preview) {
+      ast_phase_before = ZeldaAstBootGetPhase();
       frame_ok = AstHostAdvanceDesktopFrame(inputs);
       if (frame_ok && device && !ZeldaAstEpisodeCompleted()) {
         ZeldaPushApuState();
@@ -612,7 +615,12 @@ int main(int argc, char** argv) {
     }
     SDL_UnlockMutex(g_audio_mutex);
     if (!frame_ok) {
-      fprintf(stderr, "AST opening preview: unsupported frame boundary.\n");
+      fprintf(stderr, "AST: unsupported frame boundary: frame=%u boot_phase=%u->%u "
+                      "module=$%02X/%02X/%02X screen=$%04X room=$%04X input=$%04X nmi=%u\n",
+              (unsigned)frameCtr, (unsigned)ast_phase_before, (unsigned)ZeldaAstBootGetPhase(),
+              (unsigned)main_module_index, (unsigned)submodule_index, (unsigned)subsubmodule_index,
+              (unsigned)overworld_screen_index, (unsigned)dungeon_room_index, (unsigned)inputs,
+              (unsigned)nmi_boolean);
       exit_status = 1;
       break;
     }

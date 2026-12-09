@@ -27,6 +27,12 @@ explicit SDL SDK rather than restoring the old SDL 2.0.5 NuGet packages. It
 keeps assertions enabled for development diagnostics. Output is
 `bin\x64-Debug\zelda3.exe`, with the matching SDL2.dll next to it. If the SDK
 is elsewhere, pass its directory: `build_windows.cmd "D:\SDKs\SDL2-2.28.2"`.
+The build also checks that the MSVC project lists every shared `src/*.c` and
+`snes/*.c` source exactly once, verifies the x64 executable and DLL headers,
+and prints SHA-256 hashes of both outputs. The output SDL2.dll must exactly
+match the selected SDK DLL. Run `python tools/ast/check_windows_build.py` for
+the source-list check alone (no Windows toolchain or private inputs needed).
+These checks do not establish that the executable runs or that gameplay passes.
 No asset extraction, ROM download, or launch is hidden in the build command.
 The Debug CRT is provided by Visual Studio; this is not a redistributable
 public installer. The existing TCC/legacy MSVC and ALTTP paths are not removed.
@@ -118,8 +124,9 @@ python tools\ast\play.py 2 --carry
 
 The selected destination must not exist, and the prior episode save must
 exist. The source remains untouched. This is explicit cartridge carry, not a
-claim that the previous episode completed; terminal episode handling depends
-on the native completion interface. On a development build, do not treat an
+claim that the previous episode completed; native episode completion now terminates the desktop session and flushes
+committed SRAM before printing `AST episode completed.`. A successful ordinary
+quit is not that completion signal. On a development build, do not treat an
 opening-only save as a completed episode. Re-running `play.py 2` loads its own
 existing save. Never delete an existing save to silence an error; use a
 separate private corpus directory for a new session.
