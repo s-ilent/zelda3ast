@@ -13,6 +13,7 @@
 #include "tile_detect.h"
 #include "sprite_main.h"
 #include "assets.h"
+#include "ast_broadcast.h"
 #include "ast_sprite_config.inc"
 static const uint16 kOamGetBufferPos_Tab0[6] = {0x171, 0x201, 0x31, 0xc1, 0x141, 0x1d1};
 static const uint16 kOamGetBufferPos_Tab1[48] = {
@@ -3379,6 +3380,111 @@ static bool AstWitchSolicit(int k, uint16 msg) {
   return true;
 }
 
+// Original $85:D8DC message opening rolls back the previous position
+// before stopping movement; this differs from ALTTP's generic wrapper.
+static void AstRentalMessage(uint16 msg) {
+  dialogue_message_index = msg;
+  byte_7E0223 = 0;
+  messaging_module = 0;
+  submodule_index = 2;
+  saved_module_for_menu = main_module_index;
+  ZeldaSetMainModule(14);
+  AstWitchRollback();
+  link_auxiliary_state = 0;
+  link_incapacitated_timer = 0;
+  if (link_player_handler_state == kPlayerState_RecoilWall) link_player_handler_state = kPlayerState_Ground;
+}
+
+static void AstRentalDraw(int k, unsigned subtype) {
+  const uint8 *p = subtype ? ast_sprites.rental_draw_offer + (subtype-1)*8 :
+      ast_sprites.rental_draw_parent + sprite_graphics[k]*16;
+  unsigned count = subtype ? 1 : 2;
+  DrawMultipleData tiles[2];
+  for (unsigned i=0; i<count; i++, p+=8) {
+    tiles[i] = (DrawMultipleData){(int8)AstRead16(p), (int8)AstRead16(p+2), AstRead16(p+4), p[7]};
+  }
+  Oam_AllocateDeferToPlayer(k);
+  PrepOamCoordsRet info;
+  Sprite_DrawMultiple(k, tiles, count, &info);
+  SpriteDraw_Shadow(k, &info);
+}
+
+// $86:E2E7 uses the ordinary bank-86 hitboxes, not the relocated
+// bank-9F hitboxes used by the previous/current-position barrier.
+static bool AstRentalStandardContact(int k) {
+  if (link_is_on_lower_level != sprite_floor[k]) return false;
+  if (!sprite_flags4[k]) return Sprite_SetupHitBox00(k);
+  SpriteHitBox hb;
+  AstCurrentPlayerBox(&hb);
+  Sprite_SetupHitBox(k, &hb);
+  if (sign8(sprite_z[k])) return false;
+  return CheckHitBoxAxes(&hb);
+}
+
+void Sprite_AstRentalOffer(int k) {
+  unsigned subtype = sprite_subtype2[k];
+  if (subtype >= 8 || (!subtype && sprite_graphics[k] >= 2) || sprite_ai_state[k] > 1)
+    Die("Invalid original AST rental offer state");
+  AstRentalDraw(k, subtype);
+  if (Sprite_ReturnIfInactive(k)) return;
+  uint8 flags = sprite_flags4[k];
+  if (!subtype) {
+    sprite_graphics[k] = frame_counter >> 4 & 1;
+    unsigned busy = (g_ram[0xf359] == 0 || g_ram[0xf359] == 4 || WORD(g_ram[0x1e74])) && WORD(g_ram[0x1e72]);
+    dialogue_message_index = ast_sprites.rental_message[busy];
+    if (AstRentalStandardContact(k) && !Sprite_CheckIfLinkIsBusy() && (filtered_joypad_L & 0x80) &&
+        !sprite_delay_aux4[k] && link_auxiliary_state != 2) {
+      uint8 dir = Sprite_DirectionToFaceLink(k, NULL);
+      static const uint8 facing[] = {4,6,0,2};
+      if (link_direction_facing == facing[dir]) {
+        AstRentalMessage(dialogue_message_index);
+        sprite_delay_aux4[k] = 64;
+      }
+    }
+    sprite_flags4[k] = 2;
+    if (AstRentalStandardContact(k)) AstWitchRollback();
+    sprite_flags4[k] = flags;
+    return;
+  }
+  unsigned item = (subtype & 1) && subtype != 7 ? (subtype+1)/2 : 0x13;
+  if (sprite_ai_state[k] == 0) {
+    // Point barrier is only run before opening an offer, not when
+    // processing the returned dialogue choice.
+    if (link_is_on_lower_level == sprite_floor[k]) {
+      WORD(g_ram[0xc]) = sprite_z[k];
+      if (Sprite_SetupHitBox00(k)) AstWitchRollback();
+    }
+    if (!(filtered_joypad_L & 0x80)) return;
+    if (!AstRentalStandardContact(k)) return;
+    sprite_ai_state[k] = 1;
+    AstRentalMessage(ast_sprites.rental_message[item == 0x13 ? 5 : item+1]);
+    return;
+  }
+  if (!choice_in_multiselect_box) {
+    sprite_ai_state[k] = 0;
+    if (item != 0x13) AstRentalMessage(ast_sprites.rental_message[7]);
+    else {
+      uint8 old = sprite_A[k];
+      bool eligible = AstRental_CheckShovelShop(k);
+      sprite_A[k] = old;
+      AstRentalMessage(ast_sprites.rental_shovel_feedback[2+eligible]);
+    }
+    return;
+  }
+  AstRentalPurchaseResult result = AstRental_Purchase(k,item);
+  if (result == kAstRentalAlreadyOwned) return;
+  if (result == kAstRentalPurchased) {
+    if (item == 0x13) {
+      if (sprite_A[k] >= 2) Die("Invalid original AST rental reservation state");
+      AstRentalMessage(ast_sprites.rental_shovel_feedback[sprite_A[k]]);
+    }
+    return;
+  }
+  sprite_ai_state[k] = 0;
+  AstRentalMessage(ast_sprites.rental_message[6]);
+  SpriteSfx_QueueSfx2WithPan(k,0x3c);
+}
+
 // Original shared idle body ($9F:A5D6 in week 1), after drawing.
 bool Sprite_AstWitchIdle(int k) {
   if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || sprite_type[k]!=0x36) return false;
@@ -5096,6 +5202,33 @@ void Sprite_AstPrepareShopkeeper(int k) {
   case 0x8bda: sprite_subtype2[k] = 2; break;
   case 0x8be0: sprite_subtype2[k] = 5; break;
   default: abort();
+  }
+}
+
+// Original B5 parent creates up to two ordinary scripted child offers.
+void Sprite_AstPrepareRentalOffer(int k) {
+  sprite_ignore_projectile[k]++;
+  if (!WORD(g_ram[0x1e74]) && g_ram[0xf359] >= 1 && g_ram[0xf359] < 4) {
+    g_ram[0xfb5] = g_ram[0xf359] - 1;
+    int j = Sprite_AstSpawnScripted(k, 0xb5);
+    if (j >= 0) {
+      Sprite_SetX(j, WORD(g_ram[0]) - 0x30);
+      Sprite_SetY(j, WORD(g_ram[2]) - 0x10);
+      sprite_subtype2[j] = ast_sprites.rental_sword[g_ram[0xfb5]];
+      sprite_ignore_projectile[j] = 1;
+      sprite_ai_state[j] = 0;
+    }
+  }
+  if (g_ram[0xf349] != 1) {
+    int j = Sprite_AstSpawnScripted(k, 0xb5);
+    if (j >= 0) {
+      Sprite_SetX(j, WORD(g_ram[0]) - 0x50);
+      Sprite_SetY(j, WORD(g_ram[2]) - 0x10);
+      unsigned room = BYTE(dungeon_room_index);
+      sprite_subtype2[j] = ast_sprites.rental_shovel[room == 0x64 ? 0 : room == 0x74 ? 1 : room == 0x7d ? 2 : 3];
+      sprite_ignore_projectile[j] = 1;
+      sprite_ai_state[j] = 0;
+    }
   }
 }
 

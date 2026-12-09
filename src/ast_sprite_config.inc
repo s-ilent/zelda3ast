@@ -9,7 +9,9 @@ static struct {
   uint8 buzzblob_walk[3][8], recoil_masks[32];
   uint8 crab_walk[2][4], crab_chars[4], crab_flags[4];
   int16 crab_x[4], shop_item_x[9];
-  uint8 shop_rooms[13];
+  uint8 shop_rooms[13], rental_sword[3], rental_shovel[4];
+  uint8 rental_draw_parent[32], rental_draw_offer[56];
+  uint16 rental_message[8], rental_shovel_feedback[4];
   uint16 shop_prep[13];
   uint8 secret[5][23], secret_subst[64], secret_mask[16], secret_item[16], terrain_flags[9], terrain_sfx[9];
   uint8 event_actor_home[4], event_actor_mask[4], event_actor_location[32], event_actor_indoors[32];
@@ -278,6 +280,36 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    // Original $B5 prep/active bodies are relocated as a single bank block.
+    static const unsigned rental_prep[] = {0x9852, 0x9e00, 0xa544, 0x9ff8};
+    const uint8 *rental = rom + AstRomOffset(0x9f0000 | rental_prep[week-1]);
+    if (memcmp(rental, "\x8b\x4b\xab\x20", 4) || AstRead16(rental+4) != rental_prep[week-1]+0xf || rental[6] != 0xab || rental[7] != 0x6b ||
+        rental[0xb9] != 0x8b || rental[0xba] != 0x4b || rental[0xbb] != 0xab ||
+        rental[0xbc] != 0x20 || AstRead16(rental+0xbd) != rental_prep[week-1]+0xc1 ||
+        rental[0xc1] != 0xbd || rental[0xc4] != 0x22 ||
+        rental[0x54] != 0xbd || AstRead16(rental+0x55) != rental_prep[week-1]+8 ||
+        rental[0xa7] != 0xbd || AstRead16(rental+0xa8) != rental_prep[week-1]+11 ||
+        rental[0x307] != 0xa9 || rental[0x363] != 0xa9 ||
+        rental[0x318] != 0x69 || rental[0x31c] != 0xa9 ||
+        (rental[0x319] | rental[0x31d]<<8) != rental_prep[week-1]+0x2e7 ||
+        rental[0x370] != 0x69 || rental[0x374] != 0xa9 ||
+        (rental[0x371] | rental[0x375]<<8) != rental_prep[week-1]+0x32b) return false;
+    memcpy(ast_sprites.rental_sword, rental+8, 3);
+    memcpy(ast_sprites.rental_shovel, rental+11, 4);
+    // The draw tables precede their original indexed renderers.
+    memcpy(ast_sprites.rental_draw_parent, rental+0x2e7, 32);
+    memcpy(ast_sprites.rental_draw_offer, rental+0x32b, 56);
+    ast_sprites.rental_message[0] = rental[0xd8] | rental[0xda] << 8;
+    ast_sprites.rental_message[1] = rental[0xd9] | rental[0xdb] << 8;
+    // Validate the actual immediate message operands, not ALTTP IDs.
+    const unsigned msg_offsets[] = {0x156,0x1aa,0x1fe,0x25a,0x2d9,0x167};
+    for (unsigned i=0; i<6; i++) {
+      const uint8 *m = rental + msg_offsets[i];
+      if (m[-1]!=0xa9 || m[1]!=0xa0) return false;
+      ast_sprites.rental_message[i+2] = m[0] | m[2]<<8;
+    }
+    for (unsigned i=0; i<4; i++)
+      ast_sprites.rental_shovel_feedback[i] = rental[0x238+(i/2)*4+i%2] | rental[0x23a+(i/2)*4+i%2]<<8;
     // Original $85:EE43/EE47 selects separate message low/high tables.
     const uint8 *piece_msg = rom + AstRomOffset(0x85ee43);
     unsigned piece_lo = AstRead16(piece_msg + 1), piece_hi = AstRead16(piece_msg + 5);

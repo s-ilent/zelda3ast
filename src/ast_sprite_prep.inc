@@ -57,7 +57,7 @@ bool Sprite_AstPrepSupported(unsigned type) {
     case 0xE0:
     case 0xE4:
       return true;
-    case 0xEA: case 0xEB: case 0xBB: case 0xE3: case 0x11: case 0x1E: case 0x36: case 0x73: case 0xA7: case 0xCE: return ZeldaAstOriginalCampaign();
+    case 0xEA: case 0xEB: case 0xB5: case 0xBB: case 0xE3: case 0x11: case 0x1E: case 0x36: case 0x73: case 0xA7: case 0xCE: return ZeldaAstOriginalCampaign();
     default: return false;
   }
 }
@@ -118,6 +118,7 @@ bool Sprite_TryInitializeAst(int k) {
     case 0xB2: SpritePrep_NiceBee(k); break;
     case 0xB3: SpritePrep_PedestalPlaque(k); break;
     case 0xBA: SpritePrep_Whirlpool(k); break;
+    case 0xB5: Sprite_AstPrepareRentalOffer(k); break;
     case 0xBB: Sprite_AstPrepareShopkeeper(k); break;
     case 0xBC: SpritePrep_IgnoreProjectiles(k); break;
     case 0xC4: SpritePrep_DoNothingA(k); break;
