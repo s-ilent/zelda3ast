@@ -556,7 +556,7 @@ void Uncle_Draw(int k);
 void BugNetKid_Draw(int k);
 void Bomber_Draw(int k);
 void SpriteDraw_ZirroBomb(int k);
-void PlayerBee_HoneInOnTarget(int j, int k);
+bool PlayerBee_HoneInOnTarget(int j, int k);
 void Pikit_Draw(int k);
 void SpriteDraw_Pikit_Tongue(int k, PrepOamCoordsRet *info);
 void SpriteDraw_Pikit_Loot(int k, PrepOamCoordsRet *info);

@@ -7,6 +7,8 @@ static struct {
   void *counter_context;
   uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
   uint8 buzzblob_walk[3][8], recoil_masks[32];
+  int8 bee_spawn_vel[8], bee_release_vel[8];
+  uint8 bee_spawn_delay[4], bee_body[2], bee_target_offset[4], bee_attack_limit[2];
   uint8 crab_walk[2][4], crab_chars[4], crab_flags[4];
   uint8 octorok_health[2], octorok_damage[2];
   DrawMultipleData armos_tiles[2], eyegore_tiles[48];
@@ -295,6 +297,32 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    // Original $9E:DAA1/$DAD5 shared initializer and release operands.
+    const uint8 *bee = rom + AstRomOffset(0x9edaa1);
+    const uint8 *release = rom + AstRomOffset(0x9edb1b);
+    if (bee[7] != 0x29 || bee[10] != 0xbd || bee[31] != 0xbd ||
+        release[8] != 0xbd || release[21] != 0xbd) return false;
+    unsigned bd = AstRead16(bee+11), bv = AstRead16(bee+32), rv = AstRead16(release+9);
+    if (bd<0x8000 || bd>0xfffc || bv<0x8000 || bv>0xfff8 || rv<0x8000 || rv>0xfff8) return false;
+    memcpy(ast_sprites.bee_spawn_delay, rom+AstRomOffset(0x9e0000|bd),4);
+    memcpy(ast_sprites.bee_spawn_vel, rom+AstRomOffset(0x9e0000|bv),8);
+    memcpy(ast_sprites.bee_release_vel, rom+AstRomOffset(0x9e0000|rv),8);
+    // Original $86:CE2E uses a per-type index and character table.
+    const uint8 *draw = rom + AstRomOffset(0x86ce2e);
+    if (draw[40]!=0xb9 || draw[48]!=0xb9) return false;
+    unsigned ix=AstRead16(draw+41), ch=AstRead16(draw+49);
+    if (ix<0x8000 || ix>0xff4d || ch<0x8000 || ch>0xfefe) return false;
+    unsigned i=rom[AstRomOffset(0x860000|ix)+0xb2];
+    memcpy(ast_sprites.bee_body,rom+AstRomOffset(0x860000|ch)+i,2);
+    const uint8 *target=rom+AstRomOffset(0x9edd73);
+    if (target[10]!=0x79) return false;
+    unsigned to=AstRead16(target+11);
+    if (to<0x8000 || to>0xfffc) return false;
+    memcpy(ast_sprites.bee_target_offset,rom+AstRomOffset(0x9e0000|to),4);
+    const uint8 *limit=rom+AstRomOffset(0x9edd3e);
+    unsigned bl=AstRead16(limit+1);
+    if (limit[0]!=0xd9 || bl<0x8000 || bl>0xfffe) return false;
+    memcpy(ast_sprites.bee_attack_limit,rom+AstRomOffset(0x9e0000|bl),2);
     // Original $A1 is the attendant, not ALTTP's Freezor. Resolve its
     // relocated bank block via the bank-86 preparation wrapper.
     const uint8 *att_wrap = rom + AstRomOffset(0x868f8b);

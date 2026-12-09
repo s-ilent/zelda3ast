@@ -22,13 +22,15 @@ static uint8 Counter(void *context) { (void)context; return 0xff; }
 int main(int argc, char **argv) {
   bool preview=false;
   int rc=AstHostPrepare(argc-1,argv+1,&preview);
-  if(rc || !preview || g_zenv.ast_reference_seeded || g_ram[0x1fff9]!=1) return 2;
+  if(rc || !preview || g_zenv.ast_reference_seeded || g_ram[0x1fff9]<1 || g_ram[0x1fff9]>4) return 2;
   Sprite_SetAstCounterSource(Counter,NULL);
-  bool started=false, outside=false;
+  unsigned week=g_ram[0x1fff9];
+  static const uint16 exit_x[]={0x278,0x1d78,0x178,0x1cf8};
+  bool started=false, outside=false, bee_seen=false, bee_ended=false;
   const char *route=getenv("AST_PROGRESSION_ROUTE");
   bool dungeon=route && !strcmp(route,"dungeon");
   bool eastern=dungeon || (route && !strcmp(route,"eastern"));
-  if(!route || (!eastern && strcmp(route,"idle"))) return 2;
+  if(!route || (!eastern && strcmp(route,"idle")) || (week!=1 && eastern)) return 2;
   const char *save_out=NULL;
   for(int i=1;i+1<argc;i++) if(!strcmp(argv[i],"--save-out")) save_out=argv[i+1];
   if(!save_out) return 2;
@@ -40,7 +42,7 @@ int main(int argc, char **argv) {
   for(frame=0;frame<240000;frame++) {
     unsigned module=ZeldaGetMainModule();
     if(ZeldaAstEpisodeCompleted()) {
-      if(dungeon) return 1;
+      if(dungeon || (week==3 && (!bee_seen || !bee_ended))) return 1;
       State("EPISODE_END");
       if (!started || !outside || (eastern && outdoor < 1525) || !AstHostFlushSave(true)) return 1;
       uint8 image[kAstSaveSize];
@@ -48,15 +50,23 @@ int main(int argc, char **argv) {
       puts("TERMINAL_SAVE matched native SRAM");
       return 0;
     }
-    bool control=module==7 && !submodule_index && !link_player_handler_state && !flag_is_link_immobilized && !player_sleep_in_bed_state && !link_pose_for_item && !messaging_module && dialogue_message_index==0xaa;
+    bool control=module==7 && !submodule_index && !link_player_handler_state && !flag_is_link_immobilized && !player_sleep_in_bed_state && !link_pose_for_item && !messaging_module && (week!=1 || dialogue_message_index==0xaa);
     if(control) started=true;
     if(module==9 && !submodule_index && !player_is_indoors) {
       if(!outside) State("NATURAL_EXIT");
       outside=true; outdoor++;
     }
+    if(week==3 && g_ram[0x1e0a] && !bee_seen) {
+      for(int k=0;k<16;k++) if(sprite_state[k] && sprite_type[k]==0xb2 && sprite_head_dir[k]) {
+        State("BROADCAST_BEE_ACTIVE");bee_seen=true;break;
+      }
+    }
+    if(week==3 && bee_seen && !g_ram[0x1e0a] && !bee_ended) {
+      State("BROADCAST_BEE_EVENT_ENDED");bee_ended=true;
+    }
     input=0;
-    if(module==14 && frame%2==0) input=0x100;
-    else if(started && module==7 && !submodule_index && !outside) input=link_x_coord>0x279?0x40:link_x_coord+1<0x278?0x80:0x20;
+    if(module==14 && frame%(week==4?8:2)==0) input=0x100;
+    else if(started && module==7 && !submodule_index && !outside) input=link_x_coord>exit_x[week-1]+1?0x40:link_x_coord+1<exit_x[week-1]?0x80:0x20;
     else if(eastern && outside && module==9 && !submodule_index && outdoor<=1525) {
       unsigned f=outdoor-1;
       if(f<162) {
