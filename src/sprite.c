@@ -3652,6 +3652,17 @@ void SpriteModule_Die(int k) {  // 86f8a2
 
 void Sprite_DoTheDeath(int k) {  // 86f923
   uint8 type = sprite_type[k];
+  // Original $86:EB5D selects the no-prize branch even when the
+  // special prize mode or luck counter is active. Preserve shared death
+  // bookkeeping, not ALTTP-only music or unsupported special actor actions.
+  if (ZeldaAstOriginalCampaign() && !sprite_die_action[k] && !(sprite_flags5[k] & 15)) {
+    if ((type == 0xaa && sprite_E[k]) || type == 0x40 || type == 0xa2)
+      Die("Unsupported original AST special death mechanic");
+    if (type == 0xbe) sprite_G[0]--;
+    sprite_state[k] = 0;
+    SpriteDeath_Func4(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() &&
       (sprite_die_action[k] || (sprite_flags5[k] & 15) != 2 ||
        item_drop_luck || g_ram[0x1e16] || prizes_arr1[1] >= 8))

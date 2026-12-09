@@ -38,7 +38,7 @@ def main():
         if args.manifest:
             manifest = json.loads(args.manifest.read_text())
             copy_verified(source, src, t / 'gate-tests', manifest, {})
-            for name in ('original_bottle_use_probe.c', 'original_room54_combat_probe.c', 'run_potion_compare.py', 'compare_probe.c'):
+            for name in ('original_bottle_use_probe.c', 'original_room54_combat_probe.c', 'original_timed_potion_effect_probe.c', 'run_potion_compare.py', 'compare_probe.c'):
                 assert git_hash('blob', (here / name).read_bytes()) == manifest['files']['tests/ast/' + name]
         else:
             for name in subprocess.check_output(['git', 'ls-files', '-z'], cwd=source).decode().split('\0'):
@@ -83,19 +83,31 @@ def main():
             (out / f'week{week}.stdout').write_text(r.stdout)
             (out / f'week{week}.stderr').write_text(r.stderr)
             r.check_returncode()
-            assert r.stdout.strip() == f'week={week} cases=15856 drinks=640 refused=816 guarded=272 steps=1477024 sequences=320 ticks=30304 refill_steps=18632544' and not r.stderr
-            for kind in (6, 7, 8, 9):
+            assert r.stdout.strip() == f'week={week} cases=16128 drinks=912 refused=816 guarded=0 steps=1799312 sequences=456 ticks=43056 refill_steps=26491832' and not r.stderr
+            for kind in (6, 7, 8):
                 g = subprocess.run(cmd + [str(kind)], capture_output=True, text=True, timeout=15)
                 (out / f'week{week}-guard{kind}.stderr').write_text(g.stderr)
-                message = 'Unsupported original AST ' + ('timed potion effect' if kind == 9 else 'bottled creature release')
+                message = 'Unsupported original AST bottled creature release'
                 assert g.returncode != 0 and g.stderr.strip() == 'Die: ' + message
-            return r.stdout.strip() + ' guards=4'
+            return r.stdout.strip() + ' guards=3'
         with ThreadPoolExecutor(max_workers=min(args.jobs, 4)) as pool:
             for line in pool.map(run_week, range(1, 5)):
                 print(line, flush=True)
+        effect = t / 'timed_effect'
+        subprocess.run(common + [str(here / 'original_timed_potion_effect_probe.c')] + objs + ['-Wl,--gc-sections', '-lm', '-o', str(effect)], cwd=src, check=True)
+        def run_effect(week):
+            r = subprocess.run([str(effect), str(t / f'original{week}.bs'), str(src / 'zelda3_assets.dat'), str(week)], capture_output=True, text=True, timeout=480)
+            (out / f'week{week}-timed.stdout').write_text(r.stdout)
+            (out / f'week{week}-timed.stderr').write_text(r.stderr)
+            r.check_returncode()
+            assert r.stdout.strip() == f'week={week} init=8192 effects=71680 closed=5120 failed_alloc=3072 paused=15360 emission_checks=1280 emissions=192 cpu=11019512' and not r.stderr
+            return r.stdout.strip()
+        with ThreadPoolExecutor(max_workers=min(args.jobs, 4)) as pool:
+            for line in pool.map(run_effect, range(1, 5)):
+                print(line, flush=True)
         route = t / 'room54'
         subprocess.run(common + [str(here / 'original_room54_combat_probe.c')] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(route)], cwd=src, check=True)
-        for kind, resumed, health, magic in ((3, 742, 80, 32), (4, 758, 16, 128), (5, 758, 80, 128)):
+        for kind, resumed, health, magic, timer in ((3, 742, 80, 32, 0), (4, 758, 16, 128, 0), (5, 758, 80, 128, 0), (9, 758, 80, 128, 35811)):
             mode = f'potion-{kind}'
             r = subprocess.run([str(route), str(t/'original1.bs'), str(src/'zelda3_assets.dat'), '1', str(t/'supplement1.sfc'), mode], capture_output=True, text=True, timeout=480)
             (out / f'{mode}.stdout').write_text(r.stdout)
@@ -104,9 +116,20 @@ def main():
             rows = list(csv.DictReader(r.stdout.splitlines()))
             assert len(rows) == 850
             assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
-            assert f'POTION_FINAL,{kind},661,{resumed},821,{health},{magic},0' in r.stderr.splitlines()
+            assert f'POTION_FINAL,{kind},661,{resumed},821,{health},{magic},{timer}' in r.stderr.splitlines()
             assert f'REWARD_FINAL,{mode},3,3,6,2,0,0' in r.stderr.splitlines()
             print(f'{mode}: PASS, 850 logical frames', flush=True)
+        mode = 'power-expiry'
+        r = subprocess.run([str(route), str(t/'original1.bs'), str(src/'zelda3_assets.dat'), '1', str(t/'supplement1.sfc'), mode], capture_output=True, text=True, timeout=480)
+        (out / f'{mode}.stdout').write_text(r.stdout)
+        (out / f'{mode}.stderr').write_text(r.stderr)
+        r.check_returncode()
+        rows = list(csv.DictReader(r.stdout.splitlines()))
+        assert len(rows) == 850
+        assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
+        assert 'POWER_EXPIRY,20,512,517' in r.stderr.splitlines()
+        assert f'REWARD_FINAL,{mode},3,3,6,2,0,0' in r.stderr.splitlines()
+        print(f'{mode}: PASS, 850 logical frames', flush=True)
 
 
 if __name__ == '__main__':

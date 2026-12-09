@@ -13,6 +13,11 @@
 #include "sprite_main.h"
 #include "assets.h"
 
+static struct {
+  bool ready;
+  uint16 handler, facing_x[4], phase_x[8];
+  uint8 numspr, chr[3], prop[3];
+} ast_timed_potion;
 static uint16 ast_charge_handlers[2], ast_shovel_effect_handlers[2];
 static struct {
   bool ready;
@@ -697,6 +702,25 @@ void Ancilla_ExecuteAll() {  // 88832b
   }
 }
 
+// Original $88:CC41. The shared dispatcher decrements the timer only
+// outside submodules; the spark advances three draw phases and retires.
+static void AstAncilla44_TimedPotionSpark(int k) {
+  if (!ast_timed_potion.ready) Die("Missing original AST timed potion tables");
+  if (!ancilla_timer[k]) {
+    ancilla_timer[k] = 4;
+    if (++ancilla_item_to_link[k] == 3) { ancilla_type[k] = 0; return; }
+  }
+  unsigned phase = ancilla_item_to_link[k];
+  if (phase >= 3) Die("Invalid original AST timed potion spark phase");
+  WORD(g_ram[0x0e]) = 4;
+  Oam_AllocateFromRegionC(4);
+  Point16U pt;
+  Ancilla_PrepOamCoord(k, &pt);
+  WORD(g_ram[0]) = pt.y; WORD(g_ram[2]) = WORD(g_ram[4]) = pt.x;
+  Ancilla_SetOam(GetOamCurPtr(), pt.x, pt.y, ast_timed_potion.chr[phase],
+                 ast_timed_potion.prop[phase] | HIBYTE(oam_priority_value), 0);
+}
+
 static void AstAncilla45_OpeningAnnouncement(int k) {
   if (ancilla_aux_timer[k]) ancilla_aux_timer[k]--;
   if (!ancilla_aux_timer[k]) {
@@ -767,7 +791,7 @@ static void AstAncilla49_EndingSwordSparkle(int k) {
 
 void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
   if (k < 6) {
-    if (ZeldaAstOriginalCampaign() && (type == 0x0d || type == 0x3c || type == 0x2a || type == 0x2b || type == 0x1b || type == 0x16 || type == 0x17)) g_ram[0x0e] = ancilla_numspr[k];
+    if (ZeldaAstOriginalCampaign() && (type == 0x0d || type == 0x3c || type == 0x2a || type == 0x2b || type == 0x1b || type == 0x16 || type == 0x17 || type == 0x44)) g_ram[0x0e] = ancilla_numspr[k];
     ancilla_oam_idx[k] = Ancilla_AllocateOamFromRegion_A_or_D_or_F(k, ancilla_numspr[k]);
   }
 
@@ -792,6 +816,11 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     if (type == 0x22) {
       if (!ZeldaAstRunReceiptUpdate(k)) Die("Unsupported original AST receipt update");
       return;
+    }
+    if (type == 0x44) {
+      if (k < 6) g_ram[0x0f] = 0;
+      WORD(g_ram[0]) = ast_timed_potion.handler;
+      AstAncilla44_TimedPotionSpark(k); return;
     }
     if (type == 0x45) { AstAncilla45_OpeningAnnouncement(k); return; }
     if (type == 0x48) { AstAncilla48_EndingBurst(k); return; }
@@ -7196,6 +7225,25 @@ int Ancilla_AddAncilla(uint8 a, uint8 y) {  // 899ce2
   return k;
 }
 
+// Original $89:914B. This uses the shared slot allocator and world-space
+// coordinates; the phase offset depends on the logical frame counter.
+void Ancilla_AstTimedPotionSpark(void) {
+  if (!ast_timed_potion.ready) Die("Missing original AST timed potion tables");
+  if (link_direction_facing > 6 || (link_direction_facing & 1)) Die("Invalid original AST timed potion facing");
+  g_ram[0x0e] = 2; g_ram[0x0f] = 1;
+  int k = Ancilla_AllocInit(0x44, 1);
+  if (k < 0) return;
+  Ancilla_InitAllocatedSlot(k, 0x44, ast_timed_potion.numspr);
+  ancilla_timer[k] = 3;
+  ancilla_item_to_link[k] = 0;
+  uint16 y = link_y_coord - link_z_coord + 7;
+  uint16 x = link_x_coord + ast_timed_potion.facing_x[link_direction_facing >> 1] +
+               ast_timed_potion.phase_x[(frame_counter & 14) >> 1];
+  WORD(g_ram[0]) = y; WORD(g_ram[2]) = x;
+  Ancilla_SetXY(k, x, y);
+  g_ram[0x0e] = ast_timed_potion.numspr;
+}
+
 // Original $89:9235. Type $48 is beyond ALTTP's allocation property table;
 // the caller supplies the actual original value. No new effect renderer here.
 void Ancilla_AstEndingEffect(uint8 numspr) {
@@ -7486,6 +7534,27 @@ static const uint8 *AstSpinOperand(const uint8 *bank, unsigned pc, uint8 op, uns
   return addr >= 0x8000 && addr + bytes <= 0x10000 ? bank + addr - 0x8000 : NULL;
 }
 
+static bool ConfigureAstTimedPotion(const uint8 *rom) {
+  ast_timed_potion.ready = false;
+  const uint8 *b8 = rom + 8 * 0x8000, *b9 = rom + 9 * 0x8000;
+  ast_timed_potion.handler = WORD(b8[0x38b + 2 * (0x44 - 1)]);
+  if (ast_timed_potion.handler != 0xcc41) return false;
+  const uint8 *facing = AstSpinOperand(b9, 0x9163, 0xb9, 8);
+  const uint8 *phase = AstSpinOperand(b9, 0x9182, 0x79, 16);
+  const uint8 *chr = AstSpinOperand(b8, 0xcc6c, 0xbd, 3);
+  const uint8 *prop = AstSpinOperand(b8, 0xcc72, 0xbd, 3);
+  const uint8 *alloc = b9 + 0x1f8c;
+  if (!facing || !phase || !chr || !prop || alloc[0] != 0xbf || alloc[3] != 0x88) return false;
+  unsigned addr = WORD(alloc[1]);
+  if (addr < 0x8000 || addr + 0x44 >= 0x10000) return false;
+  ast_timed_potion.numspr = b8[addr - 0x8000 + 0x44];
+  for (unsigned i=0; i<4; i++) ast_timed_potion.facing_x[i] = WORD(facing[2*i]);
+  for (unsigned i=0; i<8; i++) ast_timed_potion.phase_x[i] = WORD(phase[2*i]);
+  memcpy(ast_timed_potion.chr, chr, 3); memcpy(ast_timed_potion.prop, prop, 3);
+  ast_timed_potion.ready = true;
+  return true;
+}
+
 static bool ConfigureAstShovelEffects(const uint8 *rom) {
   const uint8 *b8 = rom + 8 * 0x8000, *b9 = rom + 9 * 0x8000;
   const uint8 *dispatch = b8 + 0x38b + (0x16 - 1) * 2;
@@ -7610,7 +7679,7 @@ bool ZeldaConfigureAstSwordCharge(const uint8 *rom, size_t size) {
     ast_charge_y[i] = bank[y] | bank[y+1] << 8;
     if ((ast_charge_mask_y[i] && ast_charge_mask_x[i]) || (!ast_charge_mask_y[i] && !ast_charge_mask_x[i])) return false;
   }
-  if (!ConfigureAstSpinEffect(rom) || !ConfigureAstWallTap(rom) || !ConfigureAstShovelEffects(rom)) return false;
+  if (!ConfigureAstSpinEffect(rom) || !ConfigureAstWallTap(rom) || !ConfigureAstShovelEffects(rom) || !ConfigureAstTimedPotion(rom)) return false;
   ast_charge_ready = true;
   return true;
 }
