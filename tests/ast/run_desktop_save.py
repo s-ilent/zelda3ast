@@ -19,6 +19,7 @@ import wave
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/ast"))
 import soundlink_align as align
+from pack_broadcast_replay import pack as pack_replay
 
 
 def main():
@@ -38,6 +39,7 @@ def main():
     parser.add_argument('--programme-map', action='store_true', help='use a measured-style map with a deliberate gap and cut')
     parser.add_argument('--pause-route', action='store_true', help='pause outside and verify paced resumption')
     parser.add_argument('--input-route', action='store_true', help='test modifier release, overlapping digital inputs, analog restoration and focus loss after natural room exit')
+    parser.add_argument('--packet-replay', choices=('synthetic', 'reconstruction'), help='exercise explicit native SRAM output with a test-only clock correction')
     args = parser.parse_args()
     if args.input_route and (not args.routes or args.pause_route):
         parser.error('--input-route requires --routes and is separate from --pause-route')
@@ -63,10 +65,26 @@ def main():
                     data = z.read(next(n for n in z.namelist() if marker in n and n.endswith(suffix)))
                     assert hashlib.sha256(data).hexdigest() == hashes[f'{kind}_w{w}']
                     (root / f'{kind}{w}.rom').write_bytes(data)
+        if args.packet_replay:
+            # A test fixture, not recovered broadcast timing. Correct the clock
+            # from minute 6 to 7 before any natural room-exit route completes.
+            for week in range(1, 5):
+                arrivals = []
+                for poll, minute, marker in ((0, 6, 0x19), (60, 7, 0x21)):
+                    packet = bytearray(18)
+                    packet[5:7] = b'\x01\x01'
+                    packet[11:13] = bytes((minute, week))
+                    packet[14:16] = b'\x55\x55'
+                    packet[17] = marker
+                    arrivals.append(dict(poll=poll, transmission=0x2345, status=0x80, packet=packet.hex()))
+                (root / f'replay{week}.pkt').write_bytes(pack_replay(dict(version=1,
+                    kind=args.packet_replay, episode=week, channel=0x2345,
+                    provenance='synthetic regression inputs, not historical timing', arrivals=arrivals)))
         if args.programme_kind:
             # Deliberately different lead-in from the time-selected programme.
             rate = 32000 if args.programme_kind == 'japanese-recording' else 44100
-            data = struct.pack('<hh', -1000, 1000) * (rate * 2) + struct.pack('<hh', 14000, -12000) * (rate * 35)
+            duration = 100 if args.packet_replay else 35
+            data = struct.pack('<hh', -1000, 1000) * (rate * 2) + struct.pack('<hh', 14000, -12000) * (rate * duration)
             media = root / 'programme.pcm'
             if args.programme_kind == 'japanese-recording':
                 media = root / 'programme.wav'
@@ -83,7 +101,7 @@ def main():
                     m = dict(version=1, episode=week, kind='original-mixed' if args.programme_kind == 'japanese-recording' else 'reconstruction',
                              provenance='synthetic test fixture, no real programme audio', pcm=actual, segments=[
                                  dict(anchors=[anchor(360000, rate * 2), anchor(361000, rate * 3)]),
-                                 dict(anchors=[anchor(362000, rate * 4), anchor(394000, rate * 36)])])
+                                 dict(anchors=[anchor(362000, rate * 4), anchor(459000 if args.packet_replay else 394000, rate * (duration + 1))])])
                     (root / f'programme{week}.map').write_bytes(align.pack_map(m, actual))
         # Test-only fast, muted software renderer. Never read a user's config.
         (root / 'zelda3.ini').write_text('[Graphics]\nOutputMethod=SDL-Software\nWindowScale=1\nNewRenderer=1\n[General]\nDisableFrameDelay=1\n')
@@ -112,6 +130,9 @@ def main():
             command += ['--sram', str(source)] if source else ['--fresh']
             if output:
                 command += ['--save-out', str(output)]
+            if args.packet_replay:
+                command += ['--broadcast-packets', str(root / f'replay{w}.pkt')]
+                env['AST_TEST_REPLAY_SAVE'] = '1'
             if args.programme_kind:
                 env['AST_TEST_PROGRAMME'] = '1'
                 command += ['--broadcast-audio', str(media), '--broadcast-kind', args.programme_kind,
@@ -132,6 +153,8 @@ def main():
                     if args.programme_kind:
                         mix = next(l for l in result.stdout.splitlines() if l.startswith('PROGRAMME_AUDIO '))
                         print(mix, flush=True)
+                if args.packet_replay and args.routes:
+                    assert 'REPLAY_SAVE minute=7 marker=33' in result.stdout, result.stdout
                 data = snapshot.read_bytes()
                 assert len(data) == 16384
                 checksum = int.from_bytes(data[4:6], 'little')

@@ -1,5 +1,7 @@
 // Headless real host API, not an SDL or independent original-frame test.
 #include "src/ast_host.h"
+#include "src/ast_save.h"
+#include <string.h>
 #include "src/zelda_rtl.h"
 #include "src/config.h"
 #include "src/sprite.h"
@@ -39,5 +41,13 @@ int main(int argc, char **argv) {
   assert(!has_replay || (g_ram[0x1fff0] == 0x21 && g_ram[0x1ffff] == 7));
   printf("host week=%u replay=%u frames=64 initial_ticks=%u final_ticks=%u marker=%u\n",week,has_replay,start,WORD(g_ram[0x1fffa]),g_ram[0x1fff0]);
   assert(AstHostFlushSave(true));
+  for (int i = 1; i + 1 < argc; ++i) {
+    if (!strcmp(argv[i], "--save-out")) {
+      uint8 image[kAstSaveSize];
+      assert(AstSaveRead(argv[i + 1], image) == kAstSaveOk);
+      assert(g_zenv.sram_size == sizeof(image));
+      assert(!memcmp(image, g_zenv.sram, sizeof(image)));
+    }
+  }
   return 0;
 }

@@ -240,6 +240,11 @@ int SDL_PollEvent(SDL_Event *e) {
         return real(e);
       }
       assert(!g_zenv.ast_reference_seeded && g_zenv.sram_size==0x4000);
+      if (getenv("AST_TEST_REPLAY_SAVE") && getenv("AST_TEST_ROUTE")) {
+        assert(g_ram[0x1ffff] == 7 && g_ram[0x1fff0] == 0x21);
+        assert(WORD(g_ram[0x1fff7]) == 0x2345);
+        printf("REPLAY_SAVE minute=%u marker=%u\n", g_ram[0x1ffff], g_ram[0x1fff0]);
+      }
       const char *path=getenv("AST_TEST_SRAM"); assert(path);
       FILE *f=fopen(path,"wb"); assert(f && fwrite(g_zenv.sram,1,g_zenv.sram_size,f)==g_zenv.sram_size && !fclose(f));
       const char *remove = getenv("AST_TEST_REMOVE_OUTPUT"), *replace = getenv("AST_TEST_REPLACE_OUTPUT");
