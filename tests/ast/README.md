@@ -1066,7 +1066,7 @@ and now uses the same validator.
 
 ## Parallel mandatory world probes
 
-The full checkout and authenticated-export gates execute the 54 independent
+The full checkout and authenticated-export gates execute the 68 independent
 Track A world-route probe processes with a bounded worker pool (default 2).
 All per-process ROM and asset inputs are unchanged and read-only. Each
 process has its own native/reference state and private working directory.
@@ -1106,3 +1106,7 @@ starting-room sword gate retain all prior coverage.
 ## AST108 integrated weather and ledge routes
 
 Mandatory world verification adds the continuous weather routes, full north-edge crossing, original witch idle and boundary fixtures, and diagonal ledge hop/landing plus the extended crossing. The shared runner retains all prior counts and the sword gate. The world batch now has 54 processes; full gate has 98 processes. All original references remain independent. See #124 and #126 for fixture boundaries and restrictions.
+
+## AST109–110 integrated exploration and crab comparisons
+
+The full gate now requires 112 processes (68 parallel world tasks), preserving all 98 previous cases. Additional checks cover 65,536 OAM preparation/removal calls, 65,536 active crab dispatcher calls and 32,768 palette row operations, as well as the existing seven Week 1 initial edge identities advanced through separate 1,100- and 2,200-frame continuous controller routes. The new 6,475 and 7,700 incremental frame records require matching compared memory, ordered movement and route transitions. Earlier crossing and sword coverage remains mandatory. No additional comparison exclusions; no unrestricted traversal or physical timing claim.
