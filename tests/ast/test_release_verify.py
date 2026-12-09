@@ -51,6 +51,18 @@ class ReleaseVerifyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Incomplete mandatory gate'):
             validate_report(report, 'full')
 
+    def test_missing_sword_coverage_rejected(self):
+        report = self.passing_full()
+        report['counts'].pop('sword_frames')
+        with self.assertRaisesRegex(ValueError, 'Incomplete mandatory gate'):
+            validate_report(report, 'full')
+
+    def test_missing_sword_execution_rejected(self):
+        report = self.passing_full()
+        report['cases'] = [c for c in report['cases'] if c['test'] != 'starting-room-sword-w4-s3']
+        with self.assertRaisesRegex(ValueError, 'Incomplete mandatory or pristine executions'):
+            validate_report(report, 'full')
+
     def test_missing_and_duplicate_execution_rejected(self):
         report = self.passing_full()
         report['cases'][-1] = report['cases'][0]
