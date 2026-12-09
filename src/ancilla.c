@@ -13,6 +13,8 @@
 #include "sprite_main.h"
 #include "assets.h"
 
+static uint16 ast_charge_handlers[2];
+
 static const uint8 kAncilla_Pflags[70] = {
   0,    8,  0xc, 0x10, 0x10,    4, 0x10, 0x18,    8,    8,    8,    0, 0x14, 0, 0x10, 0x28,
   0x18, 0x10, 0x10, 0x10, 0x10,  0xc,    8,    8, 0x50,    0, 0x10,    8, 0x40, 0,  0xc, 0x24,
@@ -737,6 +739,7 @@ static void AstAncilla49_EndingSwordSparkle(int k) {
 
 void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
   if (k < 6) {
+    if (ZeldaAstOriginalCampaign() && (type == 0x0d || type == 0x3c)) g_ram[0x0e] = ancilla_numspr[k];
     ancilla_oam_idx[k] = Ancilla_AllocateOamFromRegion_A_or_D_or_F(k, ancilla_numspr[k]);
   }
 
@@ -744,6 +747,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     ancilla_timer[k]--;
 
   if (ZeldaAstOriginalCampaign()) {
+    if (type == 0x0d || type == 0x3c) WORD(g_ram[0]) = ast_charge_handlers[type == 0x3c];
     if (type == 0x22) {
       if (!ZeldaAstRunReceiptUpdate(k)) Die("Unsupported original AST receipt update");
       return;
@@ -753,7 +757,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     if (type == 0x49) { AstAncilla49_EndingSwordSparkle(k); return; }
     if (player_is_indoors && ZeldaGetMainModule() == 7) {
       switch (type) {
-      case 5: case 6: case 7: case 9: case 10: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
+      case 5: case 6: case 7: case 9: case 10: case 0x0d: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
       case 0x20: case 0x21: case 0x26: case 0x2f: break;
       default: Die("Unsupported original AST auxiliary object handler");
       }
@@ -3440,6 +3444,10 @@ void Ancilla3C_SpinAttackChargeSparkle(int k) {  // 88c1ea
   ancilla_oam_idx[k] = Ancilla_AllocateOamFromRegion_A_or_D_or_F(k, 4);
   Point16U info;
   Ancilla_PrepOamCoord(k, &info);
+  if (ZeldaAstOriginalCampaign()) {
+    WORD(g_ram[0]) = info.y; WORD(g_ram[2]) = WORD(g_ram[4]) = info.x;
+    g_ram[0x0e] = 4;
+  }
   int j = ancilla_item_to_link[k];
   Ancilla_SetOam(GetOamCurPtr(), info.x, info.y,
                  kSwordChargeSpark_Char[j], kSwordChargeSpark_Flags[j] | HIBYTE(oam_priority_value), 0);
@@ -4784,6 +4792,7 @@ void Ancilla0D_SpinAttackFullChargeSpark(int k) {  // 88ddca
   static const uint8 kSwordFullChargeSpark_Flags[4] = {0x20, 0x10, 0x30, 0x20};
 
   ancilla_oam_idx[k] = Ancilla_AllocateOamFromRegion_A_or_D_or_F(k, 4);
+  if (ZeldaAstOriginalCampaign()) g_ram[0x0e] = 4;
 
   if (!ancilla_timer[k]) {
     ancilla_type[k] = 0;
@@ -4795,6 +4804,7 @@ void Ancilla0D_SpinAttackFullChargeSpark(int k) {  // 88ddca
   uint16 x = link_x_coord + kSwordFullChargeSpark_X[j] - BG2HOFS_copy2;
   uint16 y = link_y_coord + kSwordFullChargeSpark_Y[j] - BG2VOFS_copy2;
 
+  if (ZeldaAstOriginalCampaign()) { WORD(g_ram[0]) = y; WORD(g_ram[2]) = x; }
   oam_priority_value = kSwordFullChargeSpark_Flags[ancilla_floor[k]] << 8;
   OamEnt *oam = GetOamCurPtr();
   Ancilla_SetOam(oam, x, y, 0xd7, HIBYTE(oam_priority_value) | 2, 0);
@@ -7306,6 +7316,46 @@ void AddSwordBeam(uint8 y) {  // 8ff67b
   }
 }
 
+static uint8 ast_charge_mask_y[4], ast_charge_mask_x[4];
+static uint16 ast_charge_x[4], ast_charge_y[4];
+static bool ast_charge_ready;
+
+bool ZeldaConfigureAstSwordCharge(const uint8 *rom, size_t size) {
+  ast_charge_ready = false;
+  if (!rom || size != 0x100000) return false;
+  const uint8 *dispatch = rom + 8 * 0x8000 + 0x37f;
+  if (memcmp(dispatch, "\x8b\x83\x85\x00\xb9\x8c\x83\x85\x01\x6c\x00\x00", 12)) return false;
+  const uint8 *table = dispatch + 12;
+  for (unsigned i = 0; i < 2; i++) {
+    unsigned j = 2 * ((i ? 0x3c : 0x0d) - 1);
+    ast_charge_handlers[i] = table[j] | table[j+1] << 8;
+    if (ast_charge_handlers[i] < 0x8000) return false;
+  }
+  const uint8 *bank = rom + 0x1d * 0x8000;
+  const uint8 *p = bank + 0x7332;
+  if (memcmp(p, "\x8b\x4b\xab\xa2\x09", 5)) return false;
+  // Original $9D:F35C/F373 mask operands and $F3B7/F3D0
+  // coordinate table operands. Validate the opcodes and bounds.
+  const unsigned op[] = {0xf35c, 0xf373, 0xf3b7, 0xf3d0};
+  unsigned addr[4];
+  for (unsigned i = 0; i < 4; i++) {
+    const uint8 *q = bank + op[i] - 0x8000;
+    if (q[0] != 0xb9 && q[0] != 0x79) return false;
+    addr[i] = q[1] | q[2] << 8;
+    if (addr[i] < 0x8000 || addr[i] > 0xfff8) return false;
+  }
+  for (unsigned i = 0; i < 4; i++) {
+    ast_charge_mask_y[i] = bank[addr[0] - 0x8000 + i];
+    ast_charge_mask_x[i] = bank[addr[1] - 0x8000 + i];
+    unsigned y = addr[2] - 0x8000 + i * 2, x = addr[3] - 0x8000 + i * 2;
+    ast_charge_x[i] = bank[x] | bank[x+1] << 8;
+    ast_charge_y[i] = bank[y] | bank[y+1] << 8;
+    if ((ast_charge_mask_y[i] && ast_charge_mask_x[i]) || (!ast_charge_mask_y[i] && !ast_charge_mask_x[i])) return false;
+  }
+  ast_charge_ready = true;
+  return true;
+}
+
 void AncillaSpawn_SwordChargeSparkle() {  // 8ff979
   static const uint8 kSwordChargeSparkle_A[4] = {0, 0, 7, 7};
   static const uint8 kSwordChargeSparkle_B[4] = {0x70, 0x70, 0, 0};
@@ -7320,22 +7370,34 @@ void AncillaSpawn_SwordChargeSparkle() {  // 8ff979
   ancilla_floor[k] = link_is_on_lower_level;
   int j = link_direction_facing >> 1;
   int8 x = 0, y = 0;
-  uint8 m0 = kSwordChargeSparkle_A[j];
+  bool original = ZeldaAstOriginalCampaign();
+  if (original && (!ast_charge_ready || (unsigned)j >= 4)) Die("Invalid original AST sword charge context");
+  uint8 m0 = original ? ast_charge_mask_y[j] : kSwordChargeSparkle_A[j];
   if (!m0) {
     y = link_spin_attack_step_counter >> 2;
     if (j == 0)
       y = -y;
   }
-  uint8 m1 = kSwordChargeSparkle_B[j];
+  uint8 m1 = original ? ast_charge_mask_x[j] : kSwordChargeSparkle_B[j];
   if (!m1) {
     x = link_spin_attack_step_counter >> 2;
     if (j == 2)
       x = -x;
   }
-  uint8 r = GetRandomNumber();
-  Ancilla_SetXY(k,
-    link_x_coord + x + kSwordChargeSparkle_X[j] + ((r & m1) >> 4),
-    link_y_coord + y + kSwordChargeSparkle_Y[j] + (r & m0));
+  // The direction comparison following the LSRs sets carry before RNG.
+  bool carry = true;
+  uint8 r = original ? Sprite_AstRandom(&carry) : GetRandomNumber();
+  uint16 px = link_x_coord + x + (original ? ast_charge_x[j] : kSwordChargeSparkle_X[j]) + ((r & m1) >> 4);
+  uint16 py = link_y_coord + y + (original ? ast_charge_y[j] : kSwordChargeSparkle_Y[j]) + (r & m0);
+  if (original) {
+    g_ram[0x74] = y; g_ram[0x75] = x;
+    g_ram[0x72] = m0; g_ram[0x73] = m1;
+    g_ram[8] = r;
+    WORD(g_ram[4]) = r & m0;
+    WORD(g_ram[6]) = (r & m1) >> 4;
+    WORD(g_ram[0]) = py; WORD(g_ram[2]) = px;
+  }
+  Ancilla_SetXY(k, px, py);
 }
 
 int DashTremor_TwiddleOffset(int k) {  // 8ffafe

@@ -2407,6 +2407,7 @@ void HandleSwordControls() {  // 879d72
     if (link_spin_attack_step_counter < 48) {
       Link_ResetSwordAndItemUsage();
     } else {
+      if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST spin release");
       Link_ResetSwordAndItemUsage();
       link_spin_attack_step_counter = 0;
       Link_ActivateSpinAttack();
@@ -2423,8 +2424,15 @@ void Link_ResetSwordAndItemUsage() {  // 879d84
   link_cant_change_direction &= ~1;
 }
 
+static void CalculateChargedSwordHitBox(void) {
+  if (ZeldaAstOriginalCampaign() && link_sword_type && link_sword_type != 0xff) {
+    WORD(g_ram[2]) = button_b_frames == 9 ? 9 : button_b_frames - 10;
+    if (button_b_frames != 9) WORD(g_ram[4]) = link_direction_facing * 40;
+  }
+  CalculateSwordHitBox();
+}
+
 void Player_Sword_SpinAttackJerks_HoldDown() {  // 879d9f
-  if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST charged sword attack");
   if ((bitmask_of_dragstate & 0x80) || (bitmask_of_dragstate & 9) == 0) {
     if (set_when_damaging_enemies == 0) {
       button_b_frames = 9;
@@ -2443,12 +2451,19 @@ void Player_Sword_SpinAttackJerks_HoldDown() {  // 879d9f
         if (link_spin_attack_step_counter >= 6 && (frame_counter & 3) == 0)
           AncillaSpawn_SwordChargeSparkle();
 
-        if (link_spin_attack_step_counter < 64 && ++link_spin_attack_step_counter == 48) {
-          Ancilla_Sfx2_Near(55);
-          AncillaAdd_ChargedSpinAttackSparkle();
+        if (link_spin_attack_step_counter < 64) {
+          ++link_spin_attack_step_counter;
+          // Original $87:A09D: the timed bonus increments the charge a
+          // second time, before the exact 48-step sound/effect test.
+          if (ZeldaAstOriginalCampaign() && WORD(g_ram[0x2b6]))
+            ++link_spin_attack_step_counter;
+          if (link_spin_attack_step_counter == 48) {
+            Ancilla_Sfx2_Near(55);
+            AncillaAdd_ChargedSpinAttackSparkle();
+          }
         }
       } else {
-        CalculateSwordHitBox();
+        CalculateChargedSwordHitBox();
       }
       return;
     } else if (set_when_damaging_enemies == 1) {
@@ -2466,6 +2481,7 @@ void Player_Sword_SpinAttackJerks_HoldDown() {  // 879d9f
     uint8 frames = button_b_frames + 1;
     if (frames == 13) {
       if ((uint8)(link_sword_type + 1) & ~1 && (bitmask_of_dragstate & 9)) {
+        if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST sword wall tap");
         AncillaAdd_WallTapSpark(27, 1);
         Ancilla_Sfx2_Near((bitmask_of_dragstate & 8) ? 6 : 5);
         TileDetect_MainHandler(1);
@@ -2475,7 +2491,7 @@ void Player_Sword_SpinAttackJerks_HoldDown() {  // 879d9f
     button_b_frames = frames;
     link_delay_timer_spin_attack = kSpinAttackDelays[button_b_frames];
   }
-  CalculateSwordHitBox();
+  CalculateChargedSwordHitBox();
 }
 
 void LinkItem_Rod() {  // 879eef
@@ -3681,6 +3697,7 @@ bool ZeldaConfigureAstPlayerMagic(const uint8 *rom, size_t size, unsigned week) 
     if (!cost || cost > 32) return false;
     ast_magic_costs[i] = cost;
   }
+  if (!ZeldaConfigureAstSwordCharge(rom, size)) return false;
   ast_magic_ready = true;
   return true;
 }
