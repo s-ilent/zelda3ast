@@ -120,7 +120,7 @@ def main():
             assert result.returncode == expect, (w, i, a, mode, result.returncode, result.stdout, result.stderr)
             if (expect == 0 or conflict) and mode == '--opening-preview':
                 if args.routes:
-                    marker = 'INPUT_ROUTE checks=12 errors=0' if args.input_route else 'SAVE_ROUTE '
+                    marker = 'INPUT_ROUTE checks=26 errors=0 detached=3' if args.input_route else 'SAVE_ROUTE '
                     assert marker in result.stdout, result.stdout
                 if args.pause_route:
                     print(next(l for l in result.stdout.splitlines() if l.startswith('PAUSE_ROUTE ')), flush=True)
