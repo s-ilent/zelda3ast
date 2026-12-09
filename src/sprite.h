@@ -91,6 +91,7 @@ void Sprite_AstRunWeatherNpc(int k);
 void Sprite_LoadAstDamageData(void);
 void Sprite_SetAstCounterSource(uint8 (*sample)(void *), void *context);
 bool Sprite_AstHasCounterSource(void);
+void Sprite_AstPrepareShopkeeper(int k);
 // Original inventory bee hook: true when the actual spawn operation is required.
 bool Sprite_AstNeedsInventoryBee(void);
 uint8 Sprite_AstRandom(bool *carry);

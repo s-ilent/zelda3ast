@@ -4979,17 +4979,59 @@ int Sprite_SpawnDynamicallyEx(int k, uint8 what, SpriteSpawnInfo *info, int j) {
   return j;
 }
 
+// Publish the original allocator's direct-page source coordinates.
+static void AstPublishSpawnScratch(const SpriteSpawnInfo *info) {
+  g_ram[0] = info->r0_x; g_ram[1] = info->r0_x >> 8;
+  g_ram[2] = info->r2_y; g_ram[3] = info->r2_y >> 8;
+  g_ram[4] = info->r4_z;
+  g_ram[5] = info->r5_overlord_x; g_ram[6] = info->r5_overlord_x >> 8;
+  g_ram[7] = info->r7_overlord_y; g_ram[8] = info->r7_overlord_y >> 8;
+}
+
+// Original $9E:EE23 uses the ordinary bounded allocator with source
+// coordinates and an extracted signed shop-position offset.
+static void AstSpawnShopItem(int k, unsigned pos, uint8 what) {
+  if (pos >= 9) Die("Invalid original AST shop position");
+  SpriteSpawnInfo info;
+  int j = Sprite_SpawnDynamicallyEx(k, 0xbb, &info, 12);
+  if (j < 0) Die("Original AST shop item allocator exhausted");
+  AstPublishSpawnScratch(&info);
+  sprite_ignore_projectile[j] = sprite_subtype2[j] = what;
+  Sprite_SetX(j, info.r0_x + ast_sprites.shop_item_x[pos]);
+  Sprite_SetY(j, (info.r2_y & 0xff00) | (uint8)(info.r2_y + 0x27));
+  sprite_flags2[j] |= 4;
+}
+
+void Sprite_AstPrepareShopkeeper(int k) {
+  if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled) abort();
+  Sprite_SetX(k, Sprite_GetX(k) + 8);
+  sprite_ignore_projectile[k]++;
+  sprite_flags2[k] |= 2;
+  sprite_oam_flags[k] |= 12;
+  sprite_flags3[k] |= 16;
+  unsigned i = 0;
+  while (i < 13 && ast_sprites.shop_rooms[i] != BYTE(dungeon_room_index)) i++;
+  if (i == 13) Die("Original AST shop room selector not present");
+  switch (ast_sprites.shop_prep[i]) {
+  case 0x8b81: AstSpawnShopItem(k, 3, 7); AstSpawnShopItem(k, 4, 11); break;
+  case 0x8b92: AstSpawnShopItem(k, 6, 7); AstSpawnShopItem(k, 7, 11); AstSpawnShopItem(k, 8, 12); break;
+  case 0x8bab: sprite_subtype2[k] = 4; minigame_credits = 0xff; break;
+  case 0x8baf: sprite_subtype2[k] = sprite_graphics[k] = 1; minigame_credits = 0xff; break;
+  case 0x8bb6: sprite_subtype2[k] = 3; minigame_credits = 0xff; break;
+  case 0x8bc1: AstSpawnShopItem(k, 0, 7); AstSpawnShopItem(k, 1, 10); AstSpawnShopItem(k, 2, 12); break;
+  case 0x8bda: sprite_subtype2[k] = 2; break;
+  case 0x8be0: sprite_subtype2[k] = 5; break;
+  default: abort();
+  }
+}
+
 // Shared original scripted allocator, also used by broadcast actor cues.
 int Sprite_AstSpawnScripted(unsigned source_slot, uint8 what) {
   assert(ast_sprites.enabled && source_slot <= 24);
   SpriteSpawnInfo info;
   int j = Sprite_SpawnDynamically(source_slot, what, &info);
   if (j < 0) return j;
-  g_ram[0] = info.r0_x; g_ram[1] = info.r0_x >> 8;
-  g_ram[2] = info.r2_y; g_ram[3] = info.r2_y >> 8;
-  g_ram[4] = info.r4_z;
-  g_ram[5] = info.r5_overlord_x; g_ram[6] = info.r5_overlord_x >> 8;
-  g_ram[7] = info.r7_overlord_y; g_ram[8] = info.r7_overlord_y >> 8;
+  AstPublishSpawnScratch(&info);
   return j;
 }
 

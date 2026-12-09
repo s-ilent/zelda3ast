@@ -57,7 +57,7 @@ bool Sprite_AstPrepSupported(unsigned type) {
     case 0xE0:
     case 0xE4:
       return true;
-    case 0x11: case 0x1E: case 0x36: case 0x73: case 0xA7: case 0xCE: return ZeldaAstOriginalCampaign();
+    case 0xEB: case 0xBB: case 0xE3: case 0x11: case 0x1E: case 0x36: case 0x73: case 0xA7: case 0xCE: return ZeldaAstOriginalCampaign();
     default: return false;
   }
 }
@@ -118,6 +118,7 @@ bool Sprite_TryInitializeAst(int k) {
     case 0xB2: SpritePrep_NiceBee(k); break;
     case 0xB3: SpritePrep_PedestalPlaque(k); break;
     case 0xBA: SpritePrep_Whirlpool(k); break;
+    case 0xBB: Sprite_AstPrepareShopkeeper(k); break;
     case 0xBC: SpritePrep_IgnoreProjectiles(k); break;
     case 0xC4: SpritePrep_DoNothingA(k); break;
     case 0xC5: SpritePrep_IgnoreProjectiles(k); break;
@@ -158,7 +159,25 @@ bool Sprite_TryInitializeAst(int k) {
     case 0xDA: SpritePrep_Absorbable(k); break;
     case 0xDC: SpritePrep_Absorbable(k); break;
     case 0xE0: SpritePrep_Absorbable(k); break;
+    case 0xE3: {
+      bool carry = false;
+      sprite_A[k] = Sprite_AstRandom(&carry) & 1;
+      sprite_D[k] = sprite_A[k] ^ 1;
+      SpritePrep_Absorbable(k);
+      break;
+    }
     case 0xE4: SpritePrep_SmallKey(k); break;
+    case 0xEB:
+      // Original $85:EC02, including the scripted first-episode reward.
+      if (!player_is_indoors && BYTE(overworld_screen_index) == 0x0f && !g_ram[0x2b2] && !g_ram[0x1e0a]) {
+        sprite_ignore_projectile[k]++;
+        sprite_ai_state[k] = 2;
+      } else {
+        if (player_is_indoors && BYTE(dungeon_room_index) == 0x6b)
+          sprite_ai_state[k] = 3;
+        HeartUpgrade_CheckIfAlreadyObtained(k);
+      }
+      break;
     default: abort();
   }
   return true;
