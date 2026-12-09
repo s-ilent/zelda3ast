@@ -4756,6 +4756,12 @@ void Dungeon_HandleRoomTags() {  // 81c2fd
       return;
 
     g_ram[14] = 0;
+    // The original AST table has 67 slots (tags $40-$42 exist, and $41/$42 are
+    // chest tags). Native has 64, so an unguarded index would call into the
+    // following door-animation data. Fail closed until those handlers are ported.
+    if (ZeldaAstOriginalCampaign() &&
+        (dung_hdr_tag[0] >= countof(kDungTagroutines) || dung_hdr_tag[1] >= countof(kDungTagroutines)))
+      Die("Unsupported AST room tag");
     kDungTagroutines[dung_hdr_tag[0]](0);
     g_ram[14] = 1;
     kDungTagroutines[dung_hdr_tag[1]](1);
