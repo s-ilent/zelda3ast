@@ -87,6 +87,7 @@ void Dungeon_PrepareNextRoomQuadrantUpload();
 void WaterFlood_BuildOneQuadrantForVRAM();
 void TileMapPrep_NotWaterOnTag();
 void OrientLampLightCone();
+bool ZeldaAstPrepareBossExit(void);
 void PrepareDungeonExitFromBossFight();
 void SavePalaceDeaths();
 void Dungeon_LoadRoom();

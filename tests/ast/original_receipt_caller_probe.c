@@ -6,6 +6,7 @@
 #include "src/hud.h"
 #include "src/player.h"
 #include "src/dungeon.h"
+#include "src/sprite_main.h"
 
 static uint16 InitReceiptFixture(unsigned item, unsigned method, unsigned palace, unsigned scenario) {
   memset(g_ram, 0, 0x20000);
@@ -169,5 +170,30 @@ int main(int argc, char **argv) {
   }
   printf("chests=%u opened=%u denied=%u chest_instructions=%u guards=3\n",chests,opened,denied,chest_steps);
   printf("week=%u cases=%u instructions=%u\n", week, cases, steps);
+  unsigned heart_sources=0, npc_sources=0, reward_instructions=0;
+  for(unsigned source=0;source<2;source++)for(unsigned k=0;k<16;k++)for(unsigned f=0;f<32;f++) {
+    InitReceiptFixture(source?0x21:0x26,0,1,f%10);
+    sprite_state[k]=9;sprite_type[k]=source?0x1f:0xea;
+    sprite_ai_state[k]=2; sprite_A[k]=f&1; sprite_x_hi[k]=(f>>1)&1;
+    player_is_indoors=(f>>2)&1; overworld_screen_index=0x20+(f&15);
+    cur_palace_index_x2=2;dungeon_room_index=0x54;
+    dung_savegame_state_bits=0x10; save_dung_info[0x54]=0x5205;
+    g_ram[0xf280+BYTE(overworld_screen_index)]=0x22;
+    flag_is_link_immobilized=1;g_ram[0x1fe]=0xff;g_ram[0x1ff]=0x7f;
+    memcpy(ref_ram,g_ram,sizeof ref_ram);
+    Cpu *c=sn->cpu;c->k=c->db=source?0x86:0x85;c->pc=source?0xaf12:0xecf9;c->dp=0;c->e=false;c->sp=0x1fd;
+    cpu_setFlags(c,0x30);c->a=c->y=0;c->x=k;
+    unsigned n=0,low=c->sp;unsigned bank=c->k;
+    while(c->k!=bank||c->pc!=0x8000){assert(++n<500000);cpu_runOpcode(c);if(c->sp<low)low=c->sp;}
+    assert(c->sp==0x1ff);
+    if(source)Sprite_AstSickKidGrant(k);else Sprite_AstCollectHeartContainer(k);
+    unsigned diffs=0;
+    for(unsigned a=16;a<sizeof ref_ram;a++)if(!(a>low&&a<=0x1ff)&&!(a>=0xc8&&a<=0xcd)&&g_ram[a]!=ref_ram[a]){
+      if(diffs++<20)fprintf(stderr,"WRAM %05x native=%02x ref=%02x\n",a,g_ram[a],ref_ram[a]);
+    }
+    if(diffs){fprintf(stderr,"week=%u reward source=%u slot=%u fixture=%u diffs=%u\n",week,source,k,f,diffs);return 1;}
+    if(source)npc_sources++;else heart_sources++;reward_instructions+=n;
+  }
+  printf("heart_sources=%u npc_sources=%u reward_instructions=%u\n",heart_sources,npc_sources,reward_instructions);
   snes_free(sn); return 0;
 }

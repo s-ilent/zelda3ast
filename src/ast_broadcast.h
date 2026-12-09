@@ -21,6 +21,21 @@ void AstBroadcast_PollClock(uint8_t *ram, const AstBroadcastIo *io);
 // including busy-action deferral and shared HUD/graphics consumers.
 void AstBroadcast_TickTemporaryPowers(void);
 
+// Original rental-shop bookkeeping and buried-prize reservation/claim.
+// Payment, item receipt, digging and collision are separate caller operations.
+bool AstRental_Configure(const uint8_t *rom, size_t size, unsigned week);
+bool AstRental_CheckShovelShop(unsigned k);
+void AstRental_ReserveShovelTreasure(unsigned k, bool carry);
+void AstRental_BeginSword(void);
+bool AstRental_ClaimShovelTreasure(void);
+bool AstRental_TryPay(uint16_t price);
+typedef enum AstRentalPurchaseResult {
+  kAstRentalPurchased, kAstRentalInsufficient, kAstRentalAlreadyOwned,
+} AstRentalPurchaseResult;
+// Execute accepted-offer transaction; the NPC caller owns availability,
+// successful shovel dialogue and rejection feedback.
+AstRentalPurchaseResult AstRental_Purchase(unsigned k, unsigned item);
+
 // Activation and update are separate original calls. The callback observes the
 // already-shifted mask / decremented countdown. False stops at an unsupported
 // handler boundary; callers must fail closed, not continue gameplay.

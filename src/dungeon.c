@@ -2266,6 +2266,8 @@ static uint16 ast_room_doors[kAstRoomCount][17];
 static DungPalInfo ast_room_palettes[41];
 static uint16 ast_room_chest_masks[6];
 static unsigned ast_chest_directory, ast_chest_bytes;
+static uint8 ast_boss_from[8], ast_boss_to[8], ast_boss_limit[4];
+static uint16 ast_boss_exit_tiles[4];
 // Original door image offsets are +8 bytes relative to the ALTTP table.
 static uint16 ast_door_tiles[6442];
 static unsigned ast_room_block_bytes, ast_room_torch_bytes;
@@ -2292,6 +2294,29 @@ bool ZeldaConfigureAstDungeonRooms(const uint8 *rom, size_t size) {
   ast_room_ready = false;
   ast_floor_ready = false;
   if (!rom || size != 0x100000) return false;
+  // Original $80:E150 selects the exit using the episode's cumulative
+  // record count, scanning backwards (including repeated source rooms).
+  const uint8 *boss = rom + AstRoomOffset(0x80e165);
+  if (boss[0] != 0xbf || boss[3] != 0x80 || boss[8] != 0xdf || boss[11] != 0x80 ||
+      boss[14] != 0xbf || boss[17] != 0x80) return false;
+  unsigned lim = AstRoomRead(boss+1,2), from = AstRoomRead(boss+9,2), to = AstRoomRead(boss+15,2);
+  if (lim < 0x8000 || lim > 0xfffc || from < 0x8000 || from > 0xfff8 || to < 0x8000 || to > 0xfff8) return false;
+  memcpy(ast_boss_limit, rom + AstRoomOffset(0x800000 | lim), sizeof(ast_boss_limit));
+  memcpy(ast_boss_from, rom + AstRoomOffset(0x800000 | from), sizeof(ast_boss_from));
+  memcpy(ast_boss_to, rom + AstRoomOffset(0x800000 | to), sizeof(ast_boss_to));
+  for (unsigned i = 0; i < 4; i++)
+    if (!ast_boss_limit[i] || ast_boss_limit[i] > countof(ast_boss_from) || (i && ast_boss_limit[i] <= ast_boss_limit[i-1])) return false;
+  for (unsigned i = 0; i < countof(ast_boss_from); i++)
+    if (ast_boss_from[i] >= kAstRoomCount || ast_boss_to[i] >= kAstRoomCount) return false;
+  // The last palace replaces two 2x2 tiles rather than entering the iris.
+  // Use the original common-tile descriptor, not an ALTTP tile index.
+  const uint8 *tile_op = rom + AstRoomOffset(0x81dd87);
+  if (tile_op[0] != 0xbf || tile_op[3] != 0x81) return false;
+  unsigned tile_tab = AstRoomRead(tile_op+1,2);
+  if (tile_tab < 0x8000 || tile_tab > 0xffea) return false;
+  unsigned tile_off = AstRoomRead(rom + AstRoomOffset(0x810000 | tile_tab) + 20,2);
+  if (tile_off > sizeof(ast_door_tiles)-8 || (tile_off&1)) return false;
+  for (unsigned i = 0; i < 4; i++) ast_boss_exit_tiles[i] = AstRoomRead(rom + AstRoomOffset(0x809ce5) + tile_off + 2*i,2);
   const uint8 *header = rom + AstRoomOffset(0x81b67f);
   const uint8 *pal = rom + AstRoomOffset(0x81b6c8);
   if (header[0] != 0xbf || header[3] != 0x9f || pal[0] != 0xbf || pal[3] != 0x8c ||
@@ -2655,6 +2680,49 @@ void OrientLampLightCone() {  // 80f567
     if (t > kOrientLampBgTab4[idx]) t = kOrientLampBgTab4[idx];
     BG1HOFS_copy2 = t - kOrientLampBgTab3[idx];
   }
+}
+
+// Original $80:E150 through RTL. Resolve the real episode table before
+// mutating the room; an unknown source room has no defined original exit.
+bool ZeldaAstPrepareBossExit(void) {
+  if (!ZeldaAstOriginalCampaign() || !ast_room_ready || dungeon_room_index >= kAstRoomCount) return false;
+  unsigned episode = WORD(g_ram[0x2b2]), palace = BYTE(cur_palace_index_x2);
+  unsigned quadrant = (quadrant_fullsize_y << 2) + (quadrant_fullsize_x << 1) + link_quadrant_y + link_quadrant_x;
+  if (episode > 6 || (episode&1) || (palace != 0xff && (palace > 26 || (palace&1))) || quadrant >= countof(kQuadrantVisitingFlags)) return false;
+  int j = ast_boss_limit[episode/2];
+  while (j && ast_boss_from[j-1] != BYTE(dungeon_room_index)) --j;
+  if (!j) return false;
+  if (palace == 8 && ((vram_upload_offset&1) || vram_upload_offset > 0x200-50)) return false;
+  if (palace != 0xff) g_ram[0xf37e + palace/2] = g_ram[0xf371];
+  dung_savegame_state_bits |= 0x8000;
+  g_ram[0] = quadrant_fullsize_y << 2;
+  WORD(g_ram[6]) = dung_savegame_state_bits >> 4;
+  Dungeon_FlagRoomData_Quadrants();
+  BYTE(dungeon_room_index) = ast_boss_to[j-1];
+  music_control = music_unk1 = 0xf1;
+  if (palace == 8) {
+    sound_effect_2 = 0x15;
+    g_ram[0x200] = 0;
+    // Original $8A:DE34 and $8A:DDA9 refill request prefixes.
+    if (g_ram[0xf370] < 0x80) g_ram[0xf375] = 0x80;
+    if (g_ram[0xf36f] >= g_ram[0xf36e]) {
+      g_ram[0xf36f] = g_ram[0xf36e];
+      g_ram[0xf374] = 0;
+    } else g_ram[0xf374] = 0xa0;
+    // Original $81:DD37 emits two stripes using shared 2x2 tile storage.
+    const uint16 *t = ast_boss_exit_tiles;
+    uint8 attr = attributes_for_tile[t[3] & 0x3ff];
+    Dungeon_Store2x2(0x90e, t[0], t[1], t[2], t[3], attr);
+    Dungeon_Store2x2(0x910, t[0], t[1], t[2], t[3], attr);
+    WORD(g_ram[0]) = 0x0a80; WORD(g_ram[2]) = 0x0520; WORD(g_ram[6]) = 0x1220; R14 = WORD(g_ram[6]) + 0x82;
+    WORD(g_ram[8]) = ((R14 & 0x40) << 4) | ((R14 & 0x303f) >> 1);
+    g_ram[0xa] = 0;
+  } else {
+    ZeldaSetMainModule(19);
+    ZeldaSetSavedMainModule(8);
+  }
+  submodule_index = subsubmodule_index = 0;
+  return true;
 }
 
 void PrepareDungeonExitFromBossFight() {  // 80f945

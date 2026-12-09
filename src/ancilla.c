@@ -3572,7 +3572,7 @@ static bool AstReceiptEngineHeart(void *context) {
 }
 static bool AstReceiptEngineBossExit(void *context) {
   (void)context;
-  return false; // original $80:E150 not yet implemented
+  return ZeldaAstPrepareBossExit();
 }
 static bool AstReceiptEngineSave(void *context, uint16_t *checksum) {
   (void)context;
