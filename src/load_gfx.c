@@ -645,13 +645,20 @@ void LoadItemGFXIntoWRAM4BPPBuffer() {  // 80d231
   LoadItemGFX_Auxiliary();
 }
 
-void DecompressSwordGraphics() {  // 80d2c8
+static void Expand3To4HighCore(uint8 *dst, const uint8 *src, const uint8 *base, int num, bool publish_scratch);
+
+static void DecompressSwordGraphicsCore(bool publish_scratch) {
   Decomp_spr(&g_ram[0x14600], 0x5f);
   Decomp_spr(&g_ram[0x14000], 0x5e);
   const uint8 *src = &g_ram[0x14000] + kSwordTypeToGfxOffs[link_sword_type];
   Expand3To4High(&g_ram[0x9000 + 0], src, g_ram, 12);
-  Expand3To4High(&g_ram[0x9000 + 0x180], src + 0x180, g_ram, 12);
+  Expand3To4HighCore(&g_ram[0x9000 + 0x180], src + 0x180, g_ram, 12, publish_scratch);
   if (ZeldaAstOriginalCampaign()) WORD(g_ram[0xbd]) = g_ram[0x92fe];
+  if (publish_scratch) AstTilesetStreamScratch(true, 0x5e);
+}
+
+void DecompressSwordGraphics() {  // 80d2c8
+  DecompressSwordGraphicsCore(false);
 }
 
 void DecompressShieldGraphics() {  // 80d308
@@ -771,12 +778,14 @@ void DecodeAnimatedSpriteTile_variable(uint8 a) {  // 80d4ed
   WriteTo4BPPBuffer_at_7F4000(a);
 }
 
-void Expand3To4High(uint8 *dst, const uint8 *src, const uint8 *base, int num) {  // 80d61c
+static void Expand3To4HighCore(uint8 *dst, const uint8 *src, const uint8 *base, int num, bool publish_scratch) {
+  uint16 last = 0;
   do {
     const uint8 *src2 = src + 0x10;
     int n = 8;
     do {
       uint16 t = WORD(src[0]);
+      last = t;
       uint8 u = src2[0];
       WORD(dst[0]) = t;
       WORD(dst[0x10]) = (t | (t >> 8) | u) << 8 | u;
@@ -786,6 +795,17 @@ void Expand3To4High(uint8 *dst, const uint8 *src, const uint8 *base, int num) { 
     if (!(src - base & 0x78))
       src += 0x180;
   } while (--num);
+  if (publish_scratch) {
+    // The original long-address converter leaves the final plane-3 cursor.
+    WORD(g_ram[3]) = src - g_ram;
+    g_ram[5] = 0x7f;
+    WORD(g_ram[8]) = (last | last >> 8) & 255;
+    WORD(g_ram[0xe]) = 0;
+  }
+}
+
+void Expand3To4High(uint8 *dst, const uint8 *src, const uint8 *base, int num) {  // 80d61c
+  Expand3To4HighCore(dst, src, base, num, false);
 }
 
 void LoadTransAuxGFX() {  // 80d66e
@@ -2432,6 +2452,16 @@ void Palette_Load_Sword() {  // 9bed03
   const uint16 *src = kPalette_Sword + ((int8)link_sword_type > 0 ? link_sword_type - 1 : 0) * 3;  // wtf: zelda reads offset 0xff
   Palette_LoadMultiple_Arbitrary(src, kPal_Sword, 2);
   flag_update_cgram_in_nmi += 1;
+}
+
+// $80:8B4A calls the shared original sword converter followed by its
+// palette routine. Publish the original CPU scratch at this boundary.
+void ZeldaAstRestoreSwordGraphics(void) {
+  assert(ZeldaAstOriginalCampaign() && link_sword_type <= 4);
+  DecompressSwordGraphicsCore(true);
+  Palette_Load_Sword();
+  WORD(g_ram[0]) = 0xcda2 + AstPaletteByte(0xe3bc + link_sword_type) + 6;
+  WORD(g_ram[2]) = 0x9b;
 }
 
 void Palette_Load_Shield() {  // 9bed29

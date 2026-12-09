@@ -8683,6 +8683,10 @@ bool Sprite_AstRunZeldaOpening(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && !player_is_indoors && sprite_type[k] == 0xc5) {
+    Sprite_C5_Medusa(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x11) {
     Sprite_AstRunEventActor(k);
     return;
@@ -17714,8 +17718,16 @@ void Sprite_C5_Medusa(int k) {  // 9dc7eb
     sprite_type[k] = 0x19;
     SpritePrep_LoadProperties(k);
     sprite_E[k]++;
-    sprite_x_lo[k] += 8;
-    sprite_y_lo[k] -= 8;
+    if (ZeldaAstOriginalCampaign()) {
+      // Original $9D:BA51 retains carry from the collision/property path.
+      // The low-byte ADC #8 includes it; SBC #7 consumes its carry-out.
+      unsigned x = sprite_x_lo[k] + 9;
+      sprite_x_lo[k] = x;
+      sprite_y_lo[k] -= x >= 256 ? 7 : 8;
+    } else {
+      sprite_x_lo[k] += 8;
+      sprite_y_lo[k] -= 8;
+    }
     SpriteSfx_QueueSfx3WithPan(k, 0x19);
     sprite_defl_bits[k] = 0x80;
   } else {
