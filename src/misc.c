@@ -360,6 +360,13 @@ void Module_MainRouting() {  // 8080b5
     Module07_Dungeon();
     return;
   }
+  // The original wire $0F is the boss-victory/return-to-overworld module,
+  // not the ALTTP Triforce room (canonical slot 19).
+  if (ZeldaAstOriginalCampaign() && module == 19) {
+    if (submodule_index >= countof(kModule_BossVictory)) Die("Invalid AST boss exit stage");
+    Module13_BossVictory_Pendant();
+    return;
+  }
   // Original closing iris for indoor exits and outdoor entrances.
   if (ZeldaAstOriginalCampaign() && module == 15 && submodule_index <= 1) {
     if (!player_is_indoors) {
