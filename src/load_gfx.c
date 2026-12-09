@@ -2438,6 +2438,7 @@ void Palette_Load_Sp0L() {  // 9bec77
 }
 
 void Palette_Load_SpriteMain() {  // 9bec9e
+  if (ZeldaAstOriginalCampaign()) { AstPaletteSpriteMain(); return; }
   const uint16 *src = kPalette_MainSpr + (overworld_screen_index & 0x40 ? 60 : 0);
   Palette_LoadMultiple(src, kPal_sp1to4, 14, 3);
 }
@@ -2497,6 +2498,10 @@ void Palette_Load_SpriteEnvironment() {  // 9bed6e
 #define kPalette_MiscSprite kPalette_MiscSprite_Indoors
 
 void Palette_Load_SpriteEnvironment_Dungeon() {  // 9bed72
+  if (ZeldaAstOriginalCampaign()) {
+    Palette_LoadSingle(AstPaletteWords(0xcbaa + AstPaletteByte(0xe3ce + palette_sp6r_indoors),7),0x1d2,6);
+    return;
+  }
   const uint16 *src = kPalette_MiscSprite + palette_sp6r_indoors * 7;
   Palette_LoadSingle(src, kPal_sp6r, 6);
 }

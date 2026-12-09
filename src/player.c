@@ -188,14 +188,14 @@ void Link_ControlHandler() {  // 87807f
           uint8 new_dmg = link_health_current - dmg;
           bool dead = original ? AstApplyPlayerDamage(dmg) : (!new_dmg || new_dmg >= 0xa8);
           if (dead) {
-            if (original) Die("Unsupported original AST player death");
             mapbak_TM = TM_copy;
             mapbak_TS = TS_copy;
             saved_module_for_menu = main_module_index;
             ZeldaSetMainModule(18);
             submodule_index = 1;
             countdown_for_blink = 0;
-            link_hearts_filler = 0;
+            if (original) g_ram[0xf374] = 0;
+            else link_hearts_filler = 0;
             new_dmg = 0;
           }
           if (!original) link_health_current = new_dmg;
