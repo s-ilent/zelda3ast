@@ -27,6 +27,7 @@ void EraseTileMaps(uint16 r2, uint16 r0);
 void EnableForceBlank();
 void LoadItemGFXIntoWRAM4BPPBuffer();
 void DecompressSwordGraphics();
+void ZeldaAstRestoreSwordGraphics(void);
 void DecompressShieldGraphics();
 void DecompressAnimatedDungeonTiles(uint8 a);
 void DecompressAnimatedOverworldTiles(uint8 a);

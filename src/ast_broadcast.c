@@ -6,6 +6,8 @@
 #include <string.h>
 #include "variables.h"
 #include "load_gfx.h"
+#include "hud.h"
+#include "zelda_rtl.h"
 
 static uint16_t ReadWord(const uint8_t *p) {
   return p[0] | (uint16_t)p[1] << 8;
@@ -70,6 +72,33 @@ void AstBroadcast_PollClock(uint8_t *ram, const AstBroadcastIo *io) {
     ticks = 3600;
   }
   WriteWord(ram + 0x1fffa, ticks);
+}
+
+void AstBroadcast_TickTemporaryPowers(void) {
+  assert(ZeldaAstOriginalCampaign());
+  for (unsigned off = 0x1e72; off <= 0x1e74; off += 2) {
+    uint16_t ticks = ReadWord(g_ram + off);
+    if (ticks) WriteWord(g_ram + off, ticks - 1);
+  }
+  if (ReadWord(g_ram + 0x1e72) == 1) {
+    // While an item action owns the original $037A word, retry next frame.
+    WriteWord(g_ram + 0x1e72, 2);
+    if (ReadWord(g_ram + 0x37a) != 1) {
+      WriteWord(g_ram + 0x1e72, 0);
+      g_ram[0xf404] &= ~1;
+      g_ram[0xf349] = 0;
+      WriteWord(g_ram + 0x1e70, 0);
+      WriteWord(g_ram + 0x2b9, 0);
+      Hud_AstTemporaryItemExpired();
+    }
+  }
+  if (ReadWord(g_ram + 0x1e74) == 1) {
+    // The original leaves one tick here and clears the saved byte only.
+    // Decompression and palette reload occur before gameplay dispatch.
+    g_ram[0xf359] = g_ram[0xf422];
+    g_ram[0xf422] = 0;
+    ZeldaAstRestoreSwordGraphics();
+  }
 }
 
 static unsigned EventSlot(unsigned bit) {
