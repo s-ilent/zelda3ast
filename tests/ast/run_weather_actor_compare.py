@@ -22,10 +22,19 @@ PROBES = {
     'route_step': [('route_expiry36', 180224), ('route_walk36', 212992)],
     'route_door': [('route_door36', 131072), ('route_door_upload36', 32)],
     'route_chain': [('route_chain36', 128)],
+    'transition': [],  # complete original module $16
+
 }
 
 
 def validate(name, week, stdout):
+    if name == 'transition':
+        assert len(stdout.splitlines()) == 1
+        fields = dict(field.split('=', 1) for field in stdout.split())
+        assert set(fields) == {'week', 'fixtures', 'frames', 'uploads', 'instructions'}
+        assert tuple(int(fields[k]) for k in ('week', 'fixtures', 'frames', 'uploads')) == (week, 384, 26880, 384)
+        assert int(fields['instructions']) > 0
+        return
     rows = [line.split(',') for line in stdout.splitlines()]
     if name == 'route_chain':
         assert len(rows) == 1 and len(rows[0]) == 7
@@ -45,6 +54,7 @@ def main():
     parser.add_argument('corpus', type=Path)
     parser.add_argument('results', type=Path)
     parser.add_argument('--jobs', type=int, default=2)
+    parser.add_argument('--probe', choices=PROBES, action='append', help='Run selected probes only')
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error('--jobs must be positive')
@@ -90,7 +100,7 @@ def main():
             subprocess.run(common+['-c', unit, '-o', obj], cwd=src, check=True)
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             list(pool.map(build, zip(units, objs)))
-        for name in PROBES:
+        for name in (args.probe or PROBES):
             exe = t / ('weather_'+name)
             subprocess.run(common+[str(here/f'original_weather_{name}_probe.c')]+objs+['-Wl,--gc-sections', '-lm', '-o', str(exe)], cwd=src, check=True)
             for week in range(1, 5):
@@ -100,7 +110,7 @@ def main():
                 r.check_returncode()
                 validate(name, week, r.stdout)
                 print(r.stdout, end='', flush=True)
-    print('All 24 weather stress probe runs passed.', flush=True)
+    print(f'All {4 * len(args.probe or PROBES)} weather stress probe runs passed.', flush=True)
 
 
 if __name__ == '__main__':
