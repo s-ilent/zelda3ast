@@ -8,7 +8,9 @@ static struct {
   uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
   uint8 buzzblob_walk[3][8], recoil_masks[32];
   uint8 crab_walk[2][4], crab_chars[4], crab_flags[4];
-  int16 crab_x[4];
+  int16 crab_x[4], shop_item_x[9];
+  uint8 shop_rooms[13];
+  uint16 shop_prep[13];
   uint8 secret[5][23];
   uint8 event_actor_home[4], event_actor_mask[4], event_actor_location[32], event_actor_indoors[32];
   uint8 event_actor_prep_gfx, event_actor_active_gfx, event_actor_active_delay;
@@ -276,6 +278,30 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    // Original $86:8B2A shopkeeper prep: first matching room byte,
+    // followed by the actual thirteen-entry handler directory.
+    const uint8 *shop = rom + AstRomOffset(0x868b56);
+    if (memcmp(shop, "\xa5\xa0\xa0\x00\xd9", 5) ||
+        memcmp(shop + 7, "\xf0\x03\xc8\xd0\xf8\x98\x22\x01\x88\x80", 10)) return false;
+    unsigned rooms = AstRead16(shop + 5);
+    if (rooms < 0x8000 || rooms > 0xfff3) return false;
+    memcpy(ast_sprites.shop_rooms, rom + AstRomOffset(0x860000 | rooms), 13);
+    for (unsigned i = 0; i < 13; i++) {
+      unsigned handler = AstRead16(shop + 17 + i*2);
+      switch (handler) {
+      case 0x8b81: case 0x8b92: case 0x8bab: case 0x8baf:
+      case 0x8bb6: case 0x8bc1: case 0x8bda: case 0x8be0: break;
+      default: return false;
+      }
+      ast_sprites.shop_prep[i] = handler;
+    }
+    // $9E:EE23 indexed signed X offsets, nine positions across three layouts.
+    const uint8 *spawn = rom + AstRomOffset(0x9eee3b);
+    if (spawn[0] != 0x7f || spawn[4] != 0x99 || spawn[7] != 0xa5 ||
+        spawn[9] != 0x7f || AstRead24(spawn+10) != AstRead24(spawn+1)+1) return false;
+    unsigned offsets = AstRead24(spawn+1);
+    if ((offsets >> 16) != 0x9e || (offsets & 65535) < 0x8000 || (offsets & 65535) > 0xffee) return false;
+    for (unsigned i = 0; i < 9; i++) ast_sprites.shop_item_x[i] = AstRead16(rom + AstRomOffset(offsets) + 2*i);
     // Original state $15 loads two three-word waypoint tables at $85:E82F.
     const uint8 *route = rom + AstRomOffset(0x85e82f);
     if (memcmp(route, "\xbd\x90\x0e\x0a\xa8\xc2\x20\xb9", 8) ||

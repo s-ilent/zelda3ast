@@ -60,7 +60,7 @@ static bool check(unsigned low, unsigned item, unsigned method, unsigned slot, u
   return !errors;
 }
 int main(int argc,char **argv) {
-  assert(argc==4);unsigned week=atoi(argv[3]);size_t rs,as;
+  assert(argc==4 || (argc==5 && !strcmp(argv[4],"boss")));bool boss=argc==5;unsigned week=atoi(argv[3]);size_t rs,as;
   uint8 *rom=ReadWholeFile(argv[1],&rs),*assets=ReadWholeFile(argv[2],&as);
   assert(week>=1&&week<=4&&ZeldaInstallAssetPack(assets,as));
   ZeldaInitializeAst();ZeldaSetLanguage(NULL);assert(ZeldaConfigureAstCampaign(rom,rs,week));
@@ -68,8 +68,11 @@ int main(int argc,char **argv) {
   unsigned sequences=0,ticks=0,steps=0,messages=0,nested_sequences=0,nested_ticks=0;
   for(unsigned item=0;item<80;item++)for(unsigned method=0;method<4;method++)for(unsigned k=0;k<5;k++)for(unsigned scenario=0;scenario<5;scenario++) {
     bool nested=scenario==4;
-    // Fixture scope only: unimplemented actual boss exit is tested separately.
-    if(nested ? item!=0x17 : (method==3&&item!=0x10&&item!=0x0f&&item!=0x26&&item!=0x20))continue;
+    // Keep the established ordinary/nested suite unchanged; separate boss
+    // contexts use original destination records and both palace operations.
+    if (boss) {
+      if (nested || method!=3 || item==0x10 || item==0x0f || item==0x26 || item==0x20 || item==0x17) continue;
+    } else if(nested ? item!=0x17 : (method==3&&item!=0x10&&item!=0x0f&&item!=0x26&&item!=0x20))continue;
     memset(ref,0,sizeof ref);memset(sn->cart->ram,scenario*37+item,0x4000);
     for(unsigned a=0xf000;a<0xf500;a++)ref[a]=a*17+scenario*31+item;
     ref[0x10]=3;ref[0x1b]=1;ref[0x2e4]=1;ref[0x2e9]=method;
@@ -87,6 +90,13 @@ int main(int argc,char **argv) {
     AstLifecycleStoreWord(ref+0xe2,scenario==3?0xffe0:0);
     AstLifecycleStoreWord(ref+0x90,0x820);AstLifecycleStoreWord(ref+0x92,0xa28);
     ref[0x1fe]=0xff;ref[0x1ff]=0x7f;
+    if(boss) {
+      const uint8 *op=rom+0x6165;
+      const uint8 *from=rom+(op[9]|op[10]<<8)-0x8000;
+      ref[0x40c]=scenario&1?8:2;ref[0xa0]=from[2*(week-1)+(scenario>>1)];
+      AstLifecycleStoreWord(ref+0x2b2,(week-1)*2);
+      AstLifecycleStoreWord(ref+0x1000,(scenario>>1)*48);
+    }
     if(nested) {
       memset(ref+0xf340,0,20);ref[0xf340]=1;ref[0xf349]=1;
       memset(ref+0xf354,0,12);ref[0xf359]=1;

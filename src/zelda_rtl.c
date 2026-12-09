@@ -353,6 +353,7 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   if (!rom || (size != 0x400000 && size != 0x100000) || week < 1 || week > 4) return false;
   bool original = size == 0x100000;
   if (original && (!AstBroadcast_ExtractEventTables(rom, size, &ast_campaign.event_tables) ||
+                   !AstRental_Configure(rom, size, week) ||
                    !AstBroadcast_ExtractScoreTables(rom, size, &ast_campaign.score_tables) ||
                    !AstBroadcast_ExtractEndingExit(rom, size, &ast_campaign.ending_exit) ||
                    !LinkOam_ConfigureAst(rom, size) ||
