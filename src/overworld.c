@@ -3254,9 +3254,11 @@ uint16 *BufferAndBuildMap16Stripes_Y(uint16 *dst) {  // 82f482
 
 void Overworld_DecompressAndDrawAllQuadrants() {  // 82f54a
   int si = overworld_screen_index;
-  if (ZeldaAstOriginalCampaign() && (si >= 56 || (si & 7) == 7) &&
+  // The original indexes the four quadrants linearly, including east-edge
+  // origins. Require all four ordinary directory entries to be available.
+  if (ZeldaAstOriginalCampaign() && (unsigned)si > 54 &&
       !(main_module_index == 0x17 && si == 0x80))
-    Die("AST four-quadrant origin outside ordinary map grid");
+    Die("AST four-quadrant origin outside supported map directory");
   Overworld_DecompressAndDrawOneQuadrant((uint16 *)&g_ram[0x2000], si + 0);
   Overworld_DecompressAndDrawOneQuadrant((uint16 *)&g_ram[0x2040], si + 1);
   Overworld_DecompressAndDrawOneQuadrant((uint16 *)&g_ram[0x3000], si + 8);
