@@ -28,7 +28,10 @@ uint8_t __wrap_ppu_read(Ppu *p, uint8_t adr) { if (adr==0x3c) return Sample(refe
         map16_load_src_off=WORD(ref_ram[0x84])=(map16_load_src_off & 0xff80) | 0x62;''')
     replace('current_area_of_player=WORD(ref_ram[0x700])=0x3c;', 'current_area_of_player=WORD(ref_ram[0x700])=0x3e;')
     replace('assert(submodule_index==1&&overworld_screen_index==0x16);', 'assert(submodule_index==1&&overworld_screen_index==0x17);')
-    start = source.index('        for(unsigned n=0;n<(')
+    # Select the loop owning the rental route's controller input, not the
+    # earlier eastern-grounds/broadcast-spell loop.
+    input_start = source.index('      uint16 input=crossing && n>=50 ? ')
+    start = source.rindex('        for(unsigned n=0;n<(', 0, input_start)
     end = source.index('\n', start)
     source = source[:start] + '        for(unsigned n=0;n<1450;n++) {' + source[end:]
     start = source.index('      uint16 input=crossing && n>=50 ? ')
