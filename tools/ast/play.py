@@ -26,6 +26,11 @@ def main(argv=None):
     parser.add_argument('--carry', action='store_true', help='start the selected episode from the preceding episode save; destination must not exist')
     parser.add_argument('--read-only', action='store_true', help='do not create or update a cartridge save')
     args = parser.parse_args(argv)
+    broadcast_options = {'--broadcast-audio', '--broadcast-kind', '--broadcast-offset-ms', '--broadcast-map', '--broadcast-packets'}
+    # Do not let passthrough arguments override a read-only or carry session.
+    # The native parser still owns all value, combination and revision checks.
+    if len(extra) % 2 or any(key not in broadcast_options for key in extra[::2]):
+        parser.error('Only native broadcast option/value pairs are accepted after --')
     w = args.episode
     data, exe, assets, config = (p.resolve() for p in (args.data, args.exe, args.assets, args.config))
     original = data / f'BS Zelda no Densetsu - Inishie no Sekiban - Dai-{w}-wa (Japan) (SoundLink).bs'
