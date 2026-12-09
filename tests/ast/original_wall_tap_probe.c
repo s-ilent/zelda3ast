@@ -112,8 +112,8 @@ int main(int argc, char **argv) {
     }
   }
   // Exhaust all map16 indices for the ordinary non-destructive tool action.
-  // The original three terrain-mutation classes are excluded explicitly;
-  // those are guarded in production rather than replaced with ALTTP logic.
+  // Mutations are covered by original_terrain_mutation_probe.c; this probe
+  // continues to check the complete read-only lookup sweep.
   unsigned lookup=0;
   uint16 mutation[3], shovel_tiles[10];
   const uint16 operands[] = {0xb890, 0xb898, 0xb8fa};

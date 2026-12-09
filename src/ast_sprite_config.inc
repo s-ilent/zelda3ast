@@ -11,7 +11,7 @@ static struct {
   int16 crab_x[4], shop_item_x[9];
   uint8 shop_rooms[13];
   uint16 shop_prep[13];
-  uint8 secret[5][23];
+  uint8 secret[5][23], secret_subst[64], secret_mask[16], secret_item[16], terrain_flags[9], terrain_sfx[9];
   uint8 event_actor_home[4], event_actor_mask[4], event_actor_location[32], event_actor_indoors[32];
   uint8 event_actor_prep_gfx, event_actor_active_gfx, event_actor_active_delay;
   uint16 dungeon[144], overworld[3][80];
@@ -477,6 +477,24 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
       for (unsigned j=0;j<23;j++) ast_sprites.secret[i][j] = bank[addr-0x8000+j+1];
     }
     if (ast_sprites.secret[0][22]) return false;
+    // Original outdoor alternate-secret operands and common terrain tables.
+    const uint8 *sub = rom + AstRomOffset(0x9afb52);
+    if (sub[0] != 0x8b || sub[3] != 0x22 ||
+        rom[AstRomOffset(0x9afb97)] != 0xbd || rom[AstRomOffset(0x9afb9a)] != 0x39 ||
+        rom[AstRomOffset(0x9afb9f)] != 0xb9) return false;
+    unsigned subst = AstRead16(rom + AstRomOffset(0x9afb98));
+    unsigned mask = AstRead16(rom + AstRomOffset(0x9afb9b));
+    unsigned item = AstRead16(rom + AstRomOffset(0x9afba0));
+    if (subst < 0x8000 || subst > 0xffc0 || mask < 0x8000 || mask > 0xfff0 ||
+        item < 0x8000 || item > 0xfff0) return false;
+    memcpy(ast_sprites.secret_subst, rom + AstRomOffset(0x9a0000 | subst), 64);
+    memcpy(ast_sprites.secret_mask, rom + AstRomOffset(0x9a0000 | mask), 16);
+    memcpy(ast_sprites.secret_item, rom + AstRomOffset(0x9a0000 | item), 16);
+    if (bank[0x1ab] != 0xb9 || bank[0x5395] != 0xb9) return false;
+    unsigned flags = AstRead16(bank + 0x1ac), sfx = AstRead16(bank + 0x5396);
+    if (flags < 0x8000 || flags > 0xfff7 || sfx < 0x8000 || sfx > 0xfff7) return false;
+    memcpy(ast_sprites.terrain_flags, bank + flags - 0x8000, 9);
+    memcpy(ast_sprites.terrain_sfx, bank + sfx - 0x8000, 9);
   }
   memcpy(ast_sprites.bank9,b,32768);
   ast_sprites.week=week; ast_sprites.weather_hook=hook; ast_sprites.enabled=true;
