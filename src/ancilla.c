@@ -14,6 +14,13 @@
 #include "assets.h"
 
 static uint16 ast_charge_handlers[2];
+// Original spin-effect data, resolved from the actual ROM operands.
+static struct {
+  uint16 handlers[2], init_y[4], init_x[4], trans_y[4], trans_x[4];
+  uint16 draw_y[32], draw_x[32];
+  uint8 numspr, timer[6], draw_char[32], draw_prop[32], rotation[16], radial_char[4], extra_char[3];
+  bool ready;
+} ast_spin;
 
 static const uint8 kAncilla_Pflags[70] = {
   0,    8,  0xc, 0x10, 0x10,    4, 0x10, 0x18,    8,    8,    8,    0, 0x14, 0, 0x10, 0x28,
@@ -413,6 +420,22 @@ void SpinSpark_Draw(int k, int offs) {
   OamEnt *oam = GetOamCurPtr();
   int t = (ancilla_item_to_link[k] + offs) * 4;
   assert(t < 32);
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_spin.ready || t < 0 || t > 28) Die("Invalid original AST spin draw index");
+    WORD(g_ram[0]) = WORD(g_ram[6]) = info.y;
+    WORD(g_ram[2]) = WORD(g_ram[4]) = WORD(g_ram[8]) = info.x;
+    g_ram[4] = 0;
+    for (int i = 0; i < 4; ++i, ++t) {
+      if (ast_spin.draw_char[t] != 0xff) {
+        uint16 x = info.x + ast_spin.draw_x[t], y = info.y + ast_spin.draw_y[t];
+        WORD(g_ram[0]) = y; WORD(g_ram[2]) = x;
+        Ancilla_SetOam(oam++, x, y, ast_spin.draw_char[t],
+                       (ast_spin.draw_prop[t] & 0xcf) | HIBYTE(oam_priority_value), 0);
+      }
+      ++g_ram[4];
+    }
+    return;
+  }
   for(int i = 0; i < 4; i++, t++) {
     if (kInitialSpinSpark_Char[t] != 0xff) {
       Ancilla_SetOam(oam, info.x + kInitialSpinSpark_X[t], info.y + kInitialSpinSpark_Y[t],
@@ -739,7 +762,7 @@ static void AstAncilla49_EndingSwordSparkle(int k) {
 
 void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
   if (k < 6) {
-    if (ZeldaAstOriginalCampaign() && (type == 0x0d || type == 0x3c)) g_ram[0x0e] = ancilla_numspr[k];
+    if (ZeldaAstOriginalCampaign() && (type == 0x0d || type == 0x3c || type == 0x2a || type == 0x2b)) g_ram[0x0e] = ancilla_numspr[k];
     ancilla_oam_idx[k] = Ancilla_AllocateOamFromRegion_A_or_D_or_F(k, ancilla_numspr[k]);
   }
 
@@ -748,6 +771,10 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
 
   if (ZeldaAstOriginalCampaign()) {
     if (type == 0x0d || type == 0x3c) WORD(g_ram[0]) = ast_charge_handlers[type == 0x3c];
+    if (type == 0x2a || type == 0x2b) {
+      if (!ast_spin.ready) Die("Missing original AST spin tables");
+      WORD(g_ram[0]) = ast_spin.handlers[type == 0x2b];
+    }
     if (type == 0x22) {
       if (!ZeldaAstRunReceiptUpdate(k)) Die("Unsupported original AST receipt update");
       return;
@@ -758,7 +785,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     if (player_is_indoors && ZeldaGetMainModule() == 7) {
       switch (type) {
       case 5: case 6: case 7: case 9: case 10: case 0x0d: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
-      case 0x20: case 0x21: case 0x26: case 0x2f: break;
+      case 0x20: case 0x21: case 0x26: case 0x2a: case 0x2b: case 0x2f: case 0x41: break;
       default: Die("Unsupported original AST auxiliary object handler");
       }
     }
@@ -4475,11 +4502,13 @@ void Ancilla2A_SpinAttackSparkleA(int k) {  // 88d7b2
     ancilla_aux_timer[k] = 0;
     if (!ancilla_timer[k]) {
       int j = ++ancilla_item_to_link[k];
-      ancilla_timer[k] = kInitialSpinSpark_Timer[j];
+      if (ZeldaAstOriginalCampaign() && (!ast_spin.ready || (unsigned)j >= 6)) Die("Invalid original AST spin timer index");
+      ancilla_timer[k] = ZeldaAstOriginalCampaign() ? ast_spin.timer[j] : kInitialSpinSpark_Timer[j];
       if (j == 5) {
-        if (ancilla_step[k])
+        if (ancilla_step[k]) {
+          if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST victory spin beam");
           AddSwordBeam(j);
-        else
+        } else
           SpinAttackSparkleA_TransmuteToNextSpark(k);
         return;
       }
@@ -4497,10 +4526,13 @@ void SpinAttackSparkleA_TransmuteToNextSpark(int k) {  // 88d86d
 
   ancilla_type[k] = 0x2b;
   int j = link_direction_facing * 2;
-  swordbeam_arr[0] = kTransmuteSpinSpark_Arr[j + 0];
-  swordbeam_arr[1] = kTransmuteSpinSpark_Arr[j + 1];
-  swordbeam_arr[2] = kTransmuteSpinSpark_Arr[j + 2];
-  swordbeam_arr[3] = swordbeam_var1 = kTransmuteSpinSpark_Arr[j + 3];
+  bool original = ZeldaAstOriginalCampaign();
+  if (original && (!ast_spin.ready || (unsigned)j >= 16 || (j & 3))) Die("Invalid original AST spin direction");
+  const uint8 *rotation = original ? ast_spin.rotation : kTransmuteSpinSpark_Arr;
+  swordbeam_arr[0] = rotation[j + 0];
+  swordbeam_arr[1] = rotation[j + 1];
+  swordbeam_arr[2] = rotation[j + 2];
+  swordbeam_arr[3] = swordbeam_var1 = rotation[j + 3];
   ancilla_aux_timer[k] = 2;
   ancilla_item_to_link[k] = 0x4c;
   ancilla_arr3[k] = 8;
@@ -4513,9 +4545,10 @@ void SpinAttackSparkleA_TransmuteToNextSpark(int k) {  // 88d86d
   swordbeam_temp_y = link_y_coord + 12;
 
   j = link_direction_facing>>1;
-  Ancilla_SetXY(k,
-      link_x_coord + kTransmuteSpinSpark_X[j],
-      link_y_coord + kTransmuteSpinSpark_Y[j]);
+  uint16 x = link_x_coord + (original ? ast_spin.trans_x[j] : kTransmuteSpinSpark_X[j]);
+  uint16 y = link_y_coord + (original ? ast_spin.trans_y[j] : kTransmuteSpinSpark_Y[j]);
+  if (original) { WORD(g_ram[0]) = y; WORD(g_ram[2]) = x; }
+  Ancilla_SetXY(k, x, y);
   Ancilla2B_SpinAttackSparkleB(k);
 }
 
@@ -4526,7 +4559,9 @@ void Ancilla2B_SpinAttackSparkleB(int k) {  // 88d8fd
     SpinAttackSparkleB_Closer(k);
     return;
   }
+  bool original = ZeldaAstOriginalCampaign();
   uint8 flags = 2;
+  if (original) g_ram[0x73] = flags;
   if (!submodule_index) {
     uint8 t = (ancilla_item_to_link[k] -= 3);
     if (t < 13) {
@@ -4539,16 +4574,25 @@ void Ancilla2B_SpinAttackSparkleB(int k) {  // 88d8fd
     ancilla_step[k] = (t < 0x42) ? 3 : (t == 0x46) ? 1 : (t == 0x43) ? 2 : 0;
     if (sign8(--ancilla_aux_timer[k])) {
       flags = 4;
+      if (original) g_ram[0x73] = flags;
       ancilla_aux_timer[k] = 2;
     }
   }
   OamEnt *oam = GetOamCurPtr(), *oam_org = oam;
   int i = ancilla_step[k];
+  if (original && (unsigned)i >= 4) Die("Invalid original AST radial spin index");
   do {
+    if (original) g_ram[0x72] = i;
     if (submodule_index == 0)
       swordbeam_arr[i] = (swordbeam_arr[i] + 4) & 0x3f;
-    Point16U pt = Sparkle_PrepOamFromRadial(Ancilla_GetRadialProjection(swordbeam_arr[i], swordbeam_var2));
-    Ancilla_SetOam(oam, pt.x, pt.y, kSpinSpark_Char[i], flags | HIBYTE(oam_priority_value), 0);
+    AncillaRadialProjection radial = Ancilla_GetRadialProjection(swordbeam_arr[i], swordbeam_var2);
+    Point16U pt = Sparkle_PrepOamFromRadial(radial);
+    if (original) {
+      WORD(g_ram[0]) = pt.y; WORD(g_ram[2]) = pt.x;
+      WORD(g_ram[4]) = radial.r4; WORD(g_ram[6]) = radial.r6;
+      g_ram[8] = swordbeam_var2;
+    }
+    Ancilla_SetOam(oam, pt.x, pt.y, original ? ast_spin.radial_char[i] : kSpinSpark_Char[i], flags | HIBYTE(oam_priority_value), 0);
   } while (oam++, --i >= 0);
 
   if (submodule_index == 0) {
@@ -4564,10 +4608,18 @@ void Ancilla2B_SpinAttackSparkleB(int k) {  // 88d8fd
   uint8 t;
 
   t = ancilla_arr1[k];
+  if (original) g_ram[0x72] = t;
   if (t != 3) {
+    if (original && t >= 3) Die("Invalid original AST extra spin index");
     static const uint8 kSpinSpark_Char2[3] = {0xb7, 0x80, 0x83};
-    Point16U pt = Sparkle_PrepOamFromRadial(Ancilla_GetRadialProjection(swordbeam_var1, swordbeam_var2));
-    Ancilla_SetOam(oam, pt.x, pt.y, kSpinSpark_Char2[t], 4 | HIBYTE(oam_priority_value), 0);
+    AncillaRadialProjection radial = Ancilla_GetRadialProjection(swordbeam_var1, swordbeam_var2);
+    Point16U pt = Sparkle_PrepOamFromRadial(radial);
+    if (original) {
+      WORD(g_ram[0]) = pt.y; WORD(g_ram[2]) = pt.x;
+      WORD(g_ram[4]) = radial.r4; WORD(g_ram[6]) = radial.r6;
+      g_ram[8] = swordbeam_var2;
+    }
+    Ancilla_SetOam(oam, pt.x, pt.y, original ? ast_spin.extra_char[t] : kSpinSpark_Char2[t], 4 | HIBYTE(oam_priority_value), 0);
   }
 endif_2:
   if (ancilla_item_to_link[k] == 7)
@@ -5379,7 +5431,9 @@ void Ancilla2F_LampFlame(int k) {  // 88ec13
 }
 
 void Ancilla41_WaterfallSplash(int k) {  // 88ecaf
-  if (!Ancilla_CheckForEntranceTrigger(player_is_indoors ? 0 : 1)) {
+  // Original $88:E6D4 selects the fifth trigger on screen $15.
+  int trigger = player_is_indoors ? 0 : (ZeldaAstOriginalCampaign() && overworld_screen_index == 0x15 ? 4 : 1);
+  if (!Ancilla_CheckForEntranceTrigger(trigger)) {
     ancilla_type[k] = 0;
     return;
   }
@@ -5767,11 +5821,40 @@ bool Hookshot_CheckProximityToLink(int x, int y) {  // 88f7dc
          abs16(link_x_coord - BG2HOFS_copy2 +  8 - x - 4) < 12;
 }
 
+// Original $88:F16D has five word-valued entrance trigger records.
+static uint16 ast_entrance_triggers[4][5];
+static bool ast_entrance_triggers_ready;
+
+bool ZeldaConfigureAstEntranceTriggers(const uint8 *rom, size_t size) {
+  ast_entrance_triggers_ready = false;
+  if (!rom || size != 0x100000) return false;
+  const uint8 *bank = rom + 8 * 0x8000, *p = bank + 0x716d;
+  if (memcmp(p, "\x98\x0a\xa8\xc2\x20\xa5\x20\x18\x69\x0c\x00\x38\xf9", 13) ||
+      p[21] != 0xd9 || p[33] != 0xf9 || p[42] != 0xd9 ||
+      memcmp(bank + 0x66d4, "\xa0\x00\xa5\x1b\xd0\x10\xa0\x04\xc2\x20\xad\x8a\x00\xc9\x15\x00", 16)) return false;
+  const unsigned operands[] = {13, 34, 22, 43};
+  for (unsigned i = 0; i < 4; i++) {
+    unsigned a = p[operands[i]] | p[operands[i]+1] << 8;
+    if (a < 0x8000 || a > 0xfff6) return false;
+    for (unsigned j = 0; j < 5; j++) {
+      unsigned o = a - 0x8000 + 2*j;
+      ast_entrance_triggers[i][j] = bank[o] | bank[o+1] << 8;
+    }
+  }
+  ast_entrance_triggers_ready = true;
+  return true;
+}
+
 bool Ancilla_CheckForEntranceTrigger(int what) {  // 88f844
   static const uint16 kEntranceTrigger_BaseY[4] = {0xd40, 0x210, 0xcfc, 0x100};
   static const uint16 kEntranceTrigger_BaseX[4] = {0xd80, 0xe68, 0x130, 0xf10};
   static const uint8 kEntranceTrigger_SizeY[4] = {11, 32, 16, 12};
   static const uint8 kEntranceTrigger_SizeX[4] = {16, 16, 16, 16};
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_entrance_triggers_ready || (unsigned)what >= 5) Die("Invalid original AST entrance trigger");
+    return abs16(link_y_coord + 12 - ast_entrance_triggers[0][what]) < ast_entrance_triggers[2][what] &&
+           abs16(link_x_coord + 8 - ast_entrance_triggers[1][what]) < ast_entrance_triggers[3][what];
+  }
   return
     abs16(link_y_coord + 12 - kEntranceTrigger_BaseY[what]) < kEntranceTrigger_SizeY[what] &&
     abs16(link_x_coord + 8 - kEntranceTrigger_BaseX[what]) < kEntranceTrigger_SizeX[what];
@@ -6706,7 +6789,15 @@ void AncillaAdd_SpinAttackInitSpark(uint8 a, uint8 x, uint8 y) {  // 89960b
   static const int8 kSpinAttackStartSparkle_Y[4] = {32, -8, 10, 20};
   static const int8 kSpinAttackStartSparkle_X[4] = {10, 7, 28, -10};
 
+  bool original = ZeldaAstOriginalCampaign();
+  if (original) {
+    if (!ast_spin.ready || a != 0x2a || y != 0 || link_direction_facing >= 8 || (link_direction_facing & 1))
+      Die("Invalid original AST spin initializer context");
+    g_ram[0x72] = x; g_ram[0x0e] = y + 1; g_ram[0x0f] = y;
+  }
   int k = Ancilla_AddAncilla(a, y);
+  if (k < 0) return;
+  if (original) g_ram[0x0e] = ast_spin.numspr;
   for (int i = 4; i >= 0; i--) {
     if (ancilla_type[i] == 0x31)
       ancilla_type[i] = 0;
@@ -6716,9 +6807,10 @@ void AncillaAdd_SpinAttackInitSpark(uint8 a, uint8 x, uint8 y) {  // 89960b
   ancilla_timer[k] = 4;
   ancilla_aux_timer[k] = 3;
   int j = link_direction_facing >> 1;
-  Ancilla_SetXY(k,
-      link_x_coord + kSpinAttackStartSparkle_X[j],
-      link_y_coord + kSpinAttackStartSparkle_Y[j]);
+  uint16 px = link_x_coord + (original ? ast_spin.init_x[j] : kSpinAttackStartSparkle_X[j]);
+  uint16 py = link_y_coord + (original ? ast_spin.init_y[j] : kSpinAttackStartSparkle_Y[j]);
+  if (original) { WORD(g_ram[0]) = py; WORD(g_ram[2]) = px; }
+  Ancilla_SetXY(k, px, py);
 }
 
 void AncillaAdd_BlastWall() {  // 899692
@@ -7320,6 +7412,50 @@ static uint8 ast_charge_mask_y[4], ast_charge_mask_x[4];
 static uint16 ast_charge_x[4], ast_charge_y[4];
 static bool ast_charge_ready;
 
+static const uint8 *AstSpinOperand(const uint8 *bank, unsigned pc, uint8 op, unsigned bytes) {
+  const uint8 *p = bank + pc - 0x8000;
+  if (p[0] != op) return NULL;
+  unsigned addr = p[1] | p[2] << 8;
+  return addr >= 0x8000 && addr + bytes <= 0x10000 ? bank + addr - 0x8000 : NULL;
+}
+
+static bool ConfigureAstSpinEffect(const uint8 *rom) {
+  ast_spin.ready = false;
+  const uint8 *b8 = rom + 8 * 0x8000, *b9 = rom + 9 * 0x8000;
+  const uint8 *p = b8 + 0x38b;
+  for (unsigned i = 0; i < 2; ++i) {
+    unsigned j = (0x2a + i - 1) * 2;
+    ast_spin.handlers[i] = p[j] | p[j+1] << 8;
+  }
+  if (ast_spin.handlers[0] != 0xd3c4 || ast_spin.handlers[1] != 0xd50f) return false;
+  const uint8 *iy = AstSpinOperand(b9, 0x98ca, 0x79, 8), *ix = AstSpinOperand(b9, 0x98d2, 0x79, 8);
+  const uint8 *timer = AstSpinOperand(b8, 0xd3dd, 0xb9, 6);
+  const uint8 *ch = AstSpinOperand(b8, 0xd414, 0xbd, 32), *prop = AstSpinOperand(b8, 0xd43d, 0xbd, 32);
+  const uint8 *dy = AstSpinOperand(b8, 0xd424, 0x7d, 64), *dx = AstSpinOperand(b8, 0xd42c, 0x7d, 64);
+  const uint8 *rot = AstSpinOperand(b8, 0xd488, 0xb9, 16);
+  const uint8 *ty = AstSpinOperand(b8, 0xd4e3, 0x79, 8), *tx = AstSpinOperand(b8, 0xd4eb, 0x79, 8);
+  const uint8 *rc = AstSpinOperand(b8, 0xd596, 0xbd, 4), *ec = AstSpinOperand(b8, 0xd5ff, 0xbd, 3);
+  if (!iy || !ix || !timer || !ch || !prop || !dy || !dx || !rot || !ty || !tx || !rc || !ec) return false;
+  // Shared allocation property must agree with the actual original long operand.
+  const uint8 *alloc = b9 + 0x1f8c;
+  if (alloc[0] != 0xbf || alloc[3] != 0x88) return false;
+  unsigned addr = alloc[1] | alloc[2] << 8;
+  if (addr < 0x8000 || addr + 0x2a >= 0x10000) return false;
+  ast_spin.numspr = b8[addr - 0x8000 + 0x2a];
+  if (ast_spin.numspr != kAncilla_Pflags[0x2a]) return false;
+  memcpy(ast_spin.timer, timer, 6); memcpy(ast_spin.draw_char, ch, 32); memcpy(ast_spin.draw_prop, prop, 32);
+  memcpy(ast_spin.rotation, rot, 16); memcpy(ast_spin.radial_char, rc, 4); memcpy(ast_spin.extra_char, ec, 3);
+  for (unsigned i = 0; i < 4; ++i) {
+    ast_spin.init_y[i] = iy[i*2] | iy[i*2+1] << 8; ast_spin.init_x[i] = ix[i*2] | ix[i*2+1] << 8;
+    ast_spin.trans_y[i] = ty[i*2] | ty[i*2+1] << 8; ast_spin.trans_x[i] = tx[i*2] | tx[i*2+1] << 8;
+  }
+  for (unsigned i = 0; i < 32; ++i) {
+    ast_spin.draw_y[i] = dy[i*2] | dy[i*2+1] << 8; ast_spin.draw_x[i] = dx[i*2] | dx[i*2+1] << 8;
+  }
+  ast_spin.ready = true;
+  return true;
+}
+
 bool ZeldaConfigureAstSwordCharge(const uint8 *rom, size_t size) {
   ast_charge_ready = false;
   if (!rom || size != 0x100000) return false;
@@ -7352,6 +7488,7 @@ bool ZeldaConfigureAstSwordCharge(const uint8 *rom, size_t size) {
     ast_charge_y[i] = bank[y] | bank[y+1] << 8;
     if ((ast_charge_mask_y[i] && ast_charge_mask_x[i]) || (!ast_charge_mask_y[i] && !ast_charge_mask_x[i])) return false;
   }
+  if (!ConfigureAstSpinEffect(rom)) return false;
   ast_charge_ready = true;
   return true;
 }
