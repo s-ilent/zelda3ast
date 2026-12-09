@@ -21,6 +21,44 @@ def write_rows(path,rows):
         wr=csv.DictWriter(f,fieldnames=list(rows[0]));wr.writeheader();wr.writerows(rows)
 
 
+SWORD_COUNTS = dict(sword_fixtures=84, sword_frames=45201)
+SWORD_CASES = {f'starting-room-sword-w{w}-s{s}' for w in range(1,5) for s in range(1,4)}
+
+
+def execute_sword(t, assets, out, capture):
+    """Run the original sword/exit scenarios using already-built shared objects."""
+    rows, summaries = [], []
+    for week in range(1, 5):
+        for sword in range(1, 4):
+            label = f'starting-room-sword-w{week}-s{sword}'
+            result = capture(label, [str(t/'original_overworld_properties_probe'), str(t/f'original{week}.bs'), str(assets), str(week), str(t/f'supplement{week}.sfc'), str(sword)], capture_output=True, text=True, timeout=480)
+            frames = read_csv(result.stdout)
+            require_rows(frames, (5019, 4256, 3941, 1851)[week-1], ROOM_PROPERTY_FIELDS, label)
+            validate_room_identities(frames, week)
+            for r in frames:
+                assert int(r['steps']) > 0 and r['native_x'] == r['reference_x'] and r['native_y'] == r['reference_y'] and r['ref_pc'] == '808088', (label, 'step/coordinate/PC divergence', r)
+            keys = 'week identity sword starts ends active_frames sparkle_frames free_frames'.split()
+            cases = [dict(zip(keys, line.split(',')[1:], strict=True)) for line in result.stderr.splitlines() if line.startswith('SWORD_FINAL,')]
+            assert [int(r['identity']) for r in cases] == list(range(1, 8)), (label, 'summary identities')
+            for case in cases:
+                assert case['week'] == str(week) and case['sword'] == str(sword)
+                assert case['starts'] == case['ends'] == '2' and case['active_frames'] == '26'
+                assert int(case['sparkle_frames']) == (0 if sword == 1 else 8)
+                history = [r for r in frames if r['identity'] == case['identity']]
+                assert history[-1]['module'] == '4' and history[-1]['submodule'] == '0'
+                assert sum(r['module'] == '11' for r in history) == 18
+                assert case['free_frames'] == history[-1]['free_frames'], (label, 'free-frame summary mismatch', case)
+            summaries.extend(cases)
+            rows.extend(dict(sword=sword, **r) for r in frames)
+            print(f'week={week} sword={sword} cases={len(cases)} frames={len(frames)}', flush=True)
+    assert len(summaries) == 84 and len(rows) == 45201
+    assert sum(int(r['steps']) for r in rows) == 364644060
+    write_rows(out/'starting-room-sword-frames.csv', rows)
+    write_rows(out/'starting-room-sword-summary.csv', summaries)
+    print(f'PASS: {len(summaries)} fixtures, {len(rows)} logical frames', flush=True)
+    return dict(sword_fixtures=len(summaries), sword_frames=len(rows))
+
+
 def execute_full(args,t,src,assets,out,hashes,report,capture,save_report,here,corpus,base=None,base_assets=None):
     rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[]
     prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
@@ -107,5 +145,6 @@ def execute_full(args,t,src,assets,out,hashes,report,capture,save_report,here,co
     if args.suite=='full':
         from track_a_gate import execute
         report['counts'].update(execute(t,assets,out,capture,require_rows,write_rows))
+        report['counts'].update(execute_sword(t,assets,out,capture))
     report['status']='PASS';save_report()
     print('selected tests passed',args.suite,len(rooms),len(routine),len(prefix),len(reg),len(maps),flush=True)
