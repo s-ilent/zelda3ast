@@ -7432,7 +7432,10 @@ table:
 }
 
 void Module07_0E_01_HandleMusicAndResetProps() {  // 828c78
-  if ((dungeon_room_index == 7 || dungeon_room_index == 23 && !ZeldaIsPlayingMusicTrack(17)) && !(link_which_pendants & 1))
+  bool original = ZeldaAstOriginalCampaign();
+  if ((dungeon_room_index == 7 || dungeon_room_index == 23 &&
+       (original ? music_unk1 != 17 : !ZeldaIsPlayingMusicTrack(17))) &&
+      !((original ? g_ram[0xf376] : link_which_pendants) & 1))
     music_control = 0xf1;
   staircase_var1 = (which_staircase_index & 4) ? 106 : 88;
   overworld_map_state = 0;
@@ -7830,8 +7833,9 @@ void Module07_0E_02_ApplyFilterIf() {  // 8290a1
 }
 
 void Dungeon_SyncBackgroundsFromSpiralStairs() {  // 8290c7
-  if (follower_indicator == 6 && BYTE(dungeon_room_index) == 100)
-    follower_indicator = 0;
+  uint8 *follower = ZeldaAstOriginalCampaign() ? &g_ram[0xf3ce] : &follower_indicator;
+  if (*follower == 6 && BYTE(dungeon_room_index) == 100)
+    *follower = 0;
   uint8 bak = link_is_on_lower_level;
   link_y_coord += which_staircase_index & 4 ? 48 : -48;
   link_is_on_lower_level = kTeleportPitLevel2[cur_staircase_plane];
@@ -7859,7 +7863,7 @@ void Dungeon_AdvanceThenSetBossMusicUnorthodox() {  // 82915b
   Dungeon_ResetTorchBackgroundAndPlayerInner();
   staircase_var1 = 0x38;
   subsubmodule_index++;
-  Dungeon_SetBossMusicUnorthodox();
+  if (!ZeldaAstOriginalCampaign()) Dungeon_SetBossMusicUnorthodox();
 }
 
 void Dungeon_SetBossMusicUnorthodox() {  // 829165
@@ -9325,7 +9329,7 @@ void HandleLinkOnSpiralStairs() {  // 87f2c1
     return;
 
   RepositionLinkAfterSpiralStairs();
-  if (follower_indicator)
+  if (ZeldaAstOriginalCampaign() ? g_ram[0xf3ce] : follower_indicator)
     Follower_Initialize();
 
   tiledetect_which_y_pos[1] = link_x_coord + ((which_staircase_index & 4) ? -8 : 12);
