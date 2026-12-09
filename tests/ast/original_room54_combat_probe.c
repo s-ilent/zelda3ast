@@ -203,7 +203,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=stalfos_route ? 7114 : recovery ? 3150 : broadcast ? (ether?810:1010) : bomb_route ? 3070 : potion || power_expiry ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
+    unsigned last_frame=stalfos_route ? 7300 : recovery ? 3150 : broadcast ? (ether?810:1010) : bomb_route ? 3070 : potion || power_expiry ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -218,7 +218,7 @@ int main(int argc, char **argv) {
     unsigned chest_score=0, potion_frame=0, potion_return=0, potion_walk=0;
     unsigned expired=0, spark_first=0, spark_last=0;
     unsigned bomb_placed=0, wall_opened=0, debris_started=0, debris_retired=0, passage_crossed=0;
-    unsigned stalfos_hit=0, stalfos_death=0, stalfos_prize=0, stalfos_retired=0, stalfos_exit=0;
+    unsigned stalfos_hit=0, stalfos_death=0, stalfos_prize=0, stalfos_retired=0, stalfos_exit=0, stalfos_control=0;
     if(power_expiry) assert(WORD(g_ram[0x2b6])>0);
     unsigned spell_start=0, spell_end=0, spell_walk=0, spell_affected=0;
     unsigned died=0, saved=0, recovered=0, recovery_walk=0;
@@ -351,7 +351,8 @@ int main(int argc, char **argv) {
         {6605, 0x0},
         {6800, 0x40},
         {6901, 0x0},
-        {7115, 0x80},
+        {7140, 0x80},
+        {7301, 0x0},
       };
       input=0;
       for(unsigned j=0;j<sizeof(replay)/sizeof(replay[0]);j++)
@@ -410,6 +411,7 @@ int main(int argc, char **argv) {
       if(stalfos_death && !stalfos_prize && dungeon_room_index==0x43 && sprite_state[0]==9 && sprite_type[0]!=0xa7)stalfos_prize=frame;
       if(stalfos_prize && !stalfos_retired && dungeon_room_index==0x43 && !sprite_state[0])stalfos_retired=frame;
       if(stalfos_retired && !stalfos_exit && dungeon_room_index==0x44)stalfos_exit=frame;
+      if(stalfos_exit && !stalfos_control && main_module_index==3 && !submodule_index)stalfos_control=frame;
     }
     if(bomb_route && frame>=2486){
       if(!bomb_placed && ancilla_type[1]==7){bomb_placed=frame;assert(g_ram[0xf342]==3);}
@@ -539,10 +541,10 @@ int main(int argc, char **argv) {
       if (!ether) assert(sprite_type[0]!=0x4f && sprite_state[1]==0);
       fprintf(stderr,"BROADCAST_FINAL,%s,%u,%u,%u,%u,%u,%u\n",argv[5],last_frame,spell_start,spell_end,spell_walk,spell_affected,native_samples);
     } else if (stalfos_route) {
-      fprintf(stderr,"STALFOS_ROUTE_FINAL,%u,%u,%u,%u,%u,%04x,%04x,%04x,%u,%u\n",stalfos_hit,stalfos_death,stalfos_prize,stalfos_retired,stalfos_exit,dungeon_room_index,link_x_coord,link_y_coord,submodule_index,g_ram[0xf371]);
-      assert(stalfos_hit && stalfos_hit<=stalfos_death && stalfos_death<stalfos_prize && stalfos_prize<stalfos_retired && stalfos_retired<stalfos_exit);
-      assert(dungeon_room_index==0x44 && main_module_index==3 && submodule_index==2);
-      assert(link_x_coord==0x0818 && link_y_coord==0x0878 && g_ram[0xf342]==3 && g_ram[0xf371]==0);
+      fprintf(stderr,"STALFOS_ROUTE_FINAL,%u,%u,%u,%u,%u,%u,%04x,%04x,%04x,%u,%u\n",stalfos_hit,stalfos_death,stalfos_prize,stalfos_retired,stalfos_exit,stalfos_control,dungeon_room_index,link_x_coord,link_y_coord,submodule_index,g_ram[0xf371]);
+      assert(stalfos_hit && stalfos_hit<=stalfos_death && stalfos_death<stalfos_prize && stalfos_prize<stalfos_retired && stalfos_retired<stalfos_exit && stalfos_exit<stalfos_control);
+      assert(dungeon_room_index==0x44 && main_module_index==3 && !submodule_index);
+      assert(link_x_coord==0x083d && link_y_coord==0x0878 && g_ram[0xf342]==3 && g_ram[0xf371]==0);
       assert(hit_mask==3 && dead_mask==3 && collected_mask==3);
     } else if (bomb_route) {
       fprintf(stderr,"BOMB_ROUTE_FINAL,%u,%u,%u,%u,%u,%u,%04x,%04x,%04x,%02x\n",arrived_frame,bomb_placed,wall_opened,debris_started,debris_retired,passage_crossed,dungeon_room_index,link_x_coord,link_y_coord,g_ram[0xf342]);

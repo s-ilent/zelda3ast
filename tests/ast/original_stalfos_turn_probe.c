@@ -8,6 +8,7 @@ static uint8 Counter(void *p){samples++;return seed;}
 uint8_t __real_ppu_read(Ppu *,uint8_t);
 uint8_t __wrap_ppu_read(Ppu *p,uint8_t adr){if(adr==0x3c){ref_samples++;return seed;}return __real_ppu_read(p,adr);}
 static unsigned steps;
+static bool exact_dp;
 static bool Compare(Snes *sn,unsigned pc,unsigned k,void (*native)(int)){
   memcpy(sn->ram,g_ram,0x20000);
   Cpu *c=sn->cpu;c->k=c->db=0x86;c->pc=pc;c->dp=0;c->e=false;c->sp=0x1fd;cpu_setFlags(c,0x30);c->a=c->y=0;c->x=k;
@@ -16,10 +17,12 @@ static bool Compare(Snes *sn,unsigned pc,unsigned k,void (*native)(int)){
   while(c->k!=0x86||c->pc!=0x8000||c->sp!=0x1ff){assert(++n<100000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;}
   native(k);steps+=n;
   unsigned diff=0;
-  for(unsigned i=16;i<0x20000;i++)if(!(i>minsp&&i<=0x1ff)&&g_ram[i]!=sn->ram[i]){if(diff++<20)fprintf(stderr,"WRAM %05x %02x %02x\n",i,g_ram[i],sn->ram[i]);}
+  for(unsigned i=exact_dp?0:16;i<0x20000;i++)if(!(i>minsp&&i<=0x1ff)&&g_ram[i]!=sn->ram[i]){if(diff++<20)fprintf(stderr,"WRAM %05x %02x %02x\n",i,g_ram[i],sn->ram[i]);}
   if(diff||samples!=ref_samples){fprintf(stderr,"diff=%u samples=%u/%u\n",diff,samples,ref_samples);return false;}
   assert(!memcmp(g_zenv.sram,sn->cart->ram,0x4000));assert(!memcmp(g_zenv.ppu->vram,sn->ppu->vram,sizeof(sn->ppu->vram)));assert(!memcmp(g_zenv.ppu->cgram,sn->ppu->cgram,sizeof(sn->ppu->cgram)));assert(!memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam)));return true;
 }
+static uint16 tile_x, tile_y;
+static void Lookup(int k){uint16 x=tile_x; Sprite_GetTileAttribute(k,&x,tile_y); assert(x==tile_x);}
 static void Clear(Snes *sn){snes_reset(sn,true);ppu_reset(g_zenv.ppu);memset(g_ram,0,0x20000);memset(g_zenv.sram,0,0x4000);memset(sn->cart->ram,0,0x4000);samples=ref_samples=0;}
 int main(int argc,char **argv){
  assert(argc==4);size_t rs,as;uint8 *rom=ReadWholeFile(argv[1],&rs),*assets=ReadWholeFile(argv[2],&as);unsigned week=atoi(argv[3]);assert(week>=1&&week<=4&&ZeldaInstallAssetPack(assets,as));ZeldaInitializeAst();ZeldaSetLanguage(NULL);assert(Sprite_ConfigureAst(rom,rs,week,false));assert(ZeldaConfigureAstCampaign(rom,rs,week));Sprite_SetAstCounterSource(Counter,NULL);uint8 ref[0x20000];Snes *sn=snes_init(ref);cart_load(sn->cart,1,rom,rs,0x4000);
@@ -35,6 +38,18 @@ int main(int argc,char **argv){
   if(old==1&&sprite_ai_state[k]==0){if(sprite_wallcoll[k])wallturn++;else{assert(!delay);timeoutturn++;}}
   else if(!old&&sprite_ai_state[k]==1)starts++;else other++;
  }
+ unsigned lookup=0;
+ exact_dp=true;
+ for(unsigned k=0;k<16;k++)for(unsigned f=0;f<256;f++){
+  Clear(sn);player_is_indoors=1;main_module_index=3;sprite_floor[k]=(f>>6)&3;
+  tile_x=(f*61)&511;tile_y=(f*39)&511;
+  WORD(g_ram[0])=tile_y;WORD(g_ram[2])=tile_x;WORD(g_ram[4])=f*7;WORD(g_ram[6])=f*13;
+  for(unsigned i=0;i<0x2000;i++)dung_bg2_attr_table[i]=(uint8)(i^(i>>6)^f);
+  if(!Compare(sn,0xd9f6,k,Lookup)){fprintf(stderr,"tile lookup w=%u k=%u f=%u floor=%u\n",week,k,f,sprite_floor[k]);return 1;}
+  lookup++;
+ }
+ exact_dp=false;
+ printf("tile_lookup=%u\n",lookup);
  assert(wallturn && timeoutturn && starts);
  printf("week=%u cases=%u wallturn=%u timeoutturn=%u starts=%u other=%u steps=%u\n",week,cases,wallturn,timeoutturn,starts,other,steps);snes_free(sn);return 0;
 }

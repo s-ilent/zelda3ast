@@ -2208,6 +2208,12 @@ uint8 GetTileAttribute(uint8 floor, uint16 *x, uint16 y) {  // 86e87b
   uint8 tiletype;
   if (player_is_indoors) {
     int t = (floor >= 1) ? 0x1000 : 0;
+    // Original $86:D9F9 publishes floor and X tile in overlapping DP
+    // words. Subsequent offscreen sprite prep consumes this value.
+    if (ZeldaAstOriginalCampaign()) {
+      WORD(g_ram[5]) = t;
+      WORD(g_ram[4]) = (*x & 0x1ff) >> 3;
+    }
     t += (*x & 0x1f8) >> 3;
     t += (y & 0x1f8) << 3;
     tiletype = dung_bg2_attr_table[t];

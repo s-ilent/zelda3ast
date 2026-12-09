@@ -82,7 +82,7 @@ def main():
             (out / f'week{week}.stdout').write_text(r.stdout)
             (out / f'week{week}.stderr').write_text(r.stderr)
             r.check_returncode()
-            assert r.stdout.strip() == f'week={week} cases=32768 wallturn=8192 timeoutturn=2048 starts=4096 other=18432 steps=26840320' and not r.stderr
+            assert r.stdout.splitlines() == ['tile_lookup=4096', f'week={week} cases=32768 wallturn=8192 timeoutturn=2048 starts=4096 other=18432 steps=26969344'] and not r.stderr
             return r.stdout.strip()
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for line in pool.map(run_case, range(1, 5)):
@@ -94,10 +94,10 @@ def main():
         (out / 'stalfos-route.stderr').write_text(r.stderr)
         r.check_returncode()
         rows = list(csv.DictReader(r.stdout.splitlines()))
-        assert len(rows) == 7114
+        assert len(rows) == 7300
         assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
-        assert r.stderr.splitlines() == ['STALFOS_ROUTE_FINAL,5665,5671,5712,6238,7033,0044,0818,0878,2,0', 'REWARD_FINAL,stalfos-route,3,3,6,87,0,0', 'ROOM54_FINAL,stalfos-route,7114,6,1,1,1,1,1,3,3,22,2']
-        print('stalfos-route: PASS, 7114 logical frames', flush=True)
+        assert r.stderr.splitlines() == ['STALFOS_ROUTE_FINAL,5665,5671,5712,6238,7033,7115,0044,083d,0878,0,0', 'REWARD_FINAL,stalfos-route,3,3,6,99,0,0', 'ROOM54_FINAL,stalfos-route,7300,6,1,1,1,1,1,3,3,22,2']
+        print('stalfos-route: PASS, 7300 logical frames', flush=True)
 
 
 if __name__ == '__main__':
