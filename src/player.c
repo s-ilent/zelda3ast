@@ -210,6 +210,7 @@ void Link_ControlHandler() {  // 87807f
     case kPlayerState_Ground:
     case kPlayerState_RecoilWall:
     case kPlayerState_SpinAttacking:
+    case kPlayerState_StartDash:
     case kPlayerState_AsleepInBed:
       break;
     default:
@@ -1177,6 +1178,11 @@ void Link_SplashUponLanding() {  // 878f1d
 }
 
 void LinkState_Dashing() {  // 878f86
+  // The original launch/charge cancellation is shared. Actual charge
+  // dust, movement, wall impact and recoil still need their own port.
+  if (ZeldaAstOriginalCampaign() && link_is_running &&
+      (link_auxiliary_state || !link_countdown_for_dash || (joypad1L_last & kJoypadL_A)))
+    Die("Unsupported original AST active dash movement or charge");
   CacheCameraPropertiesIfOutdoors();
   if (Link_HandleBunnyTransformation()) {
     if (link_player_handler_state == 23)
@@ -2317,7 +2323,7 @@ attempt_action:
 }
 
 void Link_APress_PerformBasic(uint8 action_x2) {  // 879c5f
-  if (ZeldaAstOriginalCampaign() && player_is_indoors && action_x2 != 2 && action_x2 != 10)
+  if (ZeldaAstOriginalCampaign() && player_is_indoors && action_x2 != 2 && action_x2 != 4 && action_x2 != 10)
     Die("Unsupported original AST A-button action");
   switch (action_x2 >> 1) {
   case 0: Link_PerformDesertPrayer(); break;
@@ -3727,6 +3733,13 @@ bool ZeldaConfigureAstPlayerMagic(const uint8 *rom, size_t size, unsigned week) 
   if (bank[initial - 0x8000] != 3 ||
       memcmp(bank + graphics - 0x8000, kLinkSpinGraphicsByDir, sizeof(kLinkSpinGraphicsByDir)) ||
       memcmp(bank + delays - 0x8000, kLinkSpinDelays, sizeof(kLinkSpinDelays))) return false;
+  // Original dash initiation tests the relocated follower identity and
+  // reads the same reaction table; its history arrays are 27-byte strides.
+  const uint8 *dash = bank + 0x32b6 - shift;
+  if (memcmp(dash, "\xaf\xce\xf3\x7e\xaa\xdd", 6)) return false;
+  unsigned reaction = WORD(dash[6]);
+  if (reaction < 0x8000 || reaction > 0x10000 - sizeof(kTagalongArr1) ||
+      memcmp(bank + reaction - 0x8000, kTagalongArr1, sizeof(kTagalongArr1))) return false;
   if (!ZeldaConfigureAstSwordCharge(rom, size)) return false;
   ast_magic_ready = true;
   return true;
@@ -3926,6 +3939,17 @@ void Link_PerformDash() {  // 87b281
   bitmask_of_dragstate = 0;
   link_moving_against_diag_tile = 0;
 
+  if (ZeldaAstOriginalCampaign()) {
+    unsigned follower = g_ram[0xf3ce];
+    if (follower >= countof(kTagalongArr1)) Die("Invalid original AST dash follower");
+    if (follower == kTagalongArr1[follower]) {
+      // Original DB=$87: the four history stores and floor store target
+      // cartridge ROM, not relocated WRAM. They have no writable effect.
+      link_speed_setting = 0;
+      timer_tagalong_reacquire = 64;
+    }
+    return;
+  }
   if (follower_indicator == kTagalongArr1[follower_indicator]) {
     printf("Warning: Write to CART!\n");
     link_speed_setting = 0;
