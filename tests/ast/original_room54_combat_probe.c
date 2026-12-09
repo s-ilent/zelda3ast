@@ -61,7 +61,8 @@ int main(int argc, char **argv) {
   assert(!potion || potion_kind==3 || potion_kind==4 || potion_kind==5 || potion_kind==9);
   bool power_expiry = !strcmp(argv[5], "power-expiry");
   bool acquisition = !strcmp(argv[5], "acquisition");
-  progression = acquisition || !strcmp(argv[5], "progression");
+  bool bomb_route = !strcmp(argv[5], "bomb-route");
+  progression = bomb_route || acquisition || !strcmp(argv[5], "progression");
   moving_attack = !strcmp(argv[5], "moving-attack");
   patrol = moving_attack || !strncmp(argv[5], "patrol-", 7);
   if (patrol) {
@@ -134,6 +135,9 @@ int main(int argc, char **argv) {
     g_ram[0xf360]=ref_ram[0xf360]=0x35;g_ram[0xf361]=ref_ram[0xf361]=0x42;g_ram[0xf362]=ref_ram[0xf362]=0;
     g_ram[0xf363]=ref_ram[0xf363]=0x35;g_ram[0xf364]=ref_ram[0xf364]=0x42;g_ram[0xf365]=ref_ram[0xf365]=0;
     g_ram[0x202]=ref_ram[0x202]=f;g_ram[0x203]=ref_ram[0x203]=0;
+    if(bomb_route){ // Warm-save bomb ownership and selection; use only input after initialization.
+      g_ram[0xf342]=ref_ram[0xf342]=4;g_ram[0x202]=ref_ram[0x202]=3;
+    }
     if(power_expiry) WORD(g_ram[0x2b6])=WORD(ref_ram[0x2b6])=512;
     if(potion){
       // Warm-save bottle ownership only; all subsequent use is controller driven.
@@ -196,7 +200,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=broadcast ? (ether?810:1010) : potion || power_expiry ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
+    unsigned last_frame=broadcast ? (ether?810:1010) : bomb_route ? 3070 : potion || power_expiry ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -210,6 +214,7 @@ int main(int argc, char **argv) {
     unsigned chest_frame=0, message_frame=0, dismiss_frame=0, finish_frame=0, sword_frame=0, walk_frame=0;
     unsigned chest_score=0, potion_frame=0, potion_return=0, potion_walk=0;
     unsigned expired=0, spark_first=0, spark_last=0;
+    unsigned bomb_placed=0, wall_opened=0, debris_started=0, debris_retired=0, passage_crossed=0;
     if(power_expiry) assert(WORD(g_ram[0x2b6])>0);
     unsigned spell_start=0, spell_end=0, spell_walk=0, spell_affected=0;
     uint8 initial_keys=g_ram[0xf371];
@@ -240,6 +245,12 @@ int main(int argc, char **argv) {
     if (power_expiry && frame>655) input=0;
     if (potion && frame>655)
       input=frame==660 ? 2 : frame>=820 && frame<835 ? 0x20 : 0;
+    if(bomb_route && frame>=2486) {
+      // Approach the actual left cracked wall in room $44, place the bomb,
+      // retreat, then cross the passage after the debris retires.
+      input=frame<2500?0x10:frame<2558?0x40:frame<2607?0x10:frame==2609?2:
+        frame>=2618&&frame<2650?0x80:frame>=2860&&frame<2970?0x40:0;
+    }
     if (acquisition && frame>=2486) {
       // Same naturally navigated dungeon route, then approach the real
       // eastern chest in room $44. A opens it and later dismisses the
@@ -282,6 +293,13 @@ int main(int argc, char **argv) {
     }
     ZeldaRunFrameInternal(input,1);
     if (boundary_test && frame==last_frame+1) return 2;
+    if(bomb_route && frame>=2486){
+      if(!bomb_placed && ancilla_type[1]==7){bomb_placed=frame;assert(g_ram[0xf342]==3);}
+      if(!wall_opened && (dung_door_opened&0x2000)){wall_opened=frame;assert(bomb_placed);}
+      if(!debris_started && ancilla_type[1]==8){debris_started=frame;assert(wall_opened);}
+      if(debris_started && !debris_retired && !ancilla_type[1])debris_retired=frame;
+      if(!passage_crossed && debris_retired && link_x_coord<0x900)passage_crossed=frame;
+    }
     if (progression && frame > 655) {
       // Original pot at tilemap byte offset $0C30 conceals a toggle plate.
       if (!switch_frame && dung_bg2_attr_table[0x0c30 / 2] == 0x23) switch_frame=frame;
@@ -377,7 +395,7 @@ int main(int argc, char **argv) {
     if(vram){unsigned n=0;for(unsigned i=0;i<0x8000;i++)if(g_zenv.ppu->vram[i]!=sn->ppu->vram[i]){if(n++<30)fprintf(stderr,"VRAM %04x %04x %04x\n",i,g_zenv.ppu->vram[i],sn->ppu->vram[i]);}fprintf(stderr,"VRAM diff words %u\n",n);}
     unsigned cgram=memcmp(g_zenv.ppu->cgram,sn->ppu->cgram,sizeof(sn->ppu->cgram))!=0;
     unsigned oam=memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam))!=0;
-    printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam || (acquisition && extra)) return 1;
+    printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam || ((acquisition || bomb_route) && extra)) return 1;
     }
     assert(lifted && thrown && broken && scroll && shutter);
     if (broadcast) {
@@ -386,6 +404,12 @@ int main(int argc, char **argv) {
       assert(link_player_handler_state==kPlayerState_Ground && !flag_custom_spell_anim_active);
       if (!ether) assert(sprite_type[0]!=0x4f && sprite_state[1]==0);
       fprintf(stderr,"BROADCAST_FINAL,%s,%u,%u,%u,%u,%u,%u\n",argv[5],last_frame,spell_start,spell_end,spell_walk,spell_affected,native_samples);
+    } else if (bomb_route) {
+      fprintf(stderr,"BOMB_ROUTE_FINAL,%u,%u,%u,%u,%u,%u,%04x,%04x,%04x,%02x\n",arrived_frame,bomb_placed,wall_opened,debris_started,debris_retired,passage_crossed,dungeon_room_index,link_x_coord,link_y_coord,g_ram[0xf342]);
+      assert(arrived_frame && arrived_frame<bomb_placed && bomb_placed<wall_opened && wall_opened<debris_started && debris_started<debris_retired && debris_retired<passage_crossed);
+      assert(dungeon_room_index==0x44 && main_module_index==3 && !submodule_index && !ancilla_type[1] && (dung_door_opened&0x2000));
+      assert(link_x_coord==0x08c8 && link_y_coord==0x0978 && g_ram[0xf342]==3 && g_ram[0xf371]==initial_keys-1);
+      assert(hit_mask==3 && dead_mask==3 && collected_mask==3 && ScoreGoal()==initial_score+6 && DisplayedScore()==ScoreGoal());
     } else if (potion) {
       fprintf(stderr,"POTION_FINAL,%u,%u,%u,%u,%u,%u,%u\n",potion_kind,potion_frame,potion_return,potion_walk,g_ram[0xf36f],g_ram[0xf370],WORD(g_ram[0x2b6]));
       assert(potion_frame && potion_return && potion_walk && potion_frame<potion_return && potion_return<potion_walk);

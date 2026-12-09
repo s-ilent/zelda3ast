@@ -41,7 +41,10 @@ def main():
     parser.add_argument('--input-route', action='store_true', help='test modifier release, overlapping digital inputs, analog restoration and focus loss after natural room exit')
     parser.add_argument('--explicit-config', action='store_true', help='exercise the shared leading --config option with a conflicting default')
     parser.add_argument('--packet-replay', choices=('synthetic', 'reconstruction'), help='exercise explicit native SRAM output with a test-only clock correction')
+    parser.add_argument('--completion', action='store_true', help='uninterrupted Week 1 ending and explicit terminal carry through Weeks 2–4 using synthetic late-clock corrections; accelerated muted desktop')
     args = parser.parse_args()
+    if args.completion and (args.routes or args.audio_samples or args.packet_replay or args.explicit_config or args.input_route or args.pause_route or args.late_audio or args.programme_kind or args.programme_map):
+        parser.error('--completion is a separate accelerated, muted route')
     if args.input_route and (not args.routes or args.pause_route):
         parser.error('--input-route requires --routes and is separate from --pause-route')
     if args.pause_route and (not args.routes or not args.audio_samples):
@@ -66,6 +69,61 @@ def main():
                     data = z.read(next(n for n in z.namelist() if marker in n and n.endswith(suffix)))
                     assert hashlib.sha256(data).hexdigest() == hashes[f'{kind}_w{w}']
                     (root / f'{kind}{w}.rom').write_bytes(data)
+        if args.completion:
+            # Native gameplay, actual SDL events/rendering; accelerate host
+            # timing only. Week 1 runs uninterrupted. Late synthetic packets
+            # in the remaining sessions exercise terminal handoff, not a
+            # complete historical broadcast or dungeon victory.
+            (root / 'completion.ini').write_text('[Graphics]\nOutputMethod=SDL-Software\nWindowScale=1\nNewRenderer=1\n[General]\nDisableFrameDelay=1\n[Sound]\nEnableAudio=0\n')
+            def finish_episode(w, a, *, late, source=None, readonly=False):
+                case = root / f'completion-{w}-{a}-{int(readonly)}'
+                case.mkdir()
+                snapshot, output = case / 'native.sram', case / 'terminal.sram'
+                env = dict(os.environ, SDL_VIDEODRIVER='dummy', SDL_AUDIODRIVER='dummy', LD_PRELOAD=str(observer),
+                           AST_TEST_EPISODE='1', AST_TEST_SRAM=str(snapshot))
+                command = [str(exe), '--config', str(root / 'completion.ini'), '--campaign', 'ast', '--opening-preview',
+                           '--episode', str(w), '--rom', str(root / f'original{w}.rom'), '--supplement', str(root / f'supplement{w}.rom'),
+                           '--assets', str(assets), '--identity', '1', '--avatar', str(a), '--modem', 'offline']
+                command += ['--sram', str(source)] if source else ['--fresh']
+                if not readonly:
+                    command += ['--save-out', str(output)]
+                if late:
+                    packet = bytearray(18)
+                    packet[5:7] = b'\x01\x01'
+                    packet[11:13] = bytes((57, w))
+                    packet[14:16] = b'\x55\x55'
+                    packet[17] = 0x21
+                    replay = case / 'late.pkt'
+                    replay.write_bytes(pack_replay(dict(version=1, kind='synthetic', episode=w, channel=0x2345,
+                        provenance='late clock correction regression only', arrivals=[dict(poll=2000, transmission=0x2345, status=0x80, packet=packet.hex())])))
+                    command += ['--broadcast-packets', str(replay)]
+                before = source.read_bytes() if source else None
+                result = subprocess.run(command, cwd=case, env=env, capture_output=True, text=True, timeout=600)
+                assert result.returncode == 0 and 'AST episode completed.' in result.stdout, (w, a, result.returncode, result.stdout, result.stderr)
+                assert 'EPISODE_OUTSIDE' in result.stdout and 'EPISODE_TERMINAL' in result.stdout
+                data = snapshot.read_bytes()
+                assert len(data) == 0x4000 and sum(data[:0x3000]) % 65536 == int.from_bytes(data[4:6], 'little')
+                assert int.from_bytes(data[2:4], 'little') ^ int.from_bytes(data[4:6], 'little') == 65535
+                assert int.from_bytes(data[0x240e:0x2410], 'little') == 2 * (w - 1)
+                assert int.from_bytes(data[0x2416:0x2418], 'little') == 1 and data[0x1c] == a
+                if source:
+                    assert source.read_bytes() == before
+                if readonly:
+                    assert not output.exists()
+                else:
+                    assert output.read_bytes() == data
+                assert not list(case.glob('*.tmp.*'))
+                print(f'completion week={w} avatar={a} late={late} carry={source is not None} readonly={readonly}: ' +
+                      next(l for l in result.stdout.splitlines() if l.startswith('EPISODE_TERMINAL')), flush=True)
+                return output
+            prior = finish_episode(1, 0, late=False)
+            for w in range(2, 5):
+                prior = finish_episode(w, 0, late=True, source=prior)
+            for w in range(1, 5):
+                finish_episode(w, 1, late=True)
+            finish_episode(1, 0, late=True, readonly=True)
+            print('PASS: 9 desktop terminal routes, 3 explicit carries, 1 read-only run')
+            return
         if args.packet_replay:
             # A test fixture, not recovered broadcast timing. Correct the clock
             # from minute 6 to 7 before any natural room-exit route completes.

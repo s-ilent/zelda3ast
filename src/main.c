@@ -603,7 +603,7 @@ int main(int argc, char** argv) {
     bool frame_ok = true;
     if (g_ast_preview) {
       frame_ok = AstHostAdvanceDesktopFrame(inputs);
-      if (frame_ok && device) {
+      if (frame_ok && device && !ZeldaAstEpisodeCompleted()) {
         ZeldaPushApuState();
         AstSoundLinkSync(&g_ast_programme, g_ram[0x1ffff], WORD(g_ram[0x1fffa]));
       }
@@ -616,6 +616,10 @@ int main(int argc, char** argv) {
       exit_status = 1;
       break;
     }
+
+    // The native ending has committed SRAM and stopped NMI dispatch.
+    // Exit via the normal final-save path; do not present or queue another frame.
+    if (g_ast_preview && ZeldaAstEpisodeCompleted()) break;
 
     if (g_ast_preview && !AstHostFlushSave(false)) {
       exit_status = 1;
@@ -657,6 +661,8 @@ int main(int argc, char** argv) {
     }
   }
   if (g_ast_preview && !exit_status && !AstHostFlushSave(true)) exit_status = 1;
+  if (g_ast_preview && !exit_status && ZeldaAstEpisodeCompleted())
+    puts("AST episode completed.");
   if (g_config.autosave)
     HandleCommand(kKeys_Save + 0, true);
 
