@@ -204,6 +204,7 @@ void Ancilla_PrepAdjustedOamCoord(int k, Point16U *info);
 bool Ancilla_CheckLinkCollision(int k, int j, CheckPlayerCollOut *out);
 bool Hookshot_CheckProximityToLink(int x, int y);
 bool Ancilla_CheckForEntranceTrigger(int what);
+bool ZeldaConfigureAstEntranceTriggers(const uint8 *rom, size_t size);
 void AncillaDraw_Shadow(OamEnt *oam, int k, int x, int y, uint8 pal);
 void Ancilla_AllocateOamFromRegion_B_or_E(uint8 size);
 OamEnt *Ancilla_AllocateOamFromCustomRegion(OamEnt *oam);

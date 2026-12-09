@@ -208,6 +208,7 @@ void Link_ControlHandler() {  // 87807f
     switch (link_player_handler_state) {
     case kPlayerState_Ground:
     case kPlayerState_RecoilWall:
+    case kPlayerState_SpinAttacking:
     case kPlayerState_AsleepInBed:
       break;
     default:
@@ -723,6 +724,8 @@ void Link_HandleRecoilAndTimer(bool jump_into_middle) {  // 878711
           link_delay_timer_spin_attack = 0;
           link_spin_attack_step_counter = 0;
         }
+        if (ZeldaAstOriginalCampaign() && scratch_0 == kPlayerState_RecoilOther && link_is_bunny_mirror)
+          Die("Unsupported original AST vertical hop bunny landing");
         Link_SplashUponLanding();
         if (!link_is_bunny_mirror || !link_is_in_deep_water) {
           if (link_want_make_noise_when_dashed) {
@@ -749,6 +752,7 @@ void Link_HandleRecoilAndTimer(bool jump_into_middle) {  // 878711
             Link_SetToDeepWater();
             Link_ResetSwordAndItemUsage();
             AncillaAdd_Splash(21, 0);
+            if (ZeldaAstOriginalCampaign()) g_ram[0x2b8] = 2; // $87:87ED
           }
 
           // OMG something jumps to here...
@@ -1164,6 +1168,7 @@ void Link_SplashUponLanding() {  // 878f1d
     if (link_player_handler_state != kPlayerState_RecoilOther)
       AncillaAdd_Splash(21, 0);
     Link_ForceUnequipCape_quietly();
+    if (ZeldaAstOriginalCampaign()) g_ram[0x2b8] = 2; // $87:8F73
     link_player_handler_state = kPlayerState_Swimming;
   } else {
     link_player_handler_state = kPlayerState_Ground;
@@ -1679,6 +1684,8 @@ void HandleDungeonLandingFromPit() {  // 879520
 }
 
 void PlayerHandler_04_Swimming() {  // 87963b
+  // Original $87:9676 checks ownership before touching any player state.
+  if (ZeldaAstOriginalCampaign() && !link_item_flippers) return;
   if (link_auxiliary_state) {
     link_player_handler_state = kPlayerState_RecoilWall;
     link_z_coord &= 0xff;
@@ -2407,7 +2414,6 @@ void HandleSwordControls() {  // 879d72
     if (link_spin_attack_step_counter < 48) {
       Link_ResetSwordAndItemUsage();
     } else {
-      if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST spin release");
       Link_ResetSwordAndItemUsage();
       link_spin_attack_step_counter = 0;
       Link_ActivateSpinAttack();
@@ -3061,6 +3067,8 @@ void Link_AnimateVictorySpin() {  // 87a783
 }
 
 void LinkState_SpinAttack() {  // 87a804
+  if (ZeldaAstOriginalCampaign() && link_auxiliary_state && link_electrocute_on_touch)
+    Die("Unsupported original AST spin electrocution");
   CacheCameraPropertiesIfOutdoors();
 
   if (link_auxiliary_state) {
@@ -3697,6 +3705,21 @@ bool ZeldaConfigureAstPlayerMagic(const uint8 *rom, size_t size, unsigned week) 
     if (!cost || cost > 32) return false;
     ast_magic_costs[i] = cost;
   }
+  // Reuse shared spin animation only when the original relocated operands
+  // resolve to the same graphics and timing data.
+  unsigned shift = week >= 3 ? 5 : 0;
+  const uint8 *spin = bank + 0x2748 - shift;
+  const uint8 *step = bank + 0x289d - shift;
+  if (spin[8] != 0xbd || spin[15] != 0xad || spin[20] != 0xbd ||
+      step[0] != 0xbd || step[9] != 0xbc) return false;
+  unsigned offsets = WORD(spin[9]), initial = WORD(spin[16]), graphics = WORD(spin[21]), delays = WORD(step[10]);
+  if (offsets < 0x8000 || offsets > 0xfffc || initial < 0x8000 ||
+      graphics < 0x8000 || graphics > 0xffd0 || delays < 0x8000 || delays > 0xfff4 ||
+      WORD(step[1]) != graphics) return false;
+  for (unsigned i = 0; i < 4; ++i) if (bank[offsets - 0x8000 + i] != i * 12) return false;
+  if (bank[initial - 0x8000] != 3 ||
+      memcmp(bank + graphics - 0x8000, kLinkSpinGraphicsByDir, sizeof(kLinkSpinGraphicsByDir)) ||
+      memcmp(bank + delays - 0x8000, kLinkSpinDelays, sizeof(kLinkSpinDelays))) return false;
   if (!ZeldaConfigureAstSwordCharge(rom, size)) return false;
   ast_magic_ready = true;
   return true;

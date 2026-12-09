@@ -21,6 +21,7 @@
 #include "player.h"
 #include "player_oam.h"
 #include "tagalong.h"
+#include "ancilla.h"
 ZeldaEnv g_zenv;
 uint8 g_ram[131072];
 
@@ -354,7 +355,8 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   if (original && (!AstBroadcast_ExtractEventTables(rom, size, &ast_campaign.event_tables) ||
                    !AstBroadcast_ExtractScoreTables(rom, size, &ast_campaign.score_tables) ||
                    !AstBroadcast_ExtractEndingExit(rom, size, &ast_campaign.ending_exit) ||
-                   !LinkOam_ConfigureAst(rom, size))) return false;
+                   !LinkOam_ConfigureAst(rom, size) ||
+                   !ZeldaConfigureAstEntranceTriggers(rom, size))) return false;
   const uint8 *p = rom + AstCampaignRomOffset(roots[week - 1]);
   if (memcmp(p, "\x8b\x4b\xab\xac\xb2\x02\xb9", 7) ||
       p[9] != 0x85 || p[10] != 2 || p[11] != 0xb9 ||
