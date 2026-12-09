@@ -8,6 +8,7 @@
 #include "load_gfx.h"
 #include "hud.h"
 #include "zelda_rtl.h"
+#include "misc.h"
 
 static uint16_t ReadWord(const uint8_t *p) {
   return p[0] | (uint16_t)p[1] << 8;
@@ -197,6 +198,8 @@ void AstBroadcast_TickTemporaryPowers(void) {
 static struct {
   bool ready;
   uint8_t shop_room[4], shop_mask[4], screen[16], screen_mask[16];
+  uint16_t position[16], dig_jump[8];
+  uint8_t dig_item[2], dig_xvel[2], dig_xoffset[2];
 } ast_rental;
 
 static const uint8_t *RentalBank(const uint8_t *rom, unsigned address, unsigned size) {
@@ -219,7 +222,21 @@ bool AstRental_Configure(const uint8_t *rom, size_t size, unsigned week) {
   const uint8_t *masks = RentalBank(rom, ReadWord(p + 0x1b), 4);
   const uint8_t *screens = RentalBank(rom, ReadWord(claim + 9), 32);
   const uint8_t *screen_masks = RentalBank(rom, ReadWord(claim + 0x1d), 32);
-  if (!rooms || !masks || !screens || !screen_masks) return false;
+  const uint8_t *dig = RentalBank(rom, check[week - 1] - 0x10b, 0xb6);
+  if (!dig || memcmp(dig, "\xc2\x20\xad\x70\x1e\xf0\x24\x3a\x0a\xa8", 10) ||
+      dig[0x10] != 0xd9 || ReadWord(dig + 0x11) != ReadWord(claim + 9) ||
+      dig[0x18] != 0xd9 || dig[0x26] != 0x39 || ReadWord(dig + 0x27) != ReadWord(claim + 0x1d) ||
+      memcmp(dig + 0x2d, "\x22\xd7\xb9\x8d\x29\x07\xa8\x22\x01\x88\x80", 11) ||
+      dig[0x50] != 0xad || dig[0x55] != 0xad || dig[0x6c] != 0xbd || dig[0x89] != 0x7d) return false;
+  const uint8_t *positions = RentalBank(rom, ReadWord(dig + 0x19), 32);
+  const uint8_t *item0 = RentalBank(rom, ReadWord(dig + 0x51), 1);
+  const uint8_t *item1 = RentalBank(rom, ReadWord(dig + 0x56), 1);
+  const uint8_t *vel = RentalBank(rom, ReadWord(dig + 0x6d), 2);
+  const uint8_t *xoff = RentalBank(rom, ReadWord(dig + 0x8a), 2);
+  if (!rooms || !masks || !screens || !screen_masks || !positions || !item0 || !item1 || !vel || !xoff) return false;
+  for (unsigned i = 0; i < 8; i++) ast_rental.dig_jump[i] = ReadWord(dig + 0x38 + 2*i);
+  ast_rental.dig_item[0] = *item0; ast_rental.dig_item[1] = *item1;
+  memcpy(ast_rental.dig_xvel, vel, 2); memcpy(ast_rental.dig_xoffset, xoff, 2);
   for (unsigned i = 0; i < 4; i++) {
     if (!masks[i] || (masks[i] & (masks[i] - 1))) return false;
     ast_rental.shop_room[i] = rooms[i];
@@ -227,6 +244,7 @@ bool AstRental_Configure(const uint8_t *rom, size_t size, unsigned week) {
   }
   for (unsigned i = 0; i < 16; i++) {
     if (screens[2*i+1] || screen_masks[2*i+1]) return false;
+    ast_rental.position[i] = ReadWord(positions + 2*i);
     ast_rental.screen[i] = screens[2*i];
     ast_rental.screen_mask[i] = screen_masks[2*i];
   }
@@ -305,6 +323,49 @@ AstRentalPurchaseResult AstRental_Purchase(unsigned k, unsigned item) {
   }
   sprite_state[k] = 0;
   return kAstRentalPurchased;
+}
+
+// Original W1 $9F:C19E -> $9F:C206. The shovel dirt allocator leaves
+// its slot in X and carry set on allocation failure. Compare the actual
+// selected site and persistent screen bit before consuming the original RNG.
+void AstRental_SpawnDigPrize(int source_slot, bool carry) {
+  assert(ZeldaAstOriginalCampaign() && ast_rental.ready);
+  unsigned selected = ReadWord(g_ram + 0x1e70);
+  uint8_t item = 0;
+  if (selected) {
+    if (selected > 16) Die("Invalid original AST dig selector");
+    unsigned i = selected - 1, screen = BYTE(overworld_screen_index);
+    carry = screen >= ast_rental.screen[i];
+    if (screen == ast_rental.screen[i]) {
+      carry = word_7E04B2 >= ast_rental.position[i];
+      if (word_7E04B2 == ast_rental.position[i] &&
+          !(ReadWord(g_ram + 0xf2c0 + overworld_screen_index) & ast_rental.screen_mask[i]))
+        item = 0xeb;
+    }
+  }
+  if (!item) {
+    unsigned choice = Sprite_AstRandom(&carry) & 7;
+    WriteWord(g_ram, ast_rental.dig_jump[choice]);
+    g_ram[2] = 0x9f; g_ram[3] = choice;
+    if (choice >= 4) return;
+    item = ast_rental.dig_item[choice != 0];
+  }
+  // The ROM does not check its failed sprite allocator result and writes
+  // outside the logical sprite arrays. Do not perform an unchecked write.
+  if (source_slot < 0 || source_slot >= 5) Die("Original AST dig prize source slot unavailable");
+  int j = Sprite_AstSpawnScripted(source_slot, item);
+  if (j < 0) Die("Original AST dig prize sprite allocation failed");
+  unsigned dir = link_direction_facing != 4;
+  sprite_x_vel[j] = ast_rental.dig_xvel[dir];
+  sprite_y_vel[j] = 0;
+  sprite_z_vel[j] = 24;
+  sprite_stunned[j] = 255;
+  sprite_delay_aux4[j] = 48;
+  Sprite_SetX(j, (link_x_coord + ast_rental.dig_xoffset[dir]) & ~15);
+  Sprite_SetY(j, (link_y_coord + 22) & ~15);
+  sprite_floor[j] = 0;
+  if (!sound_effect_2) g_ram[0xd] = 0x30;
+  SpriteSfx_QueueSfx3WithPan(j, 0x30);
 }
 
 // Original W1 $9F:C2C0. Invoked when a buried prize is actually collected;

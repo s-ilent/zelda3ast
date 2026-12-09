@@ -240,7 +240,7 @@ void Gravestone_Move(int k);
 void Gravestone_ActAsBarrier(int k);
 void AncillaAdd_DugUpFlute(uint8 a, uint8 y);
 void AncillaAdd_CaneOfByrnaInitSpark(uint8 a, uint8 y);
-void AncillaAdd_ShovelDirt(uint8 a, uint8 y);
+int AncillaAdd_ShovelDirt(uint8 a, uint8 y);
 void AncillaAdd_Hookshot(uint8 a, uint8 y);
 void ResetSomeThingsAfterDeath(uint8 a);
 void SpawnHammerWaterSplash();

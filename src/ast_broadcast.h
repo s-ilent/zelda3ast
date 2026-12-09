@@ -55,6 +55,7 @@ bool AstRental_Configure(const uint8_t *rom, size_t size, unsigned week);
 bool AstRental_CheckShovelShop(unsigned k);
 void AstRental_ReserveShovelTreasure(unsigned k, bool carry);
 void AstRental_BeginSword(void);
+void AstRental_SpawnDigPrize(int source_slot, bool carry);
 bool AstRental_ClaimShovelTreasure(void);
 bool AstRental_TryPay(uint16_t price);
 typedef enum AstRentalPurchaseResult {
