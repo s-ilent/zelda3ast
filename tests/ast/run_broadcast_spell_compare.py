@@ -98,6 +98,14 @@ def main():
             assert all(int(row[k])==0 for row in rows for k in ('wram_outside_scratch','sram','vram','cgram','oam'))
             assert f'BROADCAST_FINAL,{mode},{frames},' in r.stderr
             print(next(line for line in r.stderr.splitlines() if line.startswith('BROADCAST_FINAL,')), flush=True)
+        exe = t / 'outdoor'
+        subprocess.run(common+[str(here/'original_overworld_loading_reconcile_probe.c')]+objs+['-Wl,--gc-sections','-Wl,--wrap=cart_read,--wrap=cart_write','-lm','-o',str(exe)], cwd=src, check=True)
+        for mode in ('broadcast-bombos','broadcast-ether'):
+            r = run(exe, 'outdoor-'+mode, [t/'original1.bs', src/'zelda3_assets.dat', 1, t/'supplement1.sfc', mode])
+            rows = [line.split(',') for line in r.stderr.splitlines() if line.startswith('EASTERN_PATH,')]
+            assert len(rows)==1500
+            assert f'OUTDOOR_BROADCAST_FINAL,{mode},1500,' in r.stderr
+            print(next(line for line in r.stderr.splitlines() if line.startswith('OUTDOOR_BROADCAST_FINAL,')), flush=True)
     print('All automatic spell comparisons passed.', flush=True)
 
 
