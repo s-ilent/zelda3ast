@@ -2131,7 +2131,7 @@ void CopySaveToWRAM() {  // 8ccfbb
 // This is distinct from the sparse graphics directory at $7F:5B00.
 static struct {
   uint8 stream[0x4073];
-  uint16 pointers[366];
+  uint16 pointers[366], choice_message[2];
   bool ready;
 } ast_dialogue;
 
@@ -2159,6 +2159,14 @@ bool ZeldaConfigureAstDialogue(const uint8 *rom, size_t size) {
     }
   }
   if (count != 366 || ast_dialogue.pointers[365] != 0xc073) return false;
+  // Original two-choice command: dispatch and indexed message operands.
+  const uint8 *text = rom + 14 * 0x8000;
+  if (WORD(text[0x1d1c]) != 0xa1fc || text[0x2243] != 0xbd || text[0x2249] != 0xbd ||
+      WORD(text[0x2244]) != 0xa1f8 || WORD(text[0x224a]) != 0xa1f9) return false;
+  for (unsigned i = 0; i < 2; i++) {
+    ast_dialogue.choice_message[i] = WORD(text[0x21f8 + 2*i]);
+    if (ast_dialogue.choice_message[i] >= 365) return false;
+  }
   memcpy(ast_dialogue.stream, bank, sizeof(ast_dialogue.stream));
   ast_dialogue.ready = true;
   return true;
@@ -2360,6 +2368,25 @@ static void AstDrawDialogueCharacter(bool ending) {
         if (immediate && p != 0x13 && p != 0x3b && p != 0x63) continue;
       }
     } else switch (cmd) {
+    case 0x68: { // Original $8E:A1FC, ordinary two-choice dialogue.
+      if (text_wait_countdown2) {
+        if (--text_wait_countdown2 == 1) sound_effect_2 = 36;
+      } else if ((filtered_joypad_H | filtered_joypad_L) & 0xc0) {
+        sound_effect_1 = 43;
+        text_render_state = 4;
+      } else if (filtered_joypad_H & 12) {
+        unsigned choice = (filtered_joypad_H & 8) ? 0 : 1;
+        if (choice_in_multiselect_box != choice) {
+          choice_in_multiselect_box = choice;
+          sound_effect_2 = 32;
+          dialogue_message_index = ast_dialogue.choice_message[choice];
+          ZeldaAstLoadDialogueBuffer();
+          text_next_position = 0;
+          dialogue_msg_read_pos = 0;
+        }
+      }
+      break;
+    }
     case 0x73: AstTextScroll(); break;
     case 0x74: case 0x75: case 0x76:
       dialogue_msg_src_offs = (cmd - 0x74) * 0x28;

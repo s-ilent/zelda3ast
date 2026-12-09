@@ -8782,6 +8782,10 @@ bool Sprite_AstRunZeldaOpening(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xb5) {
+    Sprite_AstRentalOffer(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xe3) {
     Sprite_E3_Fairy(k);
     return;
