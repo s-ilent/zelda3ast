@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Exercise the actual native host's opt-in replay input; headless, not SDL timing."""
+import argparse
 import hashlib
+import os
 import importlib.util
 import json
 import shutil
@@ -13,7 +15,11 @@ from pathlib import Path
 
 here = Path(__file__).resolve().parent
 root = here.parents[1]
-corpus = Path(sys.argv[1]).resolve()
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("corpus", type=Path)
+parser.add_argument("--progression", choices=("idle", "eastern"), help="native Week 1 boot-to-terminal smoke; not dungeon or differential acceptance")
+args = parser.parse_args()
+corpus = args.corpus.resolve()
 hashes = json.loads((here / 'input-hashes.json').read_text())
 if not __debug__:
     raise RuntimeError('verification requires assertions')
@@ -45,7 +51,7 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus/'AST-PC-Corpus
     inc = t/'include'
     inc.mkdir()
     (inc/'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
-    flags = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I'+str(inc), '-DAST57_SCRATCH_AUDIT']
+    flags = ['cc', '-O1', '-UNDEBUG', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I'+str(inc), '-DAST57_SCRATCH_AUDIT']
     units = [str(p.relative_to(src)) for p in sorted((src/'src').glob('*.c')) if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')]
     units += [str(p.relative_to(src)) for p in sorted((src/'snes').glob('*.c'))]
     units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
@@ -56,6 +62,21 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus/'AST-PC-Corpus
         return str(obj)
     with ThreadPoolExecutor(max_workers=4) as pool:
         objects = list(pool.map(compile_unit, enumerate(units)))
+    if args.progression:
+        exe = t / 'episode_progression'
+        subprocess.run(flags + [str(here/'original_episode_progression_probe.c'), *objects, '-Wl,--gc-sections', '-lm', '-o', str(exe)], cwd=src, check=True)
+        original = z.read(next(n for n in z.namelist() if 'Dai-1-wa' in n and n.endswith('.bs')))
+        supplement = z.read(next(n for n in z.namelist() if '(Week 1)' in n and n.endswith('.sfc')))
+        assert hashlib.sha256(original).hexdigest() == hashes['original_w1']
+        assert hashlib.sha256(supplement).hexdigest() == hashes['supplement_w1']
+        orig, supp = t/'original.bs', t/'supplement.sfc'
+        orig.write_bytes(original); supp.write_bytes(supplement)
+        subprocess.run([str(exe), '--campaign', 'ast', '--opening-preview', '--episode', '1',
+                        '--rom', str(orig), '--supplement', str(supp), '--assets', str(src/'zelda3_assets.dat'),
+                        '--identity', '1', '--avatar', '0', '--modem', 'offline', '--fresh',
+                        '--save-out', str(t/'terminal.srm')], env=dict(os.environ, AST_PROGRESSION_ROUTE=args.progression),
+                       check=True, timeout=600)
+        sys.exit(0)
     exe = t/'host_probe'
     subprocess.run(flags+[str(here/'broadcast_host_probe.c'), *objects, '-Wl,--gc-sections', '-lm', '-o', str(exe)], cwd=src, check=True)
     for week in range(1, 5):
