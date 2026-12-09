@@ -8,6 +8,7 @@
 #include "dungeon.h"
 #include "player.h"
 #include "misc.h"
+#include "ast_broadcast.h"
 
 #define byte_7FFE01 (*(uint8*)(g_ram+0x1FE01))
 static const int8 kSpriteKeese_Tab2[16] = {0, 8, 11, 14, 16, 14, 11, 8, 0, -8, -11, -14, -16, -14, -11, -8};
@@ -6528,14 +6529,44 @@ void Sprite_HeartContainer(int k) {  // 85ef47
     dung_savegame_state_bits |= (sprite_x_hi[k] & 1) ? 0x2000 : 0x4000;
 }
 
+// Original $85:EE1A, common collected heart-piece transaction. The
+// original award is in addition to any receipt award on the fourth piece.
+void Sprite_AstCollectHeartPiece(int k) {
+  assert(ZeldaAstOriginalCampaign());
+  uint8 *pieces = &g_ram[0xf36d];
+  *pieces = (*pieces + 1) & 3;
+  if (!*pieces) {
+    Link_CancelDash();
+    item_receipt_method = 0;
+    ZeldaAstReceiveItem(0x26, 0);
+  } else {
+    if (!sound_effect_2) g_ram[0xd] = 0x2d;
+    SpriteSfx_QueueSfx3WithPan(k, 0x2d);
+    Sprite_ShowMessageUnconditional(Sprite_AstHeartPieceMessage(*pieces));
+  }
+  sprite_state[k] = 0;
+  if (!ZeldaAstAddEpisodeScore(100)) Die("Invalid original AST heart-piece score context");
+  if (player_is_indoors) {
+    dung_savegame_state_bits |= (sprite_x_hi[k] & 1) ? 0x2000 : 0x4000;
+    WORD(g_ram[0]) = dung_savegame_state_bits >> 4;
+    save_dung_info[BYTE(dungeon_room_index)] |= WORD(g_ram[0]);
+  } else if (!AstRental_ClaimShovelTreasure()) {
+    g_ram[0xf280 + BYTE(overworld_screen_index)] |= 0x40;
+  }
+}
+
 void Sprite_HeartPiece(int k) {  // 85f020
   static const uint16 kHeartPieceMsg[4] = {0x158, 0x155, 0x156, 0x157};
+  bool original = ZeldaAstOriginalCampaign();
+  if (original && sprite_ai_state[k] >= 2) Die("Unsupported original AST scripted heart-piece state");
   if (!sprite_ai_state[k]) {
     sprite_ai_state[k]++;
-    HeartUpgrade_CheckIfAlreadyObtained(k);
+    if (original) SpritePrep_HeartContainer(k);
+    else HeartUpgrade_CheckIfAlreadyObtained(k);
     if (!sprite_state[k])
       return;
   }
+  if (original && sprite_anim_clock[k]) Die("Unsupported original AST heart-piece ripple draw");
   SpriteDraw_SingleLarge(k);
   if (Sprite_ReturnIfInactive(k))
     return;
@@ -6548,15 +6579,28 @@ void Sprite_HeartPiece(int k) {  // 85f020
   sprite_z_vel[k]--;
   Sprite_MoveZ(k);
   Sprite_MoveXY(k);
+  if (original) sprite_anim_clock[k] = 0;
   if (sign8(sprite_z[k])) {
     sprite_z[k] = 0;
     sprite_z_vel[k] = ((sprite_z_vel[k] ^ 255) & 248) >> 1;
-    sprite_x_vel[k] = (int8)sprite_x_vel[k] >> 1;
+    sprite_x_vel[k] = original ? (sprite_x_vel[k] >> 1) | (sprite_x_vel[k] >= 0x7f ? 0x80 : 0) : (int8)sprite_x_vel[k] >> 1;
+    if (original && sprite_x_vel[k] == 0xff) sprite_x_vel[k] = 0;
+  }
+  if (original && BYTE(overworld_screen_index) == 0x0f) {
+    sprite_flags3[k] |= 0x10;
+    if (!sprite_z[k]) {
+      sprite_flags3[k] &= ~0x10;
+      sprite_anim_clock[k] = 1;
+    }
   }
 
   if (sprite_delay_aux4[k] || !Sprite_CheckDamageToLink_same_layer(k))
     return;
 
+  if (original) {
+    Sprite_AstCollectHeartPiece(k);
+    return;
+  }
   link_heart_pieces = link_heart_pieces + 1 & 3;
   if (link_heart_pieces == 0) {
     Link_CancelDash();
@@ -8748,6 +8792,10 @@ void SpriteActive_Main(int k) {  // 869271
   }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xea) {
     Sprite_HeartContainer(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xeb) {
+    Sprite_HeartPiece(k);
     return;
   }
   if (ZeldaAstOriginalCampaign() && !player_is_indoors && sprite_type[k] == 0xc5) {

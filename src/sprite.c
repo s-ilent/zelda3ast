@@ -4734,6 +4734,11 @@ void Sprite_SetAstCounterSource(uint8 (*sample)(void *), void *context) {
   ast_sprites.counter_sample = sample;
   ast_sprites.counter_context = context;
 }
+uint16 Sprite_AstHeartPieceMessage(unsigned piece) {
+  assert(ast_sprites.enabled && ZeldaAstOriginalCampaign() && piece < 4);
+  return ast_sprites.heart_piece_message[piece];
+}
+
 bool Sprite_AstHasCounterSource(void) { return ast_sprites.enabled && ast_sprites.counter_sample != NULL; }
 uint8 Sprite_AstRandom(bool *carry) {
   if (!Sprite_AstHasCounterSource() || !carry) abort();

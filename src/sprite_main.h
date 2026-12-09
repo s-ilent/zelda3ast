@@ -207,6 +207,7 @@ void SpritePrep_HeartContainer(int k);
 void Sprite_AstCollectHeartContainer(int k);
 void Sprite_AstSickKidGrant(int k);
 void Sprite_HeartContainer(int k);
+void Sprite_AstCollectHeartPiece(int k);
 void Sprite_HeartPiece(int k);
 void HeartUpgrade_SetObtainedFlag(int k);
 void Sprite_Aginah(int k);
