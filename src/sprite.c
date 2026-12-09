@@ -3395,6 +3395,64 @@ static void AstRentalMessage(uint16 msg) {
   if (link_player_handler_state == kPlayerState_RecoilWall) link_player_handler_state = kPlayerState_Ground;
 }
 
+// Original attendant prep and ordinary idle/hidden states. Shared weather
+// event movement remains separate; never dispatch the ALTTP Freezor here.
+void Sprite_AstPrepareAttendant(int k) {
+  sprite_ignore_projectile[k]++;
+  sprite_graphics[k]=8;
+  sprite_ai_state[k]=g_ram[0x4db]==2 ? 4 : 0;
+  Sprite_SetY(k, Sprite_GetY(k)-8);
+  sprite_subtype2[k]=player_is_indoors?1:0;
+  sprite_D[k]=player_is_indoors?3:2;
+  if(!player_is_indoors) Sprite_SetX(k, Sprite_GetX(k)+8);
+}
+
+void Sprite_AstAttendant(int k) {
+  unsigned side=sprite_subtype2[k], ai=sprite_ai_state[k];
+  if (side>=2 || ai>=8) Die("Invalid original AST attendant state");
+  if ((ai==0 && g_ram[0x4db]==2 || ai==4 && g_ram[0x4db]==1) && main_module_index!=0x0a)
+    ai=++sprite_ai_state[k];
+  bool hidden=ai==(side?0:4);
+  if(!hidden) {
+    unsigned g=sprite_graphics[k];
+    if(g>=16) Die("Invalid original AST attendant graphics");
+    const uint8 *p=ast_sprites.attendant_draw+g*16;
+    DrawMultipleData tiles[2];
+    for(unsigned i=0;i<2;i++,p+=8)
+      tiles[i]=(DrawMultipleData){(int8)AstRead16(p),(int8)AstRead16(p+2),AstRead16(p+4),p[7]};
+    PrepOamCoordsRet info;
+    Sprite_DrawMultiplePlayerDeferred(k,tiles,2,&info);
+    SpriteDraw_Shadow_custom(k,&info,0x13);
+  }
+  if(Sprite_ReturnIfInactive(k)) return;
+  if(hidden) {
+    Sprite_SetX(k,ast_sprites.attendant_hidden_x[side]);
+    Sprite_SetY(k,ast_sprites.attendant_hidden_y[side]);
+    return;
+  }
+  if(ai!=(side?4:0)) Die("Unsupported original AST attendant scripted movement");
+  uint8 old=sprite_flags4[k];
+  sprite_flags4[k]=2;
+  bool contact;
+  if(!Sprite_AstBarrierContact(k,&contact)) Die("Unsupported original AST attendant barrier");
+  if(contact) AstWitchRollback();
+  sprite_flags4[k]=old;
+  sprite_graphics[k]=ast_sprites.attendant_idle_graphics[(frame_counter>>4)&1];
+  if(player_is_indoors) {
+    if(!AstWitchSolicit(k,ast_sprites.attendant_message[3])) Die("Unsupported original AST attendant solicitation");
+  } else if(frame_counter & 8) {
+    // The idle animation's final LSR leaves this bit in carry.
+    return;
+  } else if(sprite_C[k]!=1) {
+    unsigned before=sprite_delay_aux4[k];
+    if(!AstWitchSolicit(k,ast_sprites.attendant_message[0])) Die("Unsupported original AST attendant solicitation");
+    if(!before && sprite_delay_aux4[k]) sprite_C[k]++;
+  } else {
+    AstRentalMessage(ast_sprites.attendant_message[g_ram[0x1ce8]?2:1]);
+    sprite_C[k]=0;
+  }
+}
+
 static void AstRentalDraw(int k, unsigned subtype) {
   const uint8 *p = subtype ? ast_sprites.rental_draw_offer + (subtype-1)*8 :
       ast_sprites.rental_draw_parent + sprite_graphics[k]*16;

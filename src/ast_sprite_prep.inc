@@ -57,7 +57,7 @@ bool Sprite_AstPrepSupported(unsigned type) {
     case 0xE0:
     case 0xE4:
       return true;
-    case 0xEA: case 0xEB: case 0xB5: case 0xBB: case 0xE3: case 0x11: case 0x1E: case 0x36: case 0x73: case 0xA7: case 0xCE: return ZeldaAstOriginalCampaign();
+    case 0xEA: case 0xEB: case 0xA1: case 0xB5: case 0xBB: case 0xE3: case 0x11: case 0x1E: case 0x36: case 0x73: case 0xA7: case 0xCE: return ZeldaAstOriginalCampaign();
     default: return false;
   }
 }
@@ -106,6 +106,7 @@ bool Sprite_TryInitializeAst(int k) {
     case 0x8E: SpritePrep_DoNothingG(k); break;
     case 0x99: SpritePrep_DoNothingA(k); break;
     case 0x9B: SpritePrep_DoNothingA(k); break;
+    case 0xA1: Sprite_AstPrepareAttendant(k); break;
     case 0xA5: SpritePrep_Zazakku(k); break;
     case 0xA7:
       // Original AST $86:8FAA retains the subtype bit but uses palette

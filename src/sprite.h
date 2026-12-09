@@ -94,6 +94,8 @@ uint16 Sprite_AstHeartPieceMessage(unsigned piece);
 bool Sprite_AstHasCounterSource(void);
 void Sprite_AstPrepareShopkeeper(int k);
 void Sprite_AstPrepareRentalOffer(int k);
+void Sprite_AstPrepareAttendant(int k);
+void Sprite_AstAttendant(int k);
 void Sprite_AstRentalOffer(int k);
 // Original inventory bee hook: true when the actual spawn operation is required.
 bool Sprite_AstNeedsInventoryBee(void);

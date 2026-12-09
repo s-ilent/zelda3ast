@@ -11,6 +11,8 @@ static struct {
   int16 crab_x[4], shop_item_x[9];
   uint8 shop_rooms[13], rental_sword[3], rental_shovel[4];
   uint8 rental_draw_parent[32], rental_draw_offer[56];
+  uint8 attendant_draw[16 * 16], attendant_idle_graphics[2];
+  uint16 attendant_hidden_x[2], attendant_hidden_y[2], attendant_message[4];
   uint16 rental_message[8], rental_shovel_feedback[4];
   uint16 shop_prep[13];
   uint8 secret[5][23], secret_subst[64], secret_mask[16], secret_item[16], terrain_flags[9], terrain_sfx[9];
@@ -280,6 +282,32 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    // Original $A1 is the attendant, not ALTTP's Freezor. Resolve its
+    // relocated bank block via the bank-86 preparation wrapper.
+    const uint8 *att_wrap = rom + AstRomOffset(0x868f8b);
+    if (memcmp(att_wrap, "\x8b\xa9\x9f\x48\xab\x22", 6) || att_wrap[8] != 0x9f) return false;
+    unsigned att_pc = AstRead16(att_wrap + 6);
+    if (att_pc < 0x8000 || att_pc > 0xfbaf) return false;
+    const uint8 *att = rom + AstRomOffset(0x9f0000 | att_pc);
+    if (memcmp(att, "\x8b\x4b\xab\x20", 4) || AstRead16(att+4) != att_pc+8 ||
+        memcmp(att+0x6a,"\x8b\x4b\xab\x20",4) || AstRead16(att+0x6e) != att_pc+0x72 ||
+        memcmp(att+0x436,"\xa9\x02\x85\x06\x64\x07\xbd\xc0\x0d\x0a\x0a\x0a\x0a\x69",14) ||
+        (att[0x444] | att[0x448]<<8) != att_pc+0x336) return false;
+    memcpy(ast_sprites.attendant_draw, att+0x336, sizeof ast_sprites.attendant_draw);
+    memcpy(ast_sprites.attendant_idle_graphics, att+0x165, 2);
+    const unsigned att_positions[] = {0xe8,0x2cf};
+    for (unsigned i=0;i<2;i++) {
+      const uint8 *p=att+att_positions[i];
+      if (p[0]!=0xa9 || p[5]!=0xa9 || p[10]!=0xa9 || p[15]!=0xa9) return false;
+      ast_sprites.attendant_hidden_y[i]=p[1]|p[6]<<8;
+      ast_sprites.attendant_hidden_x[i]=p[11]|p[16]<<8;
+    }
+    const unsigned att_msgs[]={0x137,0x14a,0x156,0x15c};
+    for(unsigned i=0;i<4;i++) {
+      const uint8 *p=att+att_msgs[i];
+      if(p[0]!=0xa9 || p[2]!=0xa0) return false;
+      ast_sprites.attendant_message[i]=p[1]|p[3]<<8;
+    }
     // Original $B5 prep/active bodies are relocated as a single bank block.
     static const unsigned rental_prep[] = {0x9852, 0x9e00, 0xa544, 0x9ff8};
     const uint8 *rental = rom + AstRomOffset(0x9f0000 | rental_prep[week-1]);
