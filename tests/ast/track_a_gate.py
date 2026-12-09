@@ -272,16 +272,16 @@ def validate_results(out,capture,require_rows,write_rows):
         assert [(int(x['week']),int(x['exit_index']),int(x['room'],16),int(x['fixture']),int(x['screen'],16)) for x in rows]==[(w,i,0x62+i,f,(f>>1)&63) for i in range(46) for f in range(128)]
         assert all(int(x['steps'])>0 for x in rows) and not r.stderr
         cached_exits.extend(rows)
+        label=f'overworld-water-drop-recoil-w{w}'
+        r=capture(label)
+        assert r.stdout.strip()==f'week={w} cases=17680 landings=512 wet_landings=512 steps=5425152' and not r.stderr
+        water_drop.append(dict(week=w,calls=17680,landings=512,wet_landings=512,steps=5425152))
         label=f'overworld-octorok-prep-w{w}'
         r=capture(label)
         rows=read_csv(r.stdout)
         assert [(int(x['week']),int(x['slot']),int(x['type']),int(x['world'])) for x in rows]==[(w,k,ty,world) for k in range(16) for ty in (8,10) for world in range(2)]
         assert all(int(x['calls'])==256 and int(x['rng_changes'])==256 and int(x['steps'])>0 for x in rows) and not r.stderr
         octorok_prep.extend(rows)
-        label=f'overworld-water-drop-recoil-w{w}'
-        r=capture(label)
-        assert r.stdout.strip()==f'week={w} cases=17680 landings=512 wet_landings=512 steps=5425152' and not r.stderr
-        water_drop.append(dict(week=w,calls=17680,landings=512,wet_landings=512,steps=5425152))
         if w==3:
             label=f'overworld-extended-w{w}'
             r=capture(label)
