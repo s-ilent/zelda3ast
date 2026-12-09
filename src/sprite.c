@@ -1559,7 +1559,7 @@ bool SpriteDraw_AbsorbableTransient(int k, bool transient) {  // 86d22f
   if (byte_7E0FC6 >= 3)
     return false;
   if (sprite_delay_aux2[k] != 0)
-    Oam_AllocateFromRegionC(12);
+    Oam_AllocateFromRegionC(ZeldaAstOriginalCampaign() ? 16 : 12);
   if (sprite_E[k] != 0) {
     // This code runs when an absorbable is hidden under say a rock.
     // sprite_B holds the sprite that grabbed us with a hookshot.
