@@ -319,7 +319,7 @@ static void Hud_OriginalAstFloorIndicator(void) {
   tile[0] = 0x251e; tile[1] = 0x250f;
   tile[32] = 0x2520; tile[33] = 0x251f;
   unsigned k = 0, j = dung_cur_floor;
-  if ((int16)dungeon_room_index_prev < 0) {
+  if (sign8(dung_cur_floor)) {
     sound_effect_ambient = 5;
     k = 1; j ^= 0xff;
   } else if (!WORD(dung_cur_floor) && dungeon_room_index != 2 && g_ram[0xf3c7] < 2) {
