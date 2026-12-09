@@ -2269,7 +2269,7 @@ static uint16 ast_harmful_pits[kAstRoomCount];
 static unsigned ast_harmful_pit_count;
 static unsigned ast_chest_directory, ast_chest_bytes;
 static uint8 ast_boss_from[8], ast_boss_to[8], ast_boss_limit[4], ast_boss_prize_mask[9];
-static uint16 ast_boss_exit_tiles[4], ast_common_tile_offsets[11];
+static uint16 ast_boss_exit_tiles[4], ast_common_tile_offsets[11], ast_curtain_tile_offsets[4];
 // Original door image offsets are +8 bytes relative to the ALTTP table.
 static uint16 ast_door_tiles[6442];
 static unsigned ast_room_block_bytes, ast_room_torch_bytes;
@@ -2296,6 +2296,16 @@ bool ZeldaConfigureAstDungeonRooms(const uint8 *rom, size_t size) {
   ast_room_ready = false;
   ast_floor_ready = false;
   if (!rom || size != 0x100000) return false;
+  // Original $81:D22A selects the four 4x4 sword-cut curtain images.
+  const uint8 *curtain = rom + AstRoomOffset(0x81d22a);
+  if (curtain[0] != 0xbf || curtain[3] != 0x81 || memcmp(curtain+4, "\xa8\xa6\x08", 3)) return false;
+  unsigned curtain_tab = AstRoomRead(curtain+1, 2);
+  if (curtain_tab < 0x8000 || curtain_tab > 0xfff8) return false;
+  for (unsigned i = 0; i < 4; i++) {
+    unsigned off = AstRoomRead(rom + AstRoomOffset(0x810000 | curtain_tab) + 2*i, 2);
+    if ((off&1) || off > sizeof(ast_door_tiles)-32) return false;
+    ast_curtain_tile_offsets[i] = off;
+  }
   // Original $87:94EB scans an episode-specific list of damaging pits.
   // The other rooms route to the header's destination, not ALTTP's list.
   const uint8 *pit = rom + AstRoomOffset(0x8794eb);
@@ -5537,6 +5547,18 @@ done:
   return true;
 }
 
+// $81:D2A4 invokes the original four-stripe builder, then uses its
+// advanced DP address for panning, including vertical packets.
+static void Dungeon_AstSwordContactUpload(unsigned addr) {
+  if ((addr & 1) || addr + 390 >= 0x4000)
+    Die("Invalid original AST sword-door stripe address");
+  Dungeon_PrepOverlayDma_nextPrep(0, addr);
+  addr += ((addr & 0x3f) >= 0x3a) ? 8 : 512;
+  WORD(g_ram[8]) = addr;
+  sound_effect_1 = 30 | CalculateSfxPan_Arbitrary((addr & 0x7f) * 2);
+  nmi_copy_packets_flag = 1;
+}
+
 void Dungeon_ProcessTorchesAndDoors() {  // 81ce70
   static const int16 kDungLinkOffs1X[] = { 0, 0, -1, 17 };
   static const int16 kDungLinkOffs1Y[] = { 7, 24, 8, 8 };
@@ -5552,6 +5574,9 @@ void Dungeon_ProcessTorchesAndDoors() {  // 81ce70
   }
 
   if (!flag_is_link_immobilized) {
+    // Original $81:CF76 retains the facing byte in DP $08. The sword
+    // contact path below consumes it even for non-slashable doors.
+    if (ZeldaAstOriginalCampaign()) WORD(g_ram[8]) = link_direction_facing;
     int dir = link_direction_facing >> 1;
     int pos = ((link_y_coord + kDungLinkOffs1Y[dir]) & 0x1f8) << 3;
     pos |= ((link_x_coord + kDungLinkOffs1X[dir]) & 0x1f8) >> 3;
@@ -5654,12 +5679,28 @@ not_openable:
     WriteAttr2(pos + XY(0, 1), 0x202);
     static const uint16 kSrcTiles1[] = { 0x7ea, 0x80a, 0x80a, 0x82a };
     addr = (pos - XY(1, 1)) * 2;
+    if (ZeldaAstOriginalCampaign()) {
+      if (!ast_room_ready || addr < 0 || addr + 390 >= 0x4000)
+        Die("Invalid original AST curtain address");
+      RoomDraw_Object_Nx4(4, ast_door_tiles + ast_curtain_tile_offsets[attr & 3] / 2, &dung_bg2[addr >> 1]);
+      Dungeon_AstSwordContactUpload(addr);
+      return;
+    }
     RoomDraw_Object_Nx4(4, SrcPtr(kSrcTiles1[attr & 3]), &dung_bg2[addr >> 1]);
   } else {
     dung_cur_door_pos = pos;
-    int k = attr & 0xf;
+    int k = (ZeldaAstOriginalCampaign() ? dung_bg2_attr_table[pos] : attr) & 0xf;
 
     uint8 door_type = door_type_and_slot[k];
+    if (ZeldaAstOriginalCampaign()) {
+      // $81:D260 tests the unmasked slot, then masks bit zero of the type.
+      // Its non-$32 branch jumps to the common stripe builder at $81:D2A4
+      // instead of returning. DP $08 is intentionally inherited.
+      if ((door_type & 0xfe) == kDoorType_Slashable)
+        Die("Unsupported original AST slashable door graphics");
+      Dungeon_AstSwordContactUpload(WORD(g_ram[8]));
+      return;
+    }
     if (door_type != kDoorType_Slashable)
       return;
     sound_effect_2 = 27;
