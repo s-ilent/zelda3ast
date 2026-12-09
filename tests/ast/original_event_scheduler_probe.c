@@ -1,5 +1,5 @@
-// Original bank $8C activation/update; actual supported handlers and explicit
-// RTS stubs ONLY at unsupported callback boundaries in the traversal test.
+// Original bank $8C activation/update; execute every actual handler body.
+// Device inputs are explicit synthetic fixtures, not recovered live broadcasts.
 #include "snes/cpu.h"
 #include "snes/snes.h"
 #include "src/ast_broadcast.h"
@@ -8,10 +8,21 @@
 static uint8_t ram[0x20000], rom[0x100000];
 uint8 g_ram[0x20000];
 #define native_ram g_ram
-static unsigned stubpc, pc, minsp;
+static unsigned pc, minsp;
 static unsigned mul_a, mul_product;
-static bool supported[4][2][16];
+static uint8_t ref_sram[0x4000], native_sram[0x4000];
+static unsigned ref_reads, ref_writes, native_reads, native_writes;
+static uint8_t ref_radio, native_radio;
+static uint8_t RadioRead(void *context, uint16_t address) {
+  (void)context; assert(address == 0x2197); native_reads++; return native_radio;
+}
+static void RadioWrite(void *context, uint16_t address, uint8_t value) {
+  (void)context; assert(address == 0x2197 && native_reads == native_writes + 1);
+  native_writes++; native_radio = value;
+}
+static const AstBroadcastIo io = {NULL, RadioRead, RadioWrite};
 static AstEventTables tables;
+static AstEventContext event = {&tables, native_sram, sizeof(native_sram), &io};
 static unsigned act_root, update_root, handlers[4][2][16], masks[4][60], delays[4][60], jumps[4];
 typedef struct Trace { unsigned bit, mask, delay, count; } Trace;
 static Trace rt[16], nt[16];
@@ -24,7 +35,9 @@ static unsigned Word(unsigned a) { assert((a & 65535) >= 0x8000); return Get(rom
 static unsigned BankWord(unsigned a) { return Word(0x8c0000 | a); }
 uint8_t snes_cpuRead(Snes *s, uint32_t a) {
   (void)s; unsigned b = a >> 16, o = a & 65535;
-  if (stubpc && a == stubpc) return 0x60;
+  if (b >= 0x10 && b <= 0x12 && o >= 0x5000 && o < 0x6000)
+    return ref_sram[(b - 0x10) * 0x1000 + o - 0x5000];
+  if ((b & 127) < 0x40 && o == 0x2197) { ref_reads++; return ref_radio; }
   if (b == 0x7e || b == 0x7f) return ram[a - 0x7e0000];
   if ((b & 127) < 0x40 && o < 0x2000) return ram[o];
   if ((b & 127) < 0x40 && o == 0x4216) return mul_product;
@@ -34,6 +47,9 @@ uint8_t snes_cpuRead(Snes *s, uint32_t a) {
 void snes_cpuWrite(Snes *s, uint32_t a, uint8_t v) {
   (void)s; unsigned b = a >> 16, o = a & 65535;
   if (b == 0x7e || b == 0x7f) { ram[a - 0x7e0000] = v; return; }
+  if ((b & 127) < 0x40 && o == 0x2197) {
+    assert(ref_reads == ref_writes + 1); ref_writes++; ref_radio = v; return;
+  }
   if ((b & 127) < 0x40 && o == 0x4202) { mul_a = v; return; }
   if ((b & 127) < 0x40 && o == 0x4203) { mul_product = mul_a * v; return; }
   assert((b & 127) < 0x40 && o < 0x2000); ram[o] = v;
@@ -53,9 +69,6 @@ static unsigned Run(unsigned entry, unsigned x, bool local, int activation, unsi
       unsigned bit = 15 - c.x / 2;
       assert(c.x <= 30 && !(c.x & 1) && rn < 16 && c.pc == handlers[ep][activation][bit]);
       rt[rn++] = Record(ram, bit);
-      if (!supported[ep][activation][bit]) {
-        stubpc = c.k << 16 | c.pc; cpu_runOpcode(&c); stubpc = 0; n++;
-      }
     }
   }
   assert(n < 5000 && c.sp == 0x1ff); return n;
@@ -63,11 +76,14 @@ static unsigned Run(unsigned entry, unsigned x, bool local, int activation, unsi
 static bool TestHandler(uint8_t *p, unsigned bit, bool activation, void *context) {
   unsigned ep = Get(p, 0x2b2) / 2; (void)context;
   assert(nn < 16); nt[nn++] = Record(p, bit);
-  bool ok = AstBroadcast_NativeEvent(p, bit, activation, &tables);
-  assert(ok == supported[ep][activation][bit]);
-  return true; // reference also stubs unsupported bodies, test traversal ONLY
+  (void)ep;
+  return AstBroadcast_NativeEvent(p, bit, activation, &event);
 }
 static void Compare(bool full) {
+  assert(ref_radio == native_radio && ref_reads == native_reads && ref_writes == native_writes);
+  assert(!memcmp(ram + 0xf2db, native_ram + 0xf2db, 2));
+  assert(!memcmp(ram + 0xf2e5, native_ram + 0xf2e5, 2));
+  assert(!memcmp(ram + 0x1e86, native_ram + 0x1e86, 2));
   assert(rn == nn && !memcmp(rt, nt, rn * sizeof(Trace)));
   assert(!memcmp(ram + 0x4d7, native_ram + 0x4d7, 10));
   if (memcmp(ram, native_ram, 2)) { fprintf(stderr,"DP0 %04x != %04x\n", Get(ram,0), Get(native_ram,0)); abort(); }
@@ -88,6 +104,10 @@ static void Compare(bool full) {
   }
 }
 static void Init(unsigned ep, unsigned minute, unsigned pattern) {
+  ref_reads = ref_writes = native_reads = native_writes = 0;
+  ref_radio = native_radio = pattern * 17;
+  memset(ref_sram, 0, sizeof(ref_sram)); memset(native_sram, 0, sizeof(native_sram));
+  ref_sram[0x2412] = native_sram[0x2412] = pattern * 31;
   memset(ram, 0, sizeof(ram)); Put(ram, 0x2b2, ep * 2); ram[0x1ffff] = minute;
   for (unsigned i = 0; i < 16; i++) {
     unsigned a = (pattern + i) % 4;
@@ -106,7 +126,7 @@ int main(int argc, char **argv) {
   assert(Sprite_ConfigureAst(rom, sizeof(rom), actual + 1, false));
   act_root = Word(0x808aad); update_root = Word(0x808aba);
   unsigned ht = BankWord(act_root + 0x4d), mt = BankWord(act_root + 7), dt = BankWord(act_root + 12), ut = BankWord(update_root + 7);
-  unsigned cases = 0, rejected = 0; unsigned long long steps = 0;
+  unsigned cases = 0; unsigned long long steps = 0;
   for (unsigned e = 0; e < 4; e++) {
     unsigned h = BankWord(ht + 2 * e); jumps[e] = BankWord(ut + 2 * e) + 17;
     assert(BankWord(jumps[e] + 1) == h + 32);
@@ -117,15 +137,12 @@ int main(int argc, char **argv) {
         Init(e, m, pattern); Put(ram, 0x4d9, pattern == 7 ? 65535 : pattern);
         if (pattern & 4) { ram[0xf420] = 1; ram[0xf421] = 32; ram[0xf36e] = 160; ram[0xf36f] = 120; }
         memcpy(native_ram, ram, sizeof(ram));
-        bool ok = AstBroadcast_NativeEvent(native_ram, b, a, &tables);
-        if (!m && !pattern) supported[e][a][b] = ok;
-        assert(ok == supported[e][a][b]);
-        if (!ok) { assert(!memcmp(ram, native_ram, sizeof(ram))); rejected++; continue; }
+        assert(AstBroadcast_NativeEvent(native_ram, b, a, &event));
         steps += Run(handlers[e][a][b], x, true, 0, e); nn = 0; Compare(true); cases++;
       }
     }
   }
-  printf("direct,%u,%llu,rejected=%u\n", cases, steps, rejected);
+  printf("direct,%u,%llu\n", cases, steps);
   // Target the actual weather state machine rather than only the default
   // zero-module fixtures in the original traversal matrix.
   static const unsigned modes[][4] = {
@@ -145,7 +162,7 @@ int main(int argc, char **argv) {
         Put(ram, 0, 0x1234); Put(ram, 0x4dd, 0x1234); Put(ram, 0x4df, 0x5678);
         ram[0x12d] = 0x77; ram[0x12e] = 0x88;
         memcpy(native_ram, ram, sizeof(ram));
-        assert(AstBroadcast_NativeEvent(native_ram, 2, false, &tables));
+        assert(AstBroadcast_NativeEvent(native_ram, 2, false, &event));
         steps += Run(handlers[e][0][2], 26, true, 0, e); nn = 0; Compare(true); cases++;
       }
   printf("weather_branches,%u,%llu\n", cases, steps);
@@ -158,7 +175,7 @@ int main(int argc, char **argv) {
         Init(e, m, c); ram[0] = high == 2 ? 255 : high;
         Put(ram, 0x1e30, stage_counts[c]); Put(ram, 0x1e10, 0xbeef);
         memcpy(native_ram, ram, sizeof(ram));
-        assert(AstBroadcast_NativeEvent(native_ram, 7, false, &tables));
+        assert(AstBroadcast_NativeEvent(native_ram, 7, false, &event));
         steps += Run(handlers[e][0][7], 16, true, 0, e); nn = 0; Compare(true); cases++;
       }
   printf("stage_boundaries,%u,%llu\n", cases, steps);
@@ -179,7 +196,7 @@ int main(int argc, char **argv) {
       Put(ram, 0x1e38, fairy_counts[(sl+gr)%3]);
       Put(ram, 0x1e58, fairy_active[(sl+gr)%4]);
       memcpy(native_ram, ram, sizeof(ram));
-      assert(AstBroadcast_NativeEvent(native_ram, 3, false, &tables));
+      assert(AstBroadcast_NativeEvent(native_ram, 3, false, &event));
       steps += Run(handlers[e][0][3], 24, true, 0, e); nn = 0; Compare(true);
       assert(!memcmp(ram, native_ram, 9));
       if (sl < 16 && mi < 3 && !fairy_counts[(sl+gr)%3]) {
@@ -236,7 +253,7 @@ int main(int argc, char **argv) {
       if (pool == 8) ram[0xc4a+2] = 0x1e;
       if (pool == 9) ram[0xc4a] = 0x0a;
       memcpy(native_ram, ram, sizeof(ram));
-      assert(AstBroadcast_NativeEvent(native_ram, 5, false, &tables));
+      assert(AstBroadcast_NativeEvent(native_ram, 5, false, &event));
       steps += Run(handlers[e][0][5], 20, true, 0, e); nn = 0; if (memcmp(ram,native_ram,16)) fprintf(stderr,"magic case %u\n",cases); Compare(true);
       assert(!memcmp(ram, native_ram, 16));
       assert(!Get(native_ram, 0x1e54) && native_ram[0x5d] == (frame & 1 ? 8 : 9));
@@ -254,11 +271,57 @@ int main(int argc, char **argv) {
       if (variant & 16) { ram[0xdd0] = 9; ram[0xe20] = variant & 2 ? 0x6c : 0x6b; }
       Put(ram, 0x1e34, 0); Put(ram, 0x1e54, 1);
       memcpy(native_ram, ram, sizeof(ram));
-      assert(AstBroadcast_NativeEvent(native_ram, 5, false, &tables));
+      assert(AstBroadcast_NativeEvent(native_ram, 5, false, &event));
       steps += Run(handlers[e][0][5], 20, true, 0, e); nn = 0; if (memcmp(ram,native_ram,16)) fprintf(stderr,"magic case %u\n",cases); Compare(true);
       assert(!memcmp(ram, native_ram, 16)); cases++;
     }
   printf("magic_guards,%u,%llu\n", cases, steps);
+  // Every SRAM low byte, different ignored high bytes, already-selected and
+  // unset states. Preserve both bytes of persistent words and exact scratch.
+  cases = 0; steps = 0;
+  for (unsigned e = 0; e < 4; e++) for (unsigned v = 0; v < 256; v++)
+    for (unsigned flags = 0; flags < 4; flags++) {
+      Init(e, 25, flags);
+      ref_sram[0x2412] = native_sram[0x2412] = v;
+      ref_sram[0x2413] = native_sram[0x2413] = 255 - v;
+      Put(ram, 0xf2db, 0xab00 | (flags & 1 ? tables.selection_mask[e] : 0));
+      Put(ram, 0xf2e5, flags & 2 ? 0x5a9b : 0x8003);
+      Put(ram, 0, 0x9876); Put(ram, 2, 0x5432);
+      memcpy(native_ram, ram, sizeof(ram));
+      assert(AstBroadcast_NativeEvent(native_ram, 13, true, &event));
+      steps += Run(handlers[e][1][13], 4, true, 1, e); nn = 0; Compare(true);
+      assert(!memcmp(ram, native_ram, 4));
+      assert(!memcmp(ref_sram, native_sram, sizeof(ref_sram)));
+      cases++;
+    }
+  printf("selection,%u,%llu\n", cases, steps);
+  // All wire module identities and receiver byte values, both final-week
+  // hardware flags. The native I/O spy checks the original read/write order.
+  cases = 0; steps = 0; unsigned mutes = 0;
+  for (unsigned e = 0; e < 4; e++) for (unsigned m = 0; m < 256; m++)
+    for (unsigned v = 0; v < 256; v += 1 + (e != 3 ? 15 : 0))
+      for (unsigned flag = 0; flag < 2; flag++) {
+        Init(e, 59, 0); ram[0x10] = m; ram[0x11] = v ^ 0x55;
+        ram[0xf0b5] = flag ? 8 : 0; Put(ram, 0x1e5c, 0x7eff);
+        Put(ram, 0x1e86, 0x5678); ref_radio = native_radio = v;
+        memcpy(native_ram, ram, sizeof(ram));
+        assert(AstBroadcast_NativeEvent(native_ram, 1, false, &event));
+        steps += Run(handlers[e][0][1], 28, true, 0, e); nn = 0; Compare(true);
+        unsigned mute = e == 3 && !flag && m >= 2 && m != 0x17;
+        assert(ref_reads == mute && ref_writes == mute);
+        assert(native_radio == (v | (mute ? 0x80 : 0))); mutes += mute;
+        cases++;
+      }
+  printf("episode_end,%u,%llu,mutes=%u\n", cases, steps, mutes);
+  Init(0, 25, 0); AstEventContext missing = event; missing.sram = NULL;
+  assert(!AstBroadcast_NativeEvent(native_ram, 13, true, &missing));
+  assert(!memcmp(ram, native_ram, sizeof(ram)));
+  // Standalone no-receiver mode has no external output to mute, but still
+  // enters the exact ending module. Do not synthesize a register value.
+  Init(3, 59, 0); native_ram[0x10] = 5; missing = event; missing.io = NULL;
+  assert(AstBroadcast_NativeEvent(native_ram, 1, false, &missing));
+  assert(native_ram[0x10] == 0x17 && !native_reads && !native_writes);
+
 
 
   cases = 0; steps = 0;
@@ -270,21 +333,30 @@ int main(int argc, char **argv) {
     assert(AstBroadcast_UpdateEvents(native_ram, TestHandler, NULL)); Compare(false); cases++;
   }
   printf("traversal,%u,%llu\n", cases, steps);
-  // Consecutive synthetic minute transitions with original clock poll count
-  // not assumed to equal a physical frame; unsupported callbacks stubbed.
-  memset(ram, 0, sizeof(ram)); Put(ram, 0x2b2, actual * 2); ram[0xf36e] = 40; ram[0xf36f] = 24;
+  // All original callbacks execute, with synthetic minutes and no gameplay
+  // consumer dispatch. Start in an eligible module; do not advance modules
+  // or erase effects behind the scheduler's back.
+  Init(actual, 0, 0);
+  memset(ram, 0, sizeof(ram)); Put(ram, 0x2b2, actual * 2);
+  ram[0xf36e] = 40; ram[0xf36f] = 24; ram[0x10] = 3; ram[0x1b] = 1;
+  ram[0xdd0] = 9; ram[0xe20] = 0x6b;
+  ref_sram[0x2412] = native_sram[0x2412] = 27 + actual;
   memcpy(native_ram, ram, sizeof(ram)); cases = 0; steps = 0;
+  unsigned trace_minsp = 0x1ff;
   for (unsigned m = 0; m < 60; m++) {
     ram[0x1ffff] = native_ram[0x1ffff] = m;
     steps += Run(act_root, 0, false, 1, actual); nn = 0;
+    if (minsp < trace_minsp) trace_minsp = minsp;
     assert(AstBroadcast_ActivateEvents(native_ram, masks[actual][m], delays[actual][m], TestHandler, NULL)); Compare(false); cases++;
     for (unsigned i = 0; i < 3600; i++) {
       steps += Run(update_root, 0, false, 0, actual); nn = 0;
       assert(AstBroadcast_UpdateEvents(native_ram, TestHandler, NULL)); Compare(false); cases++;
+      if (minsp < trace_minsp) trace_minsp = minsp;
     }
+    minsp = trace_minsp; Compare(true);
     if (!actual && m >= 48 && m <= 52) assert(native_ram[0xf36e] == 160);
     if (!actual && m >= 53) assert(native_ram[0xf36e] == 40);
   }
-  printf("partial_trace,%u,%llu\n", cases, steps);
+  printf("complete_scheduler_trace,%u,%llu,ending_module=%u,mutes=%u\n", cases, steps, native_ram[0x10], native_writes);
   return 0;
 }

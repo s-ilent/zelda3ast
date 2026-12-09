@@ -91,12 +91,15 @@ bool ZeldaAstStepRestoredSaveFade(void);
 bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week);
 bool ZeldaAstFinalizeInitialState(void);
 bool ZeldaAstOriginalCampaign(void);
+// Sticky native terminal result, cleared by reset/configuration. Host owns persistence.
+bool ZeldaAstEpisodeCompleted(void);
 // At the original item award boundary only, after eligibility checks.
 bool ZeldaAstAddEpisodeScore(uint16 award);
 bool ZeldaAstAwardItemScore(unsigned item);
 unsigned ZeldaAstRestoredCampaignWeek(void);
 // Native code uses upstream module identities. Original AST keeps its wire
-// indices in WRAM. AST slot 0x10 is a no-op; slots 0x15-0x17 are unresolved.
+// indices in WRAM. AST slot 0x10 is a no-op; slots 0x15-0x16 remain unresolved.
+// Wire slot 0x17 is routed directly by the original AST frame loop.
 // 0xff means no correspondence; mapping does not imply handler parity.
 uint8 ZeldaDecodeMainModule(uint8 wire, bool original);
 uint8 ZeldaEncodeMainModule(uint8 canonical, bool original);
