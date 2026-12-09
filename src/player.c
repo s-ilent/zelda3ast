@@ -13,6 +13,7 @@
 #include "ast_item_receipt.h"
 #include "player_oam.h"
 #include "sprite_main.h"
+#include "ast_broadcast.h"
 
 static bool g_ApplyLinksMovementToCamera_called;
 
@@ -2243,7 +2244,7 @@ void Link_HandleYItem() {  // 879b0e
   case 18: LinkItem_CaneOfSomaria(); break;
   case 19: LinkItem_Cape(); break;
   case 20: LinkItem_Mirror(); break;
-  case 21: LinkItem_Shovel(); break;
+  case 21: if (!ZeldaAstOriginalCampaign() || g_ram[0xf349]) LinkItem_Shovel(); break;
   default:
     assert(0);
   }
@@ -2816,17 +2817,20 @@ void LinkItem_Shovel() {  // 87a32c
 
   if (player_handler_timer == 1) {
     TileDetect_MainHandler(2);
-    if (BYTE(word_7E04B2)) {
+    bool original = ZeldaAstOriginalCampaign();
+    if (!original && BYTE(word_7E04B2)) {
       Ancilla_Sfx3_Near(27);
       AncillaAdd_DugUpFlute(54, 0);
     }
 
-    if (!((tiledetect_thick_grass | tiledetect_destruction_aftermath) & 1)) {
+    if ((original && !word_7E04B2) || !((tiledetect_thick_grass | tiledetect_destruction_aftermath) & 1)) {
       Ancilla_AddHitStars(22, 0); // hit stars
       Ancilla_Sfx2_Near(5);
     } else {
-      AncillaAdd_ShovelDirt(23, 0); // shovel dirt
-      if (is_archer_or_shovel_game)
+      int k = AncillaAdd_ShovelDirt(23, 0); // shovel dirt
+      if (original)
+        AstRental_SpawnDigPrize(k, k < 0);
+      else if (is_archer_or_shovel_game)
         DiggingGameGuy_AttemptPrizeSpawn();
       Ancilla_Sfx2_Near(18);
     }
@@ -3704,6 +3708,10 @@ bool ZeldaConfigureAstPlayerMagic(const uint8 *rom, size_t size, unsigned week) 
     if (!cost || cost > 32) return false;
     ast_magic_costs[i] = cost;
   }
+  // The separate original shovel slot uses the same animation delays.
+  unsigned shovel = 0x25aa - (week >= 3 ? 5 : 0);
+  if (memcmp(bank + shovel, "\x07\x12\x10\x07\x12\x10\x00\x01\x02\x00\x01\x02", 12) ||
+      memcmp(bank + shovel - 8, "\xaf\x49\xf3\x7e\xf0\xf9\x80\x0c", 8)) return false;
   // Reuse shared spin animation only when the original relocated operands
   // resolve to the same graphics and timing data.
   unsigned shift = week >= 3 ? 5 : 0;
@@ -6909,13 +6917,20 @@ void AncillaAdd_CaneOfByrnaInitSpark(uint8 a, uint8 y) {  // 898ee0
   }
 }
 
-void AncillaAdd_ShovelDirt(uint8 a, uint8 y) {  // 898f5b
+int AncillaAdd_ShovelDirt(uint8 a, uint8 y) {  // 898f5b
+  bool original = ZeldaAstOriginalCampaign();
+  if (original) { g_ram[0xe] = y + 1; g_ram[0xf] = y; }
   int k = Ancilla_AddAncilla(a, y);
   if (k >= 0) {
     ancilla_item_to_link[k] = 0;
     ancilla_timer[k] = 20;
+    if (original) {
+      g_ram[0xe] = ancilla_numspr[k];
+      WORD(g_ram[0]) = link_y_coord; WORD(g_ram[2]) = link_x_coord;
+    }
     Ancilla_SetXY(k, link_x_coord, link_y_coord);
   }
+  return k;
 }
 
 void AncillaAdd_Hookshot(uint8 a, uint8 y) {  // 899b10

@@ -8792,7 +8792,7 @@ void SpriteActive_Main(int k) {  // 869271
     Sprite_EC_ThrownItem(k);
     return;
   }
-  if (ZeldaAstOriginalCampaign() && player_is_indoors && sprite_type[k] >= 0xd9 && sprite_type[k] <= 0xdb &&
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] >= 0xd9 && sprite_type[k] <= 0xdb &&
       sprite_state[k] == 9) {
     Sprite_D9_GreenRupee(k);
     return;

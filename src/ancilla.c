@@ -13,7 +13,7 @@
 #include "sprite_main.h"
 #include "assets.h"
 
-static uint16 ast_charge_handlers[2];
+static uint16 ast_charge_handlers[2], ast_shovel_effect_handlers[2];
 static struct {
   bool ready;
   uint16 handler, init_x[4], init_y[4], draw_x[32], draw_y[32];
@@ -767,7 +767,7 @@ static void AstAncilla49_EndingSwordSparkle(int k) {
 
 void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
   if (k < 6) {
-    if (ZeldaAstOriginalCampaign() && (type == 0x0d || type == 0x3c || type == 0x2a || type == 0x2b || type == 0x1b)) g_ram[0x0e] = ancilla_numspr[k];
+    if (ZeldaAstOriginalCampaign() && (type == 0x0d || type == 0x3c || type == 0x2a || type == 0x2b || type == 0x1b || type == 0x16 || type == 0x17)) g_ram[0x0e] = ancilla_numspr[k];
     ancilla_oam_idx[k] = Ancilla_AllocateOamFromRegion_A_or_D_or_F(k, ancilla_numspr[k]);
   }
 
@@ -776,6 +776,10 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
 
   if (ZeldaAstOriginalCampaign()) {
     if (type == 0x0d || type == 0x3c) WORD(g_ram[0]) = ast_charge_handlers[type == 0x3c];
+    if (type == 0x16 || type == 0x17) {
+      if (k < 6) g_ram[0x0f] = 0;
+      WORD(g_ram[0]) = ast_shovel_effect_handlers[type - 0x16];
+    }
     if (type == 0x1b) {
       if (k < 6) g_ram[0x0f] = 0;
       if (!ast_wall_tap.ready) Die("Missing original AST wall tap tables");
@@ -795,7 +799,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     if (player_is_indoors && ZeldaGetMainModule() == 7) {
       switch (type) {
       case 5: case 6: case 7: case 9: case 10: case 0x0d: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
-      case 0x1b: case 0x20: case 0x21: case 0x26: case 0x2a: case 0x2b: case 0x2f: case 0x41: break;
+      case 0x16: case 0x17: case 0x1b: case 0x20: case 0x21: case 0x26: case 0x2a: case 0x2b: case 0x2f: case 0x41: break;
       default: Die("Unsupported original AST auxiliary object handler");
       }
     }
@@ -2432,6 +2436,12 @@ void Ancilla16_HitStars(int k) {  // 88a8e5
   uint16 tt = ancilla_B[k] << 8 | ancilla_A[k];
 
   uint16 r8 = 2 * tt - ax - 8 - BG2HOFS_copy2;
+  bool original = ZeldaAstOriginalCampaign();
+  if (original) {
+    WORD(g_ram[0]) = info.y; WORD(g_ram[2]) = WORD(g_ram[4]) = info.x;
+    WORD(g_ram[6]) = ax; WORD(g_ram[8]) = r8;
+    g_ram[0x72] = 1; g_ram[0x73] = 0;
+  }
 
   if (ancilla_step[k] == 2)
     Ancilla_AllocateOamFromRegion_B_or_E(8);
@@ -2446,6 +2456,9 @@ void Ancilla16_HitStars(int k) {  // 88a8e5
     flags = 0x40;
     BYTE(x) = r8;
     oam = HitStars_UpdateOamBufferPosition(oam + 1);
+    if (original) {
+      g_ram[0x73] = flags; g_ram[2] = r8; g_ram[0x72]--;
+    }
   }
 }
 
@@ -2454,6 +2467,8 @@ void Ancilla17_ShovelDirt(int k) {  // 88a9a9
   static const int8 kShovelDirt_Char[2] = {0x40, 0x50};
   Point16U pt;
   Ancilla_PrepOamCoord(k, &pt);
+  bool original = ZeldaAstOriginalCampaign();
+  if (original) { WORD(g_ram[0]) = pt.y; WORD(g_ram[2]) = WORD(g_ram[4]) = pt.x; }
   OamEnt *oam = GetOamCurPtr();
   if (!ancilla_timer[k]) {
     ancilla_timer[k] = 8;
@@ -2466,9 +2481,14 @@ void Ancilla17_ShovelDirt(int k) {  // 88a9a9
   int j = b + ((link_direction_facing == 4) ? 0 : 2);
   pt.x += kShovelDirt_XY[j * 2 + 1];
   pt.y += kShovelDirt_XY[j * 2 + 0];
+  if (original) {
+    WORD(g_ram[0]) = pt.y; WORD(g_ram[2]) = pt.x; WORD(g_ram[4]) = pt.x + 8;
+    g_ram[8] = b * 4; g_ram[0xa] = b; g_ram[0x72] = 0;
+  }
   for (int i = 0; i < 2; i++) {
     Ancilla_SetOam(oam, pt.x + i * 8, pt.y, kShovelDirt_Char[b] + i, 4 | HIBYTE(oam_priority_value), 0);
     oam = Ancilla_AllocateOamFromCustomRegion(oam + 1);
+    if (original) { WORD(g_ram[2]) = pt.x + 8; g_ram[0x72]++; }
   }
 }
 
@@ -6012,8 +6032,11 @@ int Ancilla_AllocateOamFromRegion_A_or_D_or_F(int k, uint8 size) {  // 88fb2b
 void Ancilla_AddHitStars(uint8 a, uint8 y) {  // 898024
   static const int8 kShovelHitStars_XY[12] = {21, -11, 21, 11, 3, -6, 21, 5, 16, -14, 16, 14};
   static const int8 kShovelHitStars_X2[6] = {-3, 19, 2, 13, -6, 22};
+  bool original = ZeldaAstOriginalCampaign();
+  if (original) { g_ram[0xe] = y + 1; g_ram[0xf] = y; }
   int k = Ancilla_AddAncilla(a, y);
   if (k >= 0) {
+    if (original) g_ram[0xe] = ancilla_numspr[k];
     ancilla_item_to_link[k] = 0;
     ancilla_aux_timer[k] = 2;
     ancilla_arr3[k] = 1;
@@ -6029,7 +6052,10 @@ void Ancilla_AddHitStars(uint8 a, uint8 y) {  // 898024
     int t = link_x_coord + kShovelHitStars_X2[j];
     ancilla_A[k] = t;
     ancilla_B[k] = t >> 8;
-    Ancilla_SetXY(k, link_x_coord + kShovelHitStars_XY[j * 2 + 1], link_y_coord + kShovelHitStars_XY[j * 2 + 0]);
+    uint16 x = link_x_coord + kShovelHitStars_XY[j * 2 + 1];
+    uint16 py = link_y_coord + kShovelHitStars_XY[j * 2];
+    if (original) { WORD(g_ram[0]) = py; WORD(g_ram[2]) = x; WORD(g_ram[4]) = t; }
+    Ancilla_SetXY(k, x, py);
   }
 }
 
@@ -7460,6 +7486,32 @@ static const uint8 *AstSpinOperand(const uint8 *bank, unsigned pc, uint8 op, uns
   return addr >= 0x8000 && addr + bytes <= 0x10000 ? bank + addr - 0x8000 : NULL;
 }
 
+static bool ConfigureAstShovelEffects(const uint8 *rom) {
+  const uint8 *b8 = rom + 8 * 0x8000, *b9 = rom + 9 * 0x8000;
+  const uint8 *dispatch = b8 + 0x38b + (0x16 - 1) * 2;
+  for (unsigned i = 0; i < 2; i++) ast_shovel_effect_handlers[i] = WORD(dispatch[2*i]);
+  if (ast_shovel_effect_handlers[0] != 0xa9e7 || ast_shovel_effect_handlers[1] != 0xaaab) return false;
+  // These tables have identical values to the shared hit-star/dirt code.
+  const uint8 *stars = AstSpinOperand(b8, 0xaa6c, 0xbd, 2);
+  const uint8 *dirt_y = AstSpinOperand(b8, 0xaae0, 0xb9, 16);
+  const uint8 *dirt_x = AstSpinOperand(b8, 0xaae8, 0xb9, 16);
+  const uint8 *dirt_char = AstSpinOperand(b8, 0xab02, 0xbd, 2);
+  const uint8 *hit_y = AstSpinOperand(b9, 0x8065, 0xb9, 24);
+  const uint8 *hit_x = AstSpinOperand(b9, 0x806d, 0xb9, 24);
+  const uint8 *hit_mirror = AstSpinOperand(b9, 0x807b, 0x79, 12);
+  if (!stars || !dirt_y || !dirt_x || !dirt_char || !hit_y || !hit_x || !hit_mirror) return false;
+  if (memcmp(stars, "\x90\x91", 2) || memcmp(dirt_char, "\x40\x50", 2)) return false;
+  const int16_t y[] = {18, -9, 18, -9}, x[] = {-13, 4, 13, -11};
+  const int16_t hy[] = {21, 21, 3, 21, 16, 16}, hx[] = {-11, 11, -6, 5, -14, 14}, hm[] = {-3, 19, 2, 13, -6, 22};
+  for (unsigned i = 0; i < 4; i++) if (WORD(dirt_y[4*i]) != (uint16)y[i] || WORD(dirt_x[4*i]) != (uint16)x[i]) return false;
+  for (unsigned i = 0; i < 6; i++) if (WORD(hit_y[4*i]) != (uint16)hy[i] || WORD(hit_x[4*i]) != (uint16)hx[i] || WORD(hit_mirror[2*i]) != (uint16)hm[i]) return false;
+  const uint8 *alloc = b9 + 0x1f8c;
+  if (alloc[0] != 0xbf || alloc[3] != 0x88) return false;
+  unsigned addr = WORD(alloc[1]);
+  return addr >= 0x8000 && addr + 0x17 < 0x10000 && b8[addr - 0x8000 + 0x16] == kAncilla_Pflags[0x16] &&
+      b8[addr - 0x8000 + 0x17] == kAncilla_Pflags[0x17];
+}
+
 static bool ConfigureAstWallTap(const uint8 *rom) {
   ast_wall_tap.ready = false;
   const uint8 *b8 = rom + 8 * 0x8000, *b9 = rom + 9 * 0x8000;
@@ -7558,7 +7610,7 @@ bool ZeldaConfigureAstSwordCharge(const uint8 *rom, size_t size) {
     ast_charge_y[i] = bank[y] | bank[y+1] << 8;
     if ((ast_charge_mask_y[i] && ast_charge_mask_x[i]) || (!ast_charge_mask_y[i] && !ast_charge_mask_x[i])) return false;
   }
-  if (!ConfigureAstSpinEffect(rom) || !ConfigureAstWallTap(rom)) return false;
+  if (!ConfigureAstSpinEffect(rom) || !ConfigureAstWallTap(rom) || !ConfigureAstShovelEffects(rom)) return false;
   ast_charge_ready = true;
   return true;
 }
