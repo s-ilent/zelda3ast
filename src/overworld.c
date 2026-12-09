@@ -969,6 +969,11 @@ static uint16 ast_ow_special_raw_y[16], ast_ow_special_raw_x[16], ast_ow_special
 static uint16 ast_ow_up[64], ast_ow_left[64], ast_ow_bounds[4][3];
 static bool ast_ow_ready;
 static uint16 ast_ow_tool_shovel[10], ast_ow_tool_grass, ast_ow_tool_bush[2];
+// Original $9B:B84E / $9B:C060: tool replacements and secret directory.
+static uint16 ast_ow_tool_replacement[4], ast_ow_secret_tiles[4];
+static uint16 ast_ow_secret_ptr[64];
+static struct { uint16 pos; uint8 data; } ast_ow_secret[64][32];
+static uint8 ast_ow_secret_count[64];
 static int8 ast_ow_bgpal[31][4], ast_ow_sprpal[20][2];
 static uint8 ast_ow_bgpal_index[0x88];
 static const uint8 *AstOwPtr(const uint8 *rom, unsigned a) {
@@ -1134,6 +1139,49 @@ static bool AstOwConfigureMaps(const uint8 *rom) {
   return AstOwExtractEventTiles(rom);
 }
 
+static bool AstOwExtractToolMutations(const uint8 *rom) {
+  const unsigned replacement[] = {0x9bb920, 0x9bb950, 0x9bb977, 0x9bb97f};
+  for (unsigned i = 0; i < countof(replacement); i++) {
+    unsigned pc = replacement[i];
+    if (*AstOwPtr(rom, pc) != 0xa0) return false;
+    ast_ow_tool_replacement[i] = AstOwWord(rom, pc + 1);
+    if (ast_ow_tool_replacement[i] >= 4096) return false;
+  }
+  // Both nonpersistent replacement identities are the actual CMP operands
+  // in the relocated Map16 memory routine.
+  if (*AstOwPtr(rom, 0x9bb98f) != 0x22 || *AstOwPtr(rom, 0x9bb992) != 0x8f ||
+      *AstOwPtr(rom, 0x9bb993) != 0x22 || AstOwWord(rom, 0x9bb994) != 0xc13c ||
+      *AstOwPtr(rom, 0x9bb996) != 0x9b) return false;
+  unsigned memo = 0x8f0000 | AstOwWord(rom, 0x9bb990);
+  if ((memo & 0xffff) < 0x8000 || (memo & 0xffff) > 0xffdf ||
+      *AstOwPtr(rom, memo) != 0xc9 || *AstOwPtr(rom, memo + 5) != 0xc9 ||
+      AstOwWord(rom, memo + 1) != ast_ow_tool_replacement[1] ||
+      AstOwWord(rom, memo + 6) != ast_ow_tool_replacement[0]) return false;
+  if (*AstOwPtr(rom, 0x9bc074) != 0xbf || *AstOwPtr(rom, 0x9bc077) != 0x9b ||
+      *AstOwPtr(rom, 0x9bc0e9) != 0xbf || *AstOwPtr(rom, 0x9bc0ec) != 0x9b) return false;
+  unsigned directory = AstOwWord(rom, 0x9bc075), tiles = AstOwWord(rom, 0x9bc0ea);
+  if (directory < 0x8000 || directory > 0xff80 || tiles < directory + 128 || tiles > 0xfff8) return false;
+  for (unsigned i = 0; i < 4; i++) ast_ow_secret_tiles[i] = AstOwWord(rom, 0x9b0000 | (tiles + 2*i));
+  for (unsigned i = 0; i < 64; i++) {
+    unsigned ptr = AstOwWord(rom, 0x9b0000 | (directory + 2*i)), n = 0;
+    if (ptr < directory + 128 || ptr + 2 > tiles) return false;
+    ast_ow_secret_ptr[i] = ptr;
+    for (;;) {
+      if (ptr + 2 > tiles) return false;
+      unsigned pos = AstOwWord(rom, 0x9b0000 | ptr);
+      if (pos == 0xffff) break;
+      if (ptr + 3 > tiles || n >= countof(ast_ow_secret[i]) || (pos & 0x7fff) >= 0x2000) return false;
+      unsigned data = *AstOwPtr(rom, 0x9b0000 | (ptr + 2));
+      if (data >= 0x80 && ((data & 0xf) > 6 || (data & 1))) return false;
+      ast_ow_secret[i][n].pos = pos;
+      ast_ow_secret[i][n++].data = data;
+      ptr += 3;
+    }
+    ast_ow_secret_count[i] = n;
+  }
+  return true;
+}
+
 bool ZeldaConfigureAstOverworldExits(const uint8 *rom, size_t size) {
   ast_ow_ready = false;
   if (!rom || size != 0x100000 || memcmp(AstOwPtr(rom, 0x82d7f3), "\xa2\x5e\xca\xca\xdd\x84\xd3", 7)) return false;
@@ -1152,6 +1200,7 @@ bool ZeldaConfigureAstOverworldExits(const uint8 *rom, size_t size) {
         AstOwWord(rom, a + 1) >= 4096) return false;
     ast_ow_tool_bush[i] = AstOwWord(rom, a + 1);
   }
+  if (!AstOwExtractToolMutations(rom)) return false;
   unsigned special = 0x8f0000 | AstOwWord(rom,0x82a85d);
   if (*AstOwPtr(rom,0x82a85c)!=0x22 || *AstOwPtr(rom,0x82a85f)!=0x8f ||
       special < 0x8f8020 || special > 0x8fff00) return false;
@@ -3481,8 +3530,14 @@ getout:
 }
 
 void Overworld_Memorize_Map16_Change(uint16 pos, uint16 value) {  // 8edd40
-  if (value == 0xdc5 || value == 0xdc9)
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_ow_ready) Die("Original AST Map16 memory not configured");
+    if (value == ast_ow_tool_replacement[0] || value == ast_ow_tool_replacement[1]) return;
+    if ((num_memorized_tiles & 1) || num_memorized_tiles >= 0x200)
+      Die("Original AST Map16 memory full or invalid");
+  } else if (value == 0xdc5 || value == 0xdc9) {
     return;
+  }
 
   int x = num_memorized_tiles;
   memorized_tile_value[x >> 1] = value;
@@ -4083,6 +4138,52 @@ after:
   }
 }
 
+// Return true only when the original secret routine supplies a replacement.
+// Its no-record exit also clears carry, but leaves $0E unchanged. The
+// caller initializes the fallback before lookup.
+static bool AstOwRevealSecret(uint16 pos, uint16 *replacement) {
+  if (!ast_ow_ready) Die("Original AST secret lookup not configured");
+  WORD(g_ram[4]) = pos;
+  BYTE(dung_secrets_unk1) = 0;
+  unsigned screen = overworld_screen_index;
+  bool found = false;
+  if (screen < 0x80) {
+    if (screen >= countof(ast_ow_secret_ptr)) Die("Unsupported original AST secret directory screen");
+    WORD(g_ram[0]) = ast_ow_secret_ptr[screen];
+    WORD(g_ram[2]) = 0x9b;
+    for (unsigned i = 0; i < ast_ow_secret_count[screen]; i++) {
+      if ((ast_ow_secret[screen][i].pos & 0x7fff) != pos) continue;
+      unsigned data = ast_ow_secret[screen][i].data;
+      if (data < 0x80) {
+        BYTE(dung_secrets_unk1) = data;
+      } else {
+        BYTE(dung_secrets_unk1) = 0xff;
+        if (data != 0x84 && !(g_ram[0xf280 + screen] & 2)) sound_effect_2 = 0x1b;
+        *replacement = ast_ow_secret_tiles[(data & 0xf) >> 1];
+        WORD(g_ram[0xe]) = *replacement;
+        found = true;
+      }
+      break;
+    }
+  }
+  if (link_item_in_hand & 0x40) dung_secrets_unk1 = 4;
+  return found;
+}
+
+static void AstOwApplyToolReplacement(uint16 pos, uint16 value) {
+  if (pos >= 0x2000 || (pos & 1) || value >= 4096 ||
+      (vram_upload_offset & 1) || vram_upload_offset > 0xfec)
+    Die("Unsupported original AST tool replacement or VRAM queue");
+  overworld_tileattr[pos >> 1] = value;
+  Overworld_Memorize_Map16_Change(pos, value);
+  // Original $9B:C13C draws a single Map16 into the same shared NMI queue.
+  WORD(g_ram[0xc]) = value * 8;
+  WORD(g_ram[0]) = pos;
+  WORD(g_ram[2]) = Overworld_FindMap16VRAMAddress(pos);
+  Overworld_DrawMap16(pos, value);
+  nmi_load_bg_from_vram = 1;
+}
+
 uint16 Overworld_ToolAndTileInteraction(uint16 x, uint16 y) {  // 9bbd82
   word_7E04B2 = 0;
   index_of_interacting_tile = 0;
@@ -4091,9 +4192,8 @@ uint16 Overworld_ToolAndTileInteraction(uint16 x, uint16 y) {  // 9bbd82
   uint16 attr = overworld_tileattr[pos >> 1], yv;
 
   if (ZeldaAstOriginalCampaign()) {
-    // Original $9B:B84E: ordinary non-destructive sword/tile lookup.
-    // AST has different bush/grass identities and secret/replacement
-    // routines. Fail closed at the actual unported mutation, not at a map.
+    // Original $9B:B84E: ordinary sword and shovel terrain interaction.
+    // AST has episode-specific tile and replacement identities.
     WORD(g_ram[6]) = ((y - overworld_offset_base_y) & overworld_offset_mask_y) * 8;
     if (link_item_in_hand & 2) Die("Unsupported original AST hammer tile interaction");
     if (!ast_ow_ready) Die("Original AST tool interaction not configured");
@@ -4101,18 +4201,49 @@ uint16 Overworld_ToolAndTileInteraction(uint16 x, uint16 y) {  // 9bbd82
     for (unsigned i = 0; i < 10; i++) shovel_tile |= attr == ast_ow_tool_shovel[i];
     bool shovel = link_position_mode == 1;
     if (!(link_item_in_hand & 0x40) && shovel_tile) {
-      if (shovel) Die("Unsupported original AST shovel tile mutation");
+      if (shovel) {
+        word_7E04B2 = pos;
+        uint16 value = ast_ow_tool_replacement[0];
+        WORD(g_ram[0xe]) = value;
+        AstOwRevealSecret(pos, &value);
+        AstOwApplyToolReplacement(pos, value);
+        // The original falls through to the fine collision attribute of the
+        // *old* tile, not the newly placed terrain.
+        // The redraw leaves its position and VRAM address in $00/$02;
+        // the original fine lookup actually uses those scratch words.
+        WORD(g_ram[6]) = attr * 4 + ((WORD(g_ram[0]) & 8) >> 2);
+        uint16 fine = GetMap16toMap8Table()[WORD(g_ram[6]) + (WORD(g_ram[2]) & 1)];
+        WORD(g_ram[0]) = scratch_0; WORD(g_ram[2]) = scratch_1;
+        return GetMap8toTileAttr()[fine & 0x1ff];
+      }
       return attr;
     }
-    if (!(link_item_in_hand & 0x40) && attr == ast_ow_tool_grass && !shovel)
-      Die("Unsupported original AST grass tile mutation");
-    if (attr == ast_ow_tool_bush[0] || attr == ast_ow_tool_bush[1]) {
-      if (!shovel) Die("Unsupported original AST bush tile mutation");
-      // Original $9B:B9A2 reads the fine tile when the bush is not cut.
-      WORD(g_ram[6]) = attr * 4 + ((y & 8) >> 2);
-      uint16 fine = GetMap16toMap8Table()[WORD(g_ram[6]) + (x & 1)];
+    bool grass = !(link_item_in_hand & 0x40) && attr == ast_ow_tool_grass;
+    bool bush = attr == ast_ow_tool_bush[0] || attr == ast_ow_tool_bush[1];
+    if ((grass && !shovel) || bush) {
+      if (!shovel) {
+        if (link_item_in_hand & 0x40) Die("Unsupported original AST powder bush poof");
+        if (grass) {
+          scratch_0 = x * 8 - 8; scratch_1 = (y - 8) & ~7;
+          index_of_interacting_tile = 3;
+        } else {
+          scratch_0 = (x & ~1) * 8; scratch_1 = y & ~0xf;
+          index_of_interacting_tile = attr == ast_ow_tool_bush[0] ? 2 : 4;
+        }
+        uint16 value = ast_ow_tool_replacement[grass ? 1 : attr == ast_ow_tool_bush[0] ? 2 : 3];
+        WORD(g_ram[0xe]) = value;
+        AstOwRevealSecret(pos, &value);
+        AstOwApplyToolReplacement(pos, value);
+      }
+      WORD(g_ram[6]) = attr * 4 + (((shovel ? y : WORD(g_ram[0])) & 8) >> 2);
+      uint16 fine = GetMap16toMap8Table()[WORD(g_ram[6]) + ((shovel ? x : WORD(g_ram[2])) & 1)];
       WORD(g_ram[0]) = scratch_0; WORD(g_ram[2]) = scratch_1;
-      return GetMap8toTileAttr()[fine & 0x1ff];
+      uint8 result = GetMap8toTileAttr()[fine & 0x1ff];
+      if (index_of_interacting_tile) {
+        Sprite_SpawnImmediatelySmashedTerrain(index_of_interacting_tile, scratch_0, scratch_1);
+        AncillaAdd_BushPoof(scratch_0, scratch_1);
+      }
+      return result;
     }
     return attr;
   }
@@ -4378,6 +4509,10 @@ void CreatePyramidHole() {  // 9bc2a7
 
 // Strange return value in Carry/R14
 uint16 Overworld_RevealSecret(uint16 pos) {  // 9bc8a4
+  if (ZeldaAstOriginalCampaign()) {
+    uint16 replacement;
+    return AstOwRevealSecret(pos, &replacement) ? replacement : 0;
+  }
   BYTE(dung_secrets_unk1) = 0;
 
   if (overworld_screen_index >= 0x80) {

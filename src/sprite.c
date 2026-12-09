@@ -1009,6 +1009,22 @@ void Prepare_ApplyRumbleToSprites() {  // 8680fa
   Entity_ApplyRumbleToSprites(&hb);
 }
 
+static void SpawnSecretWithCarry(int k, bool carry);
+static void AstSubstituteAlternateSecret(bool *carry) {
+  if (Sprite_AstRandom(carry) & 1) return;
+  unsigned n = 0;
+  for (int j = 15; j >= 0; j--)
+    if (sprite_state[j] && sprite_type[j] != 0x6c) ++n;
+  g_ram[0xd] = n;
+  *carry = n >= 4;
+  if (*carry) return;
+  *carry = g_ram[0xf3c7] >= 2;
+  if (!*carry) return;
+  unsigned j = (overworld_secret_subst_ctr++ & 7) + (is_in_dark_world ? 8 : 0);
+  if (!(ast_sprites.secret_subst[BYTE(overworld_area_index) & 63] & ast_sprites.secret_mask[j]))
+    BYTE(dung_secrets_unk1) = ast_sprites.secret_item[j];
+}
+
 void Sprite_SpawnImmediatelySmashedTerrain(uint8 what, uint16 x, uint16 y) {  // 86812d
   uint8 bak1 = flag_is_sprite_to_pick_up;
   uint8 bak2 = byte_7E0FB2;
@@ -1025,7 +1041,8 @@ void Sprite_SpawnThrowableTerrain(uint8 what, uint16 x, uint16 y) {  // 86814b
 }
 
 int Sprite_SpawnThrowableTerrain_silently(uint8 what, uint16 x, uint16 y) {  // 868156
-  if (ZeldaAstOriginalCampaign() && what != 2)
+  bool original_outdoors = ZeldaAstOriginalCampaign() && !player_is_indoors;
+  if (ZeldaAstOriginalCampaign() && (what != 2 && (!original_outdoors || (what != 3 && what != 4))))
     Die("Unsupported original AST throwable terrain subtype");
   int k = 15;
   for (; k >= 0 && sprite_state[k] != 0; k--);
@@ -1041,7 +1058,7 @@ int Sprite_SpawnThrowableTerrain_silently(uint8 what, uint16 x, uint16 y) {  // 
   if (what >= 6)
     sprite_flags2[k] = 0xa6;
   // oob read, this array has only 6 elements.
-  uint8 flags = kThrowableScenery_Flags[what];
+  uint8 flags = original_outdoors ? ast_sprites.terrain_flags[what] : kThrowableScenery_Flags[what];
   if (what == 2) {
     if (player_is_indoors)
       sprite_oam_flags[k] = 0x80, flags = 0x50;  // wtf
@@ -1053,7 +1070,18 @@ int Sprite_SpawnThrowableTerrain_silently(uint8 what, uint16 x, uint16 y) {  // 
   sprite_delay_main[k] = 16;
   sprite_floor[k] = link_is_on_lower_level;
   sprite_graphics[k] = 0;
-  if (BYTE(dung_secrets_unk1) != 255) {
+  if (original_outdoors && BYTE(dung_secrets_unk1) != 255) {
+    bool carry = false; // CMP #$FF cannot set carry on this path.
+    if (!BYTE(dung_secrets_unk1)) {
+      carry = (uint8)(what - 2) >= 2;
+      if (!carry) AstSubstituteAlternateSecret(&carry);
+    }
+    if (BYTE(dung_secrets_unk1) & 0x80) {
+      sprite_graphics[k] = BYTE(dung_secrets_unk1) & 0x7f;
+      BYTE(dung_secrets_unk1) = 0;
+    }
+    SpawnSecretWithCarry(k, carry);
+  } else if (BYTE(dung_secrets_unk1) != 255) {
     if (!(BYTE(dung_secrets_unk1) | player_is_indoors) && (uint8)(sprite_C[k] - 2) < 2)
       Overworld_SubstituteAlternateSecret();
     if (dung_secrets_unk1 & 0x80) {
@@ -1066,17 +1094,29 @@ int Sprite_SpawnThrowableTerrain_silently(uint8 what, uint16 x, uint16 y) {  // 
 }
 
 void Sprite_SpawnSecret(int k) {  // 868264
-  if (ZeldaAstOriginalCampaign() && !player_is_indoors) Die("Unsupported original AST outdoor secret RNG");
-  if (!player_is_indoors && (GetRandomNumber() & 8))
+  if (ZeldaAstOriginalCampaign() && !player_is_indoors)
+    Die("Original AST outdoor secret caller must supply carry");
+  SpawnSecretWithCarry(k, false);
+}
+
+static void SpawnSecretWithCarry(int k, bool carry) {
+  bool original = ZeldaAstOriginalCampaign();
+  bool outdoor_original = original && !player_is_indoors;
+  if (!player_is_indoors && ((outdoor_original ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 8))
     return;
   int b = BYTE(dung_secrets_unk1);
   if (b == 0)
     return;
-  bool original = ZeldaAstOriginalCampaign();
   if (original) {
     if (!Sprite_IsAstConfigured()) Die("Original AST secret tables not configured");
+    if (outdoor_original && b == 4) {
+      carry = true; // CPY #$04
+      b = 20 + (Sprite_AstRandom(&carry) & 3);
+    } else if (b == 4) {
+      Die("Unsupported original AST random indoor secret");
+    }
+    if (outdoor_original) g_ram[0xd] = b;
     if (!g_ram[0xf359] && (b == 5 || b == 10)) return;
-    if (b == 4) Die("Unsupported original AST random secret");
     if ((unsigned)b > 23) Die("Invalid original AST secret code");
   } else if (b == 4) {
     b = 19 + (GetRandomNumber() & 3);
@@ -1087,6 +1127,11 @@ void Sprite_SpawnSecret(int k) {  // 868264
   int j = Sprite_SpawnDynamically(k, item, &info);
   if (j < 0)
     return;
+  if (outdoor_original) {
+    WORD(g_ram[0]) = info.r0_x; WORD(g_ram[2]) = info.r2_y;
+    g_ram[4] = info.r4_z;
+    WORD(g_ram[5]) = info.r5_overlord_x; WORD(g_ram[7]) = info.r7_overlord_y;
+  }
   sprite_ai_state[j] = original ? ast_sprites.secret[1][b-1] : kSpawnSecretItem_SpawnFlag[b-1];
   sprite_ignore_projectile[j] = original ? ast_sprites.secret[3][b-1] : kSpawnSecretItem_IgnoreProj[b-1];
   sprite_z_vel[j] = original ? ast_sprites.secret[4][b-1] : kSpawnSecretItem_ZVel[b-1];
@@ -1801,12 +1846,18 @@ void ThrowableScenery_TransmuteToDebris(int k) {  // 86e239
   uint8 a = sprite_graphics[k];
   if (a != 0) {
     BYTE(dung_secrets_unk1) = a;
+    if (ZeldaAstOriginalCampaign() && !player_is_indoors) {
+      // This caller does not establish carry before secret RNG. Deferred
+      // high-bit terrain secrets are not reached by the normal sword cut.
+      Die("Unsupported original AST deferred outdoor secret");
+    }
     Sprite_SpawnSecret(k);
     BYTE(dung_secrets_unk1) = 0;
   }
   a = player_is_indoors ? 0 : sprite_C[k];
   sound_effect_1 = 0;
-  SpriteSfx_QueueSfx2WithPan(k, kSprite_Func21_Sfx[a]);
+  if (ZeldaAstOriginalCampaign() && !player_is_indoors) g_ram[0xd] = ast_sprites.terrain_sfx[a];
+  SpriteSfx_QueueSfx2WithPan(k, ZeldaAstOriginalCampaign() && !player_is_indoors ? ast_sprites.terrain_sfx[a] : kSprite_Func21_Sfx[a]);
   Sprite_ScheduleForBreakage(k);
 }
 
