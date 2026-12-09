@@ -29,12 +29,12 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 // read by the native callback. The fixture is not physical PPU timing.
 static uint8 samples[2];
 static unsigned native_samples, reference_samples;
-static bool patrol, moving_attack, progression, broadcast;
+static bool patrol, moving_attack, progression, broadcast, bow_route;
 static unsigned patrol_seed;
 static uint8 PatrolSample(unsigned index) { return (uint8)(index * 73 + patrol_seed); }
 static uint8 SampleCounter(void *unused) {
   if (patrol) return PatrolSample(native_samples++);
-  if ((progression || broadcast) && native_samples >= 2) return (uint8)(native_samples++ * 73 + 29);
+  if ((progression || broadcast || bow_route) && native_samples >= 2) return (uint8)(native_samples++ * 73 + 29);
   assert(native_samples < 2);
   return samples[native_samples++];
 }
@@ -43,7 +43,7 @@ uint8_t __wrap_ppu_read(Ppu *p, uint8_t adr) {
   if (adr == 0x3c && patrol) return PatrolSample(reference_samples++);
   if (adr == 0x3c && reference_samples < 2)
     return samples[reference_samples++];
-  if (adr == 0x3c && (progression || broadcast)) return (uint8)(reference_samples++ * 73 + 29);
+  if (adr == 0x3c && (progression || broadcast || bow_route)) return (uint8)(reference_samples++ * 73 + 29);
   return __real_ppu_read(p, adr);
 }
 static unsigned ScoreGoal(void) {
@@ -60,6 +60,7 @@ int main(int argc, char **argv) {
   unsigned potion_kind = potion ? atoi(argv[5]+7) : 0;
   assert(!potion || potion_kind==3 || potion_kind==4 || potion_kind==5 || potion_kind==9);
   bool power_expiry = !strcmp(argv[5], "power-expiry");
+  bow_route = !strcmp(argv[5], "bow-route");
   bool acquisition = !strcmp(argv[5], "acquisition");
   bool bomb_route = !strcmp(argv[5], "bomb-route");
   bool recovery = !strcmp(argv[5], "death-recovery");
@@ -73,7 +74,7 @@ int main(int argc, char **argv) {
   bool contact = patrol || !strcmp(argv[5], "contact");
   bool no_source = !strcmp(argv[5], "no-source");
   unsigned expected_drop_mask = 0, expected_score = 0;
-  if (broadcast || potion || power_expiry || progression || !strcmp(argv[5], "sword")) {
+  if (bow_route || broadcast || potion || power_expiry || progression || !strcmp(argv[5], "sword")) {
     samples[0] = samples[1] = 255; expected_drop_mask = 3; expected_score = 6;
   } else if (!strcmp(argv[5], "right-only")) {
     samples[0] = 0; samples[1] = 1; expected_drop_mask = 2; expected_score = 5;
@@ -136,6 +137,9 @@ int main(int argc, char **argv) {
     g_ram[0xf360]=ref_ram[0xf360]=0x35;g_ram[0xf361]=ref_ram[0xf361]=0x42;g_ram[0xf362]=ref_ram[0xf362]=0;
     g_ram[0xf363]=ref_ram[0xf363]=0x35;g_ram[0xf364]=ref_ram[0xf364]=0x42;g_ram[0xf365]=ref_ram[0xf365]=0;
     g_ram[0x202]=ref_ram[0x202]=f;g_ram[0x203]=ref_ram[0x203]=0;
+    if (bow_route) { // Warm-save bow selection; no injection after initialization.
+      g_ram[0x202]=ref_ram[0x202]=1;
+    }
     if(bomb_route || recovery){ // Warm-save bomb ownership; controller-only after initialization.
       g_ram[0xf342]=ref_ram[0xf342]=4;g_ram[0x202]=ref_ram[0x202]=3;
     }
@@ -201,7 +205,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=recovery ? 3150 : broadcast ? (ether?810:1010) : bomb_route ? 3070 : potion || power_expiry ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
+    unsigned last_frame=bow_route ? 1200 : recovery ? 3150 : broadcast ? (ether?810:1010) : bomb_route ? 3070 : potion || power_expiry ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -217,6 +221,9 @@ int main(int argc, char **argv) {
     unsigned expired=0, spark_first=0, spark_last=0;
     unsigned bomb_placed=0, wall_opened=0, debris_started=0, debris_retired=0, passage_crossed=0;
     if(power_expiry) assert(WORD(g_ram[0x2b6])>0);
+    unsigned bow_shots=0, bow_fired=0, bow_hit=0, bow_drop=0, bow_collect=0;
+    unsigned bow_wall_ticks=0, bow_flight_ticks=0;
+    uint8 initial_arrows=g_ram[0xf379];
     unsigned spell_start=0, spell_end=0, spell_walk=0, spell_affected=0;
     unsigned died=0, saved=0, recovered=0, recovery_walk=0;
     uint16 initial_deaths=WORD(g_ram[0xf3e5]);
@@ -245,6 +252,13 @@ int main(int argc, char **argv) {
         frame<1651 ? 0x10 : frame==1651 || frame==1686 ? 0x100 : frame<1720 ? 0 :
         frame<1737 ? 0x80 : frame<1951 ? 0x10 : frame==1951 || frame==1986 ? 0x100 :
         frame<2020 ? 0 : frame<2038 ? 0x10 : frame<2049 ? 0x40 : frame<2600 ? 0x10 : 0x20;
+    }
+    if (bow_route && frame>=460) {
+      // Aim at the original room's western Popo, fire and collect its drop.
+      // Later two shots deliberately hit walls and expire during normal play.
+      input=frame<468?0x40:frame==469?0x10:frame==470?2:
+        frame>=530&&frame<577?0x10:frame>=577&&frame<581?0x80:
+        frame==660||frame==900?2:frame>=870&&frame<880?0x80:0;
     }
     if (power_expiry && frame>655) input=0;
     if (potion && frame>655)
@@ -302,6 +316,20 @@ int main(int argc, char **argv) {
     }
     ZeldaRunFrameInternal(input,1);
     if (boundary_test && frame==last_frame+1) return 2;
+    if (bow_route) {
+      if (g_ram[0xf379]!=initial_arrows-bow_shots) {
+        assert(g_ram[0xf379]==initial_arrows-bow_shots-1);
+        if(!bow_fired)bow_fired=frame;
+        bow_shots++;
+      }
+      for(int k=0;k<5;k++) {
+        if(ancilla_type[k]==9)bow_flight_ticks++;
+        if(ancilla_type[k]==10 && ancilla_S[k]==0 && !bow_hit)bow_hit=frame;
+        if(ancilla_type[k]==10 && ancilla_S[k]==255)bow_wall_ticks++;
+      }
+      if(bow_hit && !bow_drop && sprite_type[0]>=0xd9 && sprite_type[0]<=0xdb && sprite_state[0]==9)bow_drop=frame;
+      if(bow_drop && !bow_collect && !sprite_state[0])bow_collect=frame;
+    }
     if(bomb_route && frame>=2486){
       if(!bomb_placed && ancilla_type[1]==7){bomb_placed=frame;assert(g_ram[0xf342]==3);}
       if(!wall_opened && (dung_door_opened&0x2000)){wall_opened=frame;assert(bomb_placed);}
@@ -415,10 +443,17 @@ int main(int argc, char **argv) {
     if(vram){unsigned n=0;for(unsigned i=0;i<0x8000;i++)if(g_zenv.ppu->vram[i]!=sn->ppu->vram[i]){if(n++<30)fprintf(stderr,"VRAM %04x %04x %04x\n",i,g_zenv.ppu->vram[i],sn->ppu->vram[i]);}fprintf(stderr,"VRAM diff words %u\n",n);}
     unsigned cgram=memcmp(g_zenv.ppu->cgram,sn->ppu->cgram,sizeof(sn->ppu->cgram))!=0;
     unsigned oam=memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam))!=0;
-    printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam || ((acquisition || bomb_route || recovery) && extra)) return 1;
+    printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam || ((acquisition || bomb_route || recovery || bow_route) && extra)) return 1;
     }
     assert(lifted && thrown && broken && scroll && shutter);
-    if (recovery) {
+    if (bow_route) {
+      fprintf(stderr,"BOW_FINAL,%u,%u,%u,%u,%u,%u,%u,%u\n",bow_shots,bow_fired,bow_hit,bow_drop,bow_collect,bow_flight_ticks,bow_wall_ticks,g_ram[0xf379]);
+      assert(bow_shots==3 && bow_fired==487 && bow_hit==498 && bow_drop==526 && bow_collect==568);
+      assert(bow_flight_ticks && bow_wall_ticks && g_ram[0xf379]==initial_arrows-3);
+      for (int k=0;k<5;k++)assert(ancilla_type[k]!=9 && ancilla_type[k]!=10);
+      assert(hit_mask==1 && dead_mask==1 && drop_mask==1 && collected_mask==1 && ScoreGoal()==initial_score+5 && DisplayedScore()==ScoreGoal());
+      assert(main_module_index==3 && !submodule_index);
+    } else if (recovery) {
       fprintf(stderr,"RECOVERY_FINAL,%u,%u,%u,%u,%04x,%u,%u\n",died,saved,recovered,recovery_walk,dungeon_room_index,g_ram[0xf36f],g_ram[0xf342]);
       assert(died && died<saved && saved<recovered && recovered<recovery_walk);
       assert(main_module_index==3 && !submodule_index && g_ram[0xf36f]==48 && g_ram[0xf342]==3);
