@@ -169,7 +169,7 @@ with tempfile.TemporaryDirectory() as tmp:
         sys.exit(0)
     run([sys.executable,'assets/restool.py','--extract-from-rom'],cwd=src,stdout=subprocess.DEVNULL)
     assets=src/'zelda3_assets.dat'
-    common=['cc','-O1','-ffunction-sections','-fdata-sections','-I.','-iquote','src','-I'+str(inc),'-DAST57_SCRATCH_AUDIT']
+    common=['cc','-O1','-UNDEBUG','-ffunction-sections','-fdata-sections','-I.','-iquote','src','-I'+str(inc),'-DAST57_SCRATCH_AUDIT']
     def build_objects(root, objdir, flags):
         objdir.mkdir()
         units=[str(p.relative_to(root)) for p in sorted((root/'src').glob('*.c')) if p.name not in ('main.c','config.c','glsl_shader.c','opengl.c')]+[str(p.relative_to(root)) for p in sorted((root/'snes').glob('*.c'))]+['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']

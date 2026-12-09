@@ -662,7 +662,8 @@ void SpriteModule_Explode(int k) {
       if (!Sprite_CheckIfScreenIsClear())
         flag_block_link_menu = 0;
     } else {
-      Sprite_DrawMultiple(k, &kSpriteExplode_Dmd[((sprite_delay_main[k] >> 2) ^ 7) * 4], 4, NULL);
+      const DrawMultipleData *tiles = ZeldaAstOriginalCampaign() ? ast_sprites.boss_explosion : kSpriteExplode_Dmd;
+      Sprite_DrawMultiple(k, &tiles[((sprite_delay_main[k] >> 2) ^ 7) * 4], 4, NULL);
     }
     return;
   }
@@ -671,7 +672,7 @@ void SpriteModule_Explode(int k) {
   if (sprite_delay_main[k] == 32) {
     sprite_state[k] = 0;
     flag_is_link_immobilized = 0;
-    if (player_near_pit_state != 2 && Sprite_CheckIfScreenIsClear()) {
+    if ((ZeldaAstOriginalCampaign() || player_near_pit_state != 2) && Sprite_CheckIfScreenIsClear()) {
       if (sprite_type[k] >= 0xd6) {
         music_control = 0x13;
       } else if (sprite_type[k] == 0x7a) {
@@ -702,8 +703,13 @@ void SpriteModule_Explode(int k) {
     sprite_state[j] = 4;
     sprite_flags2[j] = 3;
     sprite_oam_flags[j] = 0xc;
-    int xoff = kSpriteExplode_RandomXY[(GetRandomNumber() & 7) | ((type == 0x92) ? 8 : 0)];
-    int yoff = kSpriteExplode_RandomXY[(GetRandomNumber() & 7) | ((type == 0x92) ? 8 : 0)];
+    bool carry = false;
+    uint8 rx = ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber();
+    int xoff = kSpriteExplode_RandomXY[(rx & 7) | ((type == 0x92) ? 8 : 0)];
+    // Original adds the signed x offset as a split word before the second RNG.
+    if (ZeldaAstOriginalCampaign()) carry = (unsigned)info.r0_x + (uint16)xoff > 0xffff;
+    uint8 ry = ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber();
+    int yoff = kSpriteExplode_RandomXY[(ry & 7) | ((type == 0x92) ? 8 : 0)];
     Sprite_SetX(j, info.r0_x + xoff);
     Sprite_SetY(j, info.r2_y + yoff - info.r4_z);
     sprite_delay_main[j] = 31;
@@ -1304,6 +1310,10 @@ void Sprite_ExecuteSingle(int k) {  // 8684e2
   if (ZeldaAstOriginalCampaign() && player_is_indoors && ZeldaGetMainModule() == 7) {
     switch (st) {
     case 0: case 7: case 8: case 9: case 11: break;
+    case 4:
+      if (sprite_type[k] == 9 || (sprite_A[k] && (sprite_type[k] == 0 || sprite_type[k] == 0x1c))) break;
+      Die("Unsupported original AST boss explosion lifecycle");
+      break;
     case 6:
       if (sprite_type[k] == 0x1b || sprite_type[k] == 0x4e || sprite_type[k] == 0x4f || sprite_type[k] == 0x53 || sprite_type[k] == 0x83 || sprite_type[k] == 0x84 || sprite_type[k] == 0xa7 || (sprite_type[k] == 0xec && sprite_C[k] == 2)) break;
       Die("Unsupported original AST sprite death handler");
@@ -1638,6 +1648,9 @@ void Sprite_PrepAndDrawSingleLargeNoPrep(int k, PrepOamCoordsRet *info) {  // 86
     if (ZeldaAstOriginalCampaign() && (sprite_type[k] == 8 || sprite_type[k] == 10)) {
       if (sprite_graphics[k] >= 8) Die("Invalid original AST Octorok body graphic");
       oam->charnum = ast_sprites.octorok_body[(sprite_type[k]-8)/2][sprite_graphics[k]];
+    } else if (ZeldaAstOriginalCampaign() && sprite_type[k] == 9) {
+      if (sprite_graphics[k] >= 2) Die("Invalid original AST Moldorm body graphic");
+      oam->charnum = ast_sprites.moldorm_body[sprite_graphics[k]];
     } else if (ZeldaAstOriginalCampaign() && sprite_type[k] == 12) {
       if (sprite_graphics[k]) Die("Invalid original AST Octorok stone graphic");
       oam->charnum = ast_sprites.octorok_stone_body;
@@ -3018,7 +3031,7 @@ uint8 Sprite_CheckDamageFromLink(int k) {  // 86f2b4
       link_incapacitated_timer = 16;
       SpriteSfx_QueueSfx2WithPan(k, 0x21);
       sprite_delay_aux1[k] = 48;
-      sound_effect_2 = Sprite_CalculateSfxPan(k) | (enhanced_features0 & kFeatures0_MiscBugFixes ? 0x32 : 0);
+      sound_effect_2 = Sprite_CalculateSfxPan(k) | ((ZeldaAstOriginalCampaign() || (enhanced_features0 & kFeatures0_MiscBugFixes)) ? 0x32 : 0);
       Link_PlaceWeaponTink();
       return kCheckDamageFromPlayer_Carry;
     }
@@ -3362,21 +3375,50 @@ static bool AstWitchRollback(void) {
   return carry;
 }
 
-// Original $9E:F1A9: the gift clerk's non-damaging point barrier,
-// followed by the original rectangular solicitation for message $51.
-// The reward transaction is deliberately not entered until it is ported.
+// Original gift clerk $9E:EC84 after drawing, including the point
+// barrier at $F1A9 and the three-state reward transaction.
+static void AstRentalMessage(uint16 msg);
+static bool AstRentalStandardContact(int k);
 bool Sprite_AstGiftClerkIdle(int k) {
   if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || !sign8(sprite_flags2[k])) return false;
   if (link_is_on_lower_level == sprite_floor[k]) {
     WORD(g_ram[0xc]) = sprite_z[k];
     if (Sprite_SetupHitBox00(k)) AstWitchRollback();
   }
-  dialogue_message_index = 0x51;
-  bool contact;
-  if (!AstCurrentActorContact(k, true, &contact)) return false;
-  if (!contact || Sprite_CheckIfLinkIsBusy() || !(filtered_joypad_L & 0x80) ||
-      sprite_delay_aux4[k] || link_auxiliary_state == 2) return true;
-  return link_direction_facing != ast_sprites.witch_facing[Sprite_DirectionToFaceLink(k, NULL)];
+  switch (sprite_ai_state[k]) {
+  case 0: {
+    dialogue_message_index = 0x51;
+    if (AstRentalStandardContact(k) && !Sprite_CheckIfLinkIsBusy() && (filtered_joypad_L & 0x80) &&
+        !sprite_delay_aux4[k] && link_auxiliary_state != 2 &&
+        link_direction_facing == ast_sprites.witch_facing[Sprite_DirectionToFaceLink(k, NULL)]) {
+      AstRentalMessage(0x51);
+      sprite_delay_aux4[k] = 64;
+      sprite_ai_state[k]++;
+    }
+    return true;
+  }
+  case 1: {
+    // The original room $78 always uses the first flag. Other rooms
+    // select between two gifts by the clerk's X page parity.
+    uint16 mask = BYTE(dungeon_room_index) == 0x78 || !(sprite_x_hi[k] & 1) ? 0x4000 : 0x2000;
+    if (dung_savegame_state_bits & mask) {
+      sprite_ai_state[k] = 0;
+      return true;
+    }
+    dung_savegame_state_bits |= mask;
+    sprite_ai_state[k]++;
+    item_receipt_method = 0;
+    ZeldaAstReceiveItem(0x46, 0);
+    AstRentalMessage(0x80);
+    ShopKeeper_RapidTerminateReceiveItem();
+    return true;
+  }
+  case 2:
+    sprite_ai_state[k] = 0;
+    return true;
+  default:
+    return false;
+  }
 }
 
 // Original current-position, non-damaging rectangular solicitation.
@@ -4743,6 +4785,10 @@ void Sprite_AstCrabChooseDirection(int k, int carry) {
   sprite_delay_main[k] = (r & 63) + 32 + c;
   sprite_D[k] = sprite_delay_main[k] & 3;
 }
+const DrawMultipleData *Sprite_AstMoldormTiles(bool head) {
+  return head ? ast_sprites.moldorm_head : ast_sprites.moldorm_seg;
+}
+const uint8 *Sprite_AstMoldormEyeChars(void) { return ast_sprites.moldorm_eyes; }
 const DrawMultipleData *Sprite_AstEyegoreTiles(void) {
   return ast_sprites.eyegore_tiles;
 }

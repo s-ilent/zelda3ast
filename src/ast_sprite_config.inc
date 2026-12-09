@@ -11,7 +11,8 @@ static struct {
   uint8 bee_spawn_delay[4], bee_body[2], bee_target_offset[4], bee_attack_limit[2];
   uint8 crab_walk[2][4], crab_chars[4], crab_flags[4];
   uint8 octorok_health[2], octorok_damage[2];
-  DrawMultipleData armos_tiles[2], eyegore_tiles[48];
+  DrawMultipleData armos_tiles[2], eyegore_tiles[48], moldorm_head[16], moldorm_seg[8], boss_explosion[32];
+  uint8 moldorm_eyes[16], moldorm_body[2];
   uint8 octorok_dir[4], octorok_xvel[4], octorok_yvel[4], octorok_flags[4];
   uint8 octorok_delay[2], octorok_next[4], octorok_mouth[2][20];
   uint8 octorok_spit_xvel[4], octorok_spit_yvel[4], octorok_body[2][8];
@@ -625,6 +626,33 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
     }
     memcpy(ast_sprites.octorok_draw_char,oc+0x277,9);
     memcpy(ast_sprites.octorok_draw_flags,oc+0x280,9);
+    // Original giant Moldorm draw records, read from the actual operands.
+    const unsigned moldorm_ops[] = {0x9dcbe2, 0x9dcc66};
+    for (unsigned i = 0; i < 2; i++) {
+      const uint8 *op = rom + AstRomOffset(moldorm_ops[i]);
+      unsigned addr = AstRead16(op+1), n = i ? 8 : 16;
+      if (op[0] != 0x69 || op[3] != 0x85 || op[4] != 8 || addr < 0x8000 || addr > 0x10000 - n*8) return false;
+      DrawMultipleData *dst = i ? ast_sprites.moldorm_seg : ast_sprites.moldorm_head;
+      const uint8 *record = rom + AstRomOffset(0x9d0000 | addr);
+      for (unsigned j=0; j<n; j++, record+=8) {
+        int16 x=AstRead16(record), y=AstRead16(record+2);
+        if (x < -128 || x > 127 || y < -128 || y > 127 || record[7] > 3) return false;
+        dst[j]=(DrawMultipleData){x,y,AstRead16(record+4),record[7]};
+      }
+    }
+    const uint8 *explosion = rom + AstRomOffset(0x89cbb7);
+    unsigned ex_addr = AstRead16(explosion+1);
+    if (explosion[0]!=0x69 || explosion[3]!=0x85 || explosion[4]!=8 || ex_addr<0x8000 || ex_addr>0xff00) return false;
+    const uint8 *ex_records = rom + AstRomOffset(0x890000|ex_addr);
+    for (unsigned j=0; j<32; j++, ex_records+=8) {
+      int16 x=AstRead16(ex_records), y=AstRead16(ex_records+2);
+      if (x < -128 || x > 127 || y < -128 || y > 127 || ex_records[7]>3) return false;
+      ast_sprites.boss_explosion[j]=(DrawMultipleData){x,y,AstRead16(ex_records+4),ex_records[7]};
+    }
+    const uint8 *eyes = rom + AstRomOffset(0x9dce1f);
+    unsigned eye_addr = AstRead16(eyes+1);
+    if (eyes[0]!=0xbd || eyes[3]!=0xc8 || eyes[4]!=0x91 || eye_addr<0x8000 || eye_addr>0xfff0) return false;
+    memcpy(ast_sprites.moldorm_eyes,rom+AstRomOffset(0x9d0000|eye_addr),16);
     const uint8 *body=rom+AstRomOffset(0x86cd77);
     if(body[0]!=0xb9 || body[3]!=0x18 || body[4]!=0x7d || body[8]!=0xb9) return false;
     unsigned table=AstRead16(body+1), octorok_tiles=AstRead16(body+9);
@@ -634,6 +662,9 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
       if (index+octorok_tiles>0xfff8) return false;
       memcpy(ast_sprites.octorok_body[i],rom+AstRomOffset(0x860000|octorok_tiles)+index,8);
     }
+    unsigned moldorm_index=rom[AstRomOffset(0x860000|table)+9];
+    if (moldorm_index+octorok_tiles>0xfffe) return false;
+    memcpy(ast_sprites.moldorm_body,rom+AstRomOffset(0x860000|octorok_tiles)+moldorm_index,2);
     unsigned stone_index=rom[AstRomOffset(0x860000|table)+12];
     ast_sprites.octorok_stone_body=rom[AstRomOffset(0x860000|octorok_tiles)+stone_index];
     const uint8 *stone=rom+AstRomOffset(0x86c955);

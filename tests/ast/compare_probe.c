@@ -1,3 +1,6 @@
+#ifdef NDEBUG
+#error Differential probes require enabled assertions (compile with -UNDEBUG)
+#endif
 #include "src/zelda_rtl.h"
 #include "src/zelda_cpu_infra.h"
 #include "src/assets.h"
