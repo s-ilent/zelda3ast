@@ -96,7 +96,7 @@ class OrderedCaptureTests(unittest.TestCase):
 
     def test_world_plan_keeps_all_required_cases(self):
         specs = list(probe_specs(Path('/build'), Path('/assets.dat')))
-        self.assertEqual(len(specs), 109)
+        self.assertEqual(len(specs), 113)
         self.assertEqual({label for label, _, _ in specs}, REQUIRED_CASES)
         self.assertEqual(specs[0][1], ['/build/original_overworld_loading_reconcile_probe', '/build/original1.bs', '/assets.dat', '1', '/build/supplement1.sfc'])
         self.assertEqual(specs[0][2], dict(capture_output=True, text=True, timeout=480))
@@ -105,8 +105,9 @@ class OrderedCaptureTests(unittest.TestCase):
         self.assertEqual(specs[7][1][0], '/build/original_buzzblob_active_probe')
         self.assertEqual(specs[22][0], 'overworld-octorok-prep-w1')
         self.assertEqual(specs[22][1], ['/build/original_octorok_prep_probe', '/build/original1.bs', '/assets.dat', '1'])
-        self.assertEqual(specs[32][1][-1], 'river-crossing')
-        self.assertEqual(specs[34][1][-1], 'roundtrip')
+        self.assertEqual(specs[23][1], ['/build/original_octorok_active_probe', '/build/original1.bs', '/assets.dat', '1'])
+        self.assertEqual(specs[33][1][-1], 'river-crossing')
+        self.assertEqual(specs[35][1][-1], 'roundtrip')
         self.assertEqual(specs[-1][1][-1], 'extended')
 
 

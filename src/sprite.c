@@ -1627,7 +1627,14 @@ void Sprite_PrepAndDrawSingleLargeNoPrep(int k, PrepOamCoordsRet *info) {  // 86
   oam->x = info->x;
   if ((uint16)(info->y + 0x10) < 0x100) {
     oam->y = info->y;
-    oam->charnum = kSprite_PrepAndDrawSingleLarge_Tab2[kSprite_PrepAndDrawSingleLarge_Tab1[sprite_type[k]] + sprite_graphics[k]];
+    if (ZeldaAstOriginalCampaign() && (sprite_type[k] == 8 || sprite_type[k] == 10)) {
+      if (sprite_graphics[k] >= 8) Die("Invalid original AST Octorok body graphic");
+      oam->charnum = ast_sprites.octorok_body[(sprite_type[k]-8)/2][sprite_graphics[k]];
+    } else if (ZeldaAstOriginalCampaign() && sprite_type[k] == 12) {
+      if (sprite_graphics[k]) Die("Invalid original AST Octorok stone graphic");
+      oam->charnum = ast_sprites.octorok_stone_body;
+    } else
+      oam->charnum = kSprite_PrepAndDrawSingleLarge_Tab2[kSprite_PrepAndDrawSingleLarge_Tab1[sprite_type[k]] + sprite_graphics[k]];
     oam->flags = info->flags;
   }
   bytewise_extended_oam[oam - oam_buf] = 2 | ((info->x >= 256) ? 1: 0);
@@ -4671,6 +4678,38 @@ void Sprite_AstPrepareOctorok(int k) {
   sprite_bump_damage[k] = ast_sprites.octorok_damage[i];
   bool carry = false;
   sprite_delay_main[k] = Sprite_AstRandom(&carry) & 127;
+}
+
+uint8 Sprite_AstOctorokDir(unsigned d) { return ast_sprites.octorok_dir[d]; }
+uint8 Sprite_AstOctorokFlags(unsigned d) { return ast_sprites.octorok_flags[d]; }
+uint8 Sprite_AstOctorokDelay(unsigned type) { return ast_sprites.octorok_delay[(type-8)/2]; }
+uint8 Sprite_AstOctorokNext(unsigned d) { return ast_sprites.octorok_next[d]; }
+uint8 Sprite_AstOctorokMouth(unsigned type, unsigned i) {
+  if (i >= (type == 8 ? 20 : 10)) Die("Invalid original AST Octorok mouth index");
+  return ast_sprites.octorok_mouth[(type-8)/2][i];
+}
+void Sprite_AstOctorokVelocity(int k) {
+  unsigned d = sprite_D[k];
+  sprite_x_vel[k] = ast_sprites.octorok_xvel[d];
+  sprite_y_vel[k] = ast_sprites.octorok_yvel[d];
+}
+void Sprite_AstOctorokSpit(int j, const SpriteSpawnInfo *info) {
+  unsigned d = sprite_D[j];
+  Sprite_SetX(j, info->r0_x + ast_sprites.octorok_spit_x[d]);
+  Sprite_SetY(j, info->r2_y + ast_sprites.octorok_spit_y[d]);
+  sprite_x_vel[j] = ast_sprites.octorok_spit_xvel[d];
+  sprite_y_vel[j] = ast_sprites.octorok_spit_yvel[d];
+}
+void Sprite_AstOctorokDrawTile(unsigned j, int16 *x, int16 *y, uint8 *ch, uint8 *flags) {
+  if (j >= 9) Die("Invalid original AST Octorok mouth graphic");
+  *x = ast_sprites.octorok_draw_x[j]; *y = ast_sprites.octorok_draw_y[j];
+  *ch = ast_sprites.octorok_draw_char[j]; *flags = ast_sprites.octorok_draw_flags[j];
+}
+
+void Sprite_AstOctorokStoneTile(unsigned j, int16 *x, int16 *y, uint8 *ch, uint8 *flags) {
+  assert(j < 16);
+  *x = ast_sprites.octorok_stone_x[j]; *y = ast_sprites.octorok_stone_y[j];
+  *ch = ast_sprites.octorok_stone_crumble_char; *flags = ast_sprites.octorok_stone_flags[j];
 }
 
 void Sprite_AstCrabDrawTile(unsigned j, int16 *x, uint8 *ch, uint8 *flags) {

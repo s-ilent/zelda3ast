@@ -8823,6 +8823,14 @@ void SpriteActive_Main(int k) {  // 869271
     Sprite_37_Waterfall(k);
     return;
   }
+  if (ZeldaAstOriginalCampaign() && (sprite_type[k] == 8 || sprite_type[k] == 10)) {
+    Sprite_08_Octorok(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 12) {
+    Sprite_0C_OctorokStone(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x58) {
     Sprite_58_Crab(k);
     return;
@@ -12579,10 +12587,12 @@ void Sprite_08_Octorok(int k) {  // 86d377
   static const int8 kOctorock_Yvel[4] = {0, 0, 24, -24};
   static const uint8 kOctorock_OamFlags[4] = {0x40, 0, 0, 0};
 
+  bool original = ZeldaAstOriginalCampaign();
   int j = sprite_D[k];
+  if (original && (j >= 4 || sprite_graphics[k] >= 8)) Die("Invalid original AST Octorok draw state");
   if (sprite_delay_aux1[k])
-    sprite_D[k] = kOctorock_Dir[j];
-  sprite_oam_flags[k] = sprite_oam_flags[k] & ~0x40 | kOctorock_OamFlags[j] | (sprite_graphics[k] == 7 ? 0x40 : 0);
+    sprite_D[k] = original ? Sprite_AstOctorokDir(j) : kOctorock_Dir[j];
+  sprite_oam_flags[k] = sprite_oam_flags[k] & ~0x40 | (original ? Sprite_AstOctorokFlags(j) : kOctorock_OamFlags[j]) | (sprite_graphics[k] == 7 ? 0x40 : 0);
   Octorock_Draw(k);
   sprite_D[k] = j;
 
@@ -12592,15 +12602,19 @@ void Sprite_08_Octorok(int k) {  // 86d377
     return;
   Sprite_MoveXY(k);
   Sprite_CheckDamageToAndFromLink(k);
+  if (original && sprite_ai_state[k] > 1) Die("Unsupported original AST Octorok history-following state");
   if (!(sprite_ai_state[k] & 1)) {
     sprite_graphics[k] = ++sprite_subtype2[k] >> 3 & 3 | (sprite_D[k] & 2) << 1;
     if (!sprite_delay_main[k]) {
       sprite_ai_state[k]++;
-      sprite_delay_main[k] = sprite_type[k] == 8 ? 60 : 160;
+      sprite_delay_main[k] = original ? Sprite_AstOctorokDelay(sprite_type[k]) : sprite_type[k] == 8 ? 60 : 160;
     } else {
       j = sprite_D[k];
-      sprite_x_vel[k] = kOctorock_Xvel[j];
-      sprite_y_vel[k] = kOctorock_Yvel[j];
+      if (original) Sprite_AstOctorokVelocity(k);
+      else {
+        sprite_x_vel[k] = kOctorock_Xvel[j];
+        sprite_y_vel[k] = kOctorock_Yvel[j];
+      }
       if (Sprite_CheckTileCollision(k))
         sprite_D[k] ^= 1;
     }
@@ -12608,8 +12622,15 @@ void Sprite_08_Octorok(int k) {  // 86d377
   } else {
     Sprite_ZeroVelocity_XY(k);
     if (!sprite_delay_main[k]) {
-      sprite_ai_state[k]++;
-      sprite_delay_main[k] = (GetRandomNumber() & 0x3f) + 48;
+      if (original) {
+        sprite_ai_state[k] = 0;
+        bool carry = false;  // Original ASL of the AI dispatch index clears carry.
+        uint8 r = Sprite_AstRandom(&carry);
+        sprite_delay_main[k] = (r & 0x3f) + 48 + carry;
+      } else {
+        sprite_ai_state[k]++;
+        sprite_delay_main[k] = (GetRandomNumber() & 0x3f) + 48;
+      }
       sprite_D[k] = sprite_delay_main[k] & 3;
     } else {
       switch (sprite_type[k]) {
@@ -12617,17 +12638,17 @@ void Sprite_08_Octorok(int k) {  // 86d377
         j = sprite_delay_main[k];
         if (j == 28)
           Octorok_FireLoogie(k);
-        sprite_C[k] = kOctorock_Tab0[j >> 3];
+        sprite_C[k] = original ? Sprite_AstOctorokMouth(8, j >> 3) : kOctorock_Tab0[j >> 3];
         break;
       case 10:  // four shooter
         j = sprite_delay_main[k];
         if (j < 128) {
           if (!(j & 15))
-            sprite_D[k] = kOctorock_NextDir[sprite_D[k]];
+            sprite_D[k] = original ? Sprite_AstOctorokNext(sprite_D[k]) : kOctorock_NextDir[sprite_D[k]];
           if ((j & 15) == 8)
             Octorok_FireLoogie(k);
         }
-        sprite_C[k] = kOctorock_Tab1[j >> 4];
+        sprite_C[k] = original ? Sprite_AstOctorokMouth(10, j >> 4) : kOctorock_Tab1[j >> 4];
         break;
       }
     }
@@ -12643,6 +12664,7 @@ void Octorok_FireLoogie(int k) {  // 86d4cd
   SpriteSfx_QueueSfx2WithPan(k, 0x7);
   int j = Sprite_SpawnDynamically(k, 0xc, &info);
   if (j >= 0) {
+    if (ZeldaAstOriginalCampaign()) { Sprite_AstOctorokSpit(j, &info); return; }
     int i = sprite_D[k];
     Sprite_SetX(j, info.r0_x + kOctorock_Spit_X[i]);
     Sprite_SetY(j, info.r2_y + kOctorock_Spit_Y[i]);
@@ -12662,8 +12684,11 @@ void Octorock_Draw(int k) {  // 86d54a
   if (sprite_D[k] != 3) {
     OamEnt *oam = GetOamCurPtr();
     int j = sprite_C[k] * 3 + sprite_D[k];
-    SetOamHelper0(oam, info.x + kOctorock_Draw_X[j], info.y + kOctorock_Draw_Y[j],
-                  kOctorock_Draw_Char[j], kOctorock_Draw_Flags[j] | info.flags, 0);
+    if (ZeldaAstOriginalCampaign() && (unsigned)j >= 9) Die("Invalid original AST Octorok mouth graphic");
+    int16 x = kOctorock_Draw_X[j], y = kOctorock_Draw_Y[j];
+    uint8 ch = kOctorock_Draw_Char[j], flags = kOctorock_Draw_Flags[j];
+    if (ZeldaAstOriginalCampaign()) Sprite_AstOctorokDrawTile(j, &x, &y, &ch, &flags);
+    SetOamHelper0(oam, info.x + x, info.y + y, ch, flags | info.flags, 0);
   }
   oam_cur_ptr += 4;
   oam_ext_cur_ptr++;
@@ -12702,8 +12727,10 @@ void SpriteDraw_OctorokStoneCrumbling(int k) {  // 86d643
   int g = ((sprite_delay_main[k] >> 1 & 0xc) ^ 0xc);
   for (int i = 3; i >= 0; i--, oam++) {
     int j = g + i;
-    SetOamHelper0(oam, info.x + kOctostone_Draw_X[j], info.y + kOctostone_Draw_Y[j],
-                  0xbc, kOctostone_Draw_Flags[j] | 0x2d, 0);
+    int16 x = kOctostone_Draw_X[j], y = kOctostone_Draw_Y[j];
+    uint8 ch = 0xbc, flags = kOctostone_Draw_Flags[j];
+    if (ZeldaAstOriginalCampaign()) Sprite_AstOctorokStoneTile(j, &x, &y, &ch, &flags);
+    SetOamHelper0(oam, info.x + x, info.y + y, ch, flags | 0x2d, 0);
   }
 
 }

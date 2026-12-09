@@ -9,6 +9,13 @@ static struct {
   uint8 buzzblob_walk[3][8], recoil_masks[32];
   uint8 crab_walk[2][4], crab_chars[4], crab_flags[4];
   uint8 octorok_health[2], octorok_damage[2];
+  uint8 octorok_dir[4], octorok_xvel[4], octorok_yvel[4], octorok_flags[4];
+  uint8 octorok_delay[2], octorok_next[4], octorok_mouth[2][20];
+  uint8 octorok_spit_xvel[4], octorok_spit_yvel[4], octorok_body[2][8];
+  int16 octorok_spit_x[4], octorok_spit_y[4], octorok_draw_x[9], octorok_draw_y[9];
+  uint8 octorok_draw_char[9], octorok_draw_flags[9];
+  uint8 octorok_stone_body, octorok_stone_crumble_char, octorok_stone_flags[16];
+  int16 octorok_stone_x[16], octorok_stone_y[16];
   int16 crab_x[4], shop_item_x[9];
   uint8 shop_rooms[13], rental_sword[3], rental_shovel[4];
   uint8 rental_draw_parent[32], rental_draw_offer[56];
@@ -465,6 +472,72 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
     for (unsigned i=0;i<4;i++) ast_sprites.crab_x[i]=AstRead16(rom+AstRomOffset(0x850000|xa)+2*i);
     memcpy(ast_sprites.crab_chars,rom+AstRomOffset(0x850000|ca),4);
     memcpy(ast_sprites.crab_flags,rom+AstRomOffset(0x850000|fa),4);
+    // Relocated original active Octorok body, reached by $86:C8C6.
+    const uint8 *ow_active = rom + AstRomOffset(0x86c8c6);
+    unsigned active = AstRead24(ow_active+1);
+    if (ow_active[0]!=0x22 || ow_active[4]!=0x60 || active>>16!=0x9f ||
+        (active&65535)<0x8018 || (active&65535)>0xfd1d) return false;
+    const uint8 *oc = rom+AstRomOffset(active);
+    unsigned base = active&65535;
+    // Validate the relocated operands used by the shared native handler.
+    if (memcmp(oc,"\x8b\x4b\xab\x20",4) || AstRead16(oc+4)!=base+14 ||
+        oc[0x17]!=0xb9 || AstRead16(oc+0x18)!=base-24 ||
+        oc[0x2f]!=0x19 || AstRead16(oc+0x30)!=base-4 ||
+        oc[0x118]!=0xb9 || AstRead16(oc+0x119)!=base-16 ||
+        oc[0x122]!=0xb9 || AstRead16(oc+0x123)!=base-20 ||
+        oc[0x128]!=0xb9 || AstRead16(oc+0x129)!=base-16) return false;
+    // Data immediately preceding the wrapper: directions, speeds, delay by type and flip flags.
+    memcpy(ast_sprites.octorok_dir,oc-24,4);
+    memcpy(ast_sprites.octorok_xvel,oc-20,4);
+    memcpy(ast_sprites.octorok_yvel,oc-16,4);
+    ast_sprites.octorok_delay[0]=oc[-8]; ast_sprites.octorok_delay[1]=oc[-6];
+    memcpy(ast_sprites.octorok_flags,oc-4,4);
+    // The mouth animation and stone constructor tables are selected by operands in the relocated body.
+    if (oc[0x1be]!=0xb9 || AstRead16(oc+0x1bf)!=base+0x190 ||
+        oc[0x1ed]!=0xb9 || AstRead16(oc+0x1ee)!=base+0x1a4 ||
+        oc[0x1d9]!=0xb9 || AstRead16(oc+0x1da)!=base+0x1c5) return false;
+    static const unsigned oc_ops[]={0x222,0x22a,0x233,0x23b,0x245,0x24b,0x2a9,0x2b6,0x2cc,0x2d2};
+    static const unsigned oc_data[]={0x1f4,0x1f8,0x1fc,0x200,0x204,0x208,0x253,0x265,0x277,0x280};
+    for(unsigned i=0;i<10;i++) {
+      unsigned op=i<4 || i==6 || i==7 ? 0x7d : 0xbd;
+      if(oc[oc_ops[i]]!=op || AstRead16(oc+oc_ops[i]+1)!=base+oc_data[i]) return false;
+    }
+    memcpy(ast_sprites.octorok_mouth[0],oc+0x190,20);
+    memcpy(ast_sprites.octorok_mouth[1],oc+0x1a4,10);
+    memcpy(ast_sprites.octorok_next,oc+0x1c5,4);
+    for(unsigned i=0;i<4;i++) {
+      ast_sprites.octorok_spit_x[i]=(int16)(oc[0x1f4+i] | oc[0x1f8+i]<<8);
+      ast_sprites.octorok_spit_y[i]=(int16)(oc[0x1fc+i] | oc[0x200+i]<<8);
+    }
+    memcpy(ast_sprites.octorok_spit_xvel,oc+0x204,4);
+    memcpy(ast_sprites.octorok_spit_yvel,oc+0x208,4);
+    for(unsigned i=0;i<9;i++) {
+      ast_sprites.octorok_draw_x[i]=(int16)AstRead16(oc+0x253+2*i);
+      ast_sprites.octorok_draw_y[i]=(int16)AstRead16(oc+0x265+2*i);
+    }
+    memcpy(ast_sprites.octorok_draw_char,oc+0x277,9);
+    memcpy(ast_sprites.octorok_draw_flags,oc+0x280,9);
+    const uint8 *body=rom+AstRomOffset(0x86cd77);
+    if(body[0]!=0xb9 || body[3]!=0x18 || body[4]!=0x7d || body[8]!=0xb9) return false;
+    unsigned table=AstRead16(body+1), octorok_tiles=AstRead16(body+9);
+    if(table<0x8000 || table>0xfff5 || octorok_tiles<0x8000 || octorok_tiles>0xfef9) return false;
+    for(unsigned i=0;i<2;i++) {
+      unsigned index=rom[AstRomOffset(0x860000|table)+8+i*2];
+      if (index+octorok_tiles>0xfff8) return false;
+      memcpy(ast_sprites.octorok_body[i],rom+AstRomOffset(0x860000|octorok_tiles)+index,8);
+    }
+    unsigned stone_index=rom[AstRomOffset(0x860000|table)+12];
+    ast_sprites.octorok_stone_body=rom[AstRomOffset(0x860000|octorok_tiles)+stone_index];
+    const uint8 *stone=rom+AstRomOffset(0x86c955);
+    if (stone[0x1d]!=0x7d || stone[0x2a]!=0x7d || stone[0x40]!=0xa9 || stone[0x45]!=0xbd) return false;
+    unsigned stone_xa=AstRead16(stone+0x1e), stone_ya=AstRead16(stone+0x2b), sf=AstRead16(stone+0x46);
+    if (stone_xa<0x8000 || stone_xa>0xffe0 || stone_ya<0x8000 || stone_ya>0xffe0 || sf<0x8000 || sf>0xfff0) return false;
+    for (unsigned i=0;i<16;i++) {
+      ast_sprites.octorok_stone_x[i]=(int16)AstRead16(rom+AstRomOffset(0x860000|stone_xa)+2*i);
+      ast_sprites.octorok_stone_y[i]=(int16)AstRead16(rom+AstRomOffset(0x860000|stone_ya)+2*i);
+    }
+    ast_sprites.octorok_stone_crumble_char=stone[0x41];
+    memcpy(ast_sprites.octorok_stone_flags,rom+AstRomOffset(0x860000|sf),16);
     // The original recoil routine indexes the mask with the whole positive
     // timer byte >> 2; include its actual adjacent ROM bytes as well.
     const uint8 *recoil = rom + AstRomOffset(0x86f1e7);
