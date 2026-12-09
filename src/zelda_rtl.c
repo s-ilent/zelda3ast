@@ -20,6 +20,7 @@
 #include "overworld.h"
 #include "player.h"
 #include "player_oam.h"
+#include "tagalong.h"
 ZeldaEnv g_zenv;
 uint8 g_ram[131072];
 
@@ -459,7 +460,7 @@ bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   ast_campaign.week = week;
   ast_campaign.save_debug = AstCampaignRead16(rom + AstCampaignRomOffset(0x9f800e)) != 0;
   if (!ZeldaConfigureAstItemGraphics(rom, size) || !ZeldaConfigureAstInitialState(rom, size, week)) return false;
-  if (original && (!ZeldaConfigureAstItemReceipt(rom, size) || !ZeldaConfigureAstPlayerMagic(rom, size, week) || !ZeldaConfigureAstDialogue(rom, size) || !ZeldaConfigureAstAvatarGraphics(rom, size) || !ZeldaConfigureAstTilesets(rom, size) || !ZeldaConfigureAstWorldLoad(rom, size) || !ZeldaConfigureAstHud(rom, size, week) || !ZeldaConfigureAstDungeonRooms(rom, size) || !ZeldaConfigureAstOverworldExits(rom, size))) return false;
+  if (original && (!ZeldaConfigureAstFollower(rom, size) || !ZeldaConfigureAstItemReceipt(rom, size) || !ZeldaConfigureAstPlayerMagic(rom, size, week) || !ZeldaConfigureAstDialogue(rom, size) || !ZeldaConfigureAstAvatarGraphics(rom, size) || !ZeldaConfigureAstTilesets(rom, size) || !ZeldaConfigureAstWorldLoad(rom, size) || !ZeldaConfigureAstHud(rom, size, week) || !ZeldaConfigureAstDungeonRooms(rom, size) || !ZeldaConfigureAstOverworldExits(rom, size))) return false;
   if (original && !ZeldaConfigureAstOverworldSpc(rom, size)) return false;
   ast_campaign.configured = true;
   return true;
@@ -944,14 +945,67 @@ void ZeldaAstClockTick(void) {
     abort(); // restoration timed overlay hook, not yet implemented
 }
 
-static void ZeldaRunGameLoop() {
+static void ZeldaPrepareGameLoop() {
   if (g_zenv.ast_mode) AstCampaignPreFrame();
   frame_counter++;
   ClearOamBuffer();
-  Module_MainRouting();
+}
+
+static void ZeldaFinishGameLoop(void) {
   if (g_zenv.ast_intro_presentation_pending || g_zenv.ast_intro_save_pending) return;
   NMI_PrepareSprites();
   nmi_boolean = 0;
+}
+
+static void ZeldaRunGameLoop() {
+  ZeldaPrepareGameLoop();
+  Module_MainRouting();
+  ZeldaFinishGameLoop();
+}
+
+void ZeldaAstBootRunFirstMain(void) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index || submodule_index || subsubmodule_index) abort();
+  ZeldaRunGameLoop();
+}
+
+void ZeldaAstBootRunSecondMain(void) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index || submodule_index != 1 || subsubmodule_index != 1) abort();
+  ZeldaRunGameLoop();
+}
+
+void ZeldaAstBootRunThirdMain(void) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index || submodule_index != 1 || subsubmodule_index != 2) abort();
+  ZeldaRunGameLoop();
+}
+
+void ZeldaAstBootRunGraphicsMain(unsigned step) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index || submodule_index != 1 || subsubmodule_index != step || step < 3 || step > 5) abort();
+  ZeldaRunGameLoop();
+}
+
+void ZeldaAstBootRunSaveMain(void) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index || submodule_index != 2 || subsubmodule_index != 6) abort();
+  ZeldaRunGameLoop();
+}
+
+void ZeldaAstBootRunWorldMainPrefix(uint8 *previous, bool *temporary) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index != 1 || submodule_index || subsubmodule_index != 6) abort();
+  ZeldaPrepareGameLoop();
+  AstWorldLoadRoute route = ZeldaAstWorldLoadBeforeAudio(previous);
+  if (route == kAstWorldLoad_Overworld) abort();
+  *temporary = route == kAstWorldLoad_DungeonTemporaryEntrance;
+}
+
+void ZeldaAstBootFinishWorldMain(uint8 previous, bool temporary) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || main_module_index != 3 || submodule_index != 15 || subsubmodule_index) abort();
+  ZeldaAstLoadDungeonSpcIfNeeded();
+  ZeldaAstWorldLoadAfterAudio(previous, temporary);
+  ZeldaFinishGameLoop();
+}
+
+void ZeldaAstBootRunOpeningMain(void) {
+  if (!ZeldaAstOriginalCampaign() || !nmi_boolean || g_zenv.ast_reference_seeded) abort();
+  ZeldaRunGameLoop();
 }
 
 static void ZeldaInitializeForGame(bool ast) {
