@@ -23,7 +23,8 @@ def main():
     parser.add_argument('--manifest', type=Path, help='authenticated export manifest rather than Git checkout')
     parser.add_argument('--jobs', type=int, default=4)
     args = parser.parse_args()
-    assert __debug__ and args.jobs > 0
+    if not __debug__ or args.jobs <= 0:
+        parser.error("Assertions and positive jobs are required")
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     here = Path(__file__).resolve().parent
     source = here.parents[1]
@@ -64,7 +65,7 @@ def main():
                     assert hashlib.sha256(data).hexdigest() == hashes[f'supplement_w{week}']
                     (t / f'supplement{week}.sfc').write_bytes(data)
         subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, check=True, stdout=subprocess.DEVNULL)
-        common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
+        common = ['cc', '-O1', '-UNDEBUG', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
         units = [str(p.relative_to(src)) for p in sorted((src / 'src').glob('*.c')) if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')]
         units += [str(p.relative_to(src)) for p in sorted((src / 'snes').glob('*.c'))]
         units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']

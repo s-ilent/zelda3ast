@@ -87,6 +87,8 @@ void Sprite_AstCrabVelocity(int k);
 void Sprite_AstPrepareOctorok(int k);
 const DrawMultipleData *Sprite_AstArmosTiles(void);
 const DrawMultipleData *Sprite_AstEyegoreTiles(void);
+const DrawMultipleData *Sprite_AstMoldormTiles(bool head);
+const uint8 *Sprite_AstMoldormEyeChars(void);
 uint8 Sprite_AstOctorokDir(unsigned d);
 uint8 Sprite_AstOctorokFlags(unsigned d);
 uint8 Sprite_AstOctorokDelay(unsigned type);

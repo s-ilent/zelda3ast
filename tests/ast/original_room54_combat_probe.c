@@ -87,10 +87,14 @@ int main(int argc, char **argv) {
   assert(argc==6 || boundary_test);
   size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
   unsigned week=atoi(argv[3]); assert(os==0x100000 && week==1);
-  assert(ZeldaInstallAssetPack(assets,as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
-  assert(Sprite_ConfigureAst(orig,os,week,false));
-  assert(ZeldaConfigureAstCampaign(orig,os,week)); assert(ZeldaAstOriginalCampaign());
-  size_t fs; supplement=ReadWholeFile(argv[4],&fs); assert(ZeldaConfigureAstDungeonFloors(supplement,fs));
+  if (!assets || !ZeldaInstallAssetPack(assets,as)) abort();
+  ZeldaInitializeAst();
+  if (!g_zenv.sram || g_zenv.sram_size != 0x4000) abort();
+  ZeldaSetLanguage(NULL);
+  if (!Sprite_ConfigureAst(orig,os,week,false) ||
+      !ZeldaConfigureAstCampaign(orig,os,week) || !ZeldaAstOriginalCampaign()) abort();
+  size_t fs; supplement=ReadWholeFile(argv[4],&fs);
+  if (!supplement || !ZeldaConfigureAstDungeonFloors(supplement,fs)) abort();
   static const unsigned starts[]={0xcee6,0xdd8a,0xe0a0,0xe721}, ends[]={0xd1ba,0xe05e,0xe374,0xe9f5};
   unsigned start=starts[week-1], end=ends[week-1];
   uint8 ref_ram[0x20000]; Snes *sn=snes_init(ref_ram); original_map=true; cart_load(sn->cart,1,orig,os,0x4000);
