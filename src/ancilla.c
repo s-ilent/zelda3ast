@@ -744,6 +744,10 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     ancilla_timer[k]--;
 
   if (ZeldaAstOriginalCampaign()) {
+    if (type == 0x22) {
+      if (!ZeldaAstRunReceiptUpdate(k)) Die("Unsupported original AST receipt update");
+      return;
+    }
     if (type == 0x45) { AstAncilla45_OpeningAnnouncement(k); return; }
     if (type == 0x48) { AstAncilla48_EndingBurst(k); return; }
     if (type == 0x49) { AstAncilla49_EndingSwordSparkle(k); return; }
