@@ -199,9 +199,10 @@ bool AstHostFlushSave(bool final) {
     fputs("AST save: final cartridge image is not valid; last valid disk save retained.\n", stderr);
     return false;
   }
-  AstSaveResult result = AstSaveSessionCheckpoint(&output_session, g_zenv.sram, g_zenv.sram_size);
+  AstSaveResult result = final ? AstSaveSessionFinish(&output_session, g_zenv.sram, g_zenv.sram_size) :
+      AstSaveSessionCheckpoint(&output_session, g_zenv.sram, g_zenv.sram_size);
   if (result == kAstSaveOk) return true;
-  const char *reason = result == kAstSaveConflict ? "output changed; refusing overwrite" :
+  const char *reason = result == kAstSaveConflict ? "output changed or disappeared; refusing overwrite" :
       result == kAstSaveDurabilityUncertain ? "replacement succeeded but durability is uncertain" :
       result == kAstSaveInvalid ? "episode, identity or avatar mismatch" : "invalid output or I/O failure";
   fprintf(stderr, "AST save: %s.\n", reason);
