@@ -72,6 +72,138 @@ static void QuantizedReferenceFrame(void) {
 static unsigned long long samples, audible, physical_samples, physical_diffs, physical_abs_error;
 static unsigned first_diff, first_ref_sound, first_native_sound;
 static unsigned long long timer_counts[16];
+// Measure the workload that causes timer reads to batch. All timestamps come
+// from the independently executing original SPC, not the native sequencer.
+// apu_cycle executes an instruction's bus effects at its first modeled cycle;
+// DSP-write offsets below are therefore emulator instruction-boundary times,
+// not measurements of a physical SPC700 bus.
+enum { kWorkSfx = 1, kWorkMusic = 2, kWorkPan = 4, kWorkKinds = 8 };
+enum { kPhaseSfx, kPhaseMusic, kPhaseFlush, kPhases };
+typedef struct WorkStats {
+  unsigned long long loops, cycles, phase_cycles[kPhases], writes[kPhases];
+  unsigned long long overruns, next_ticks[16], wait_cycles;
+  unsigned min_cycles, max_cycles, max_wait, first_write, last_write;
+} WorkStats;
+static WorkStats workload[kWorkKinds];
+static unsigned long long partial_loops;
+typedef struct WorkLoop {
+  bool active, prior_valid;
+  unsigned kind, phase, start, phase_start, prior_kind, prior_end, first_tick;
+  unsigned phase_cycles[kPhases], writes[kPhases], first_write, last_write;
+} WorkLoop;
+
+static void EndWorkPhase(WorkLoop *w, unsigned now) {
+  w->phase_cycles[w->phase] += now - w->phase_start;
+  w->phase_start = now;
+}
+
+static void FinishWork(WorkLoop *w, unsigned now) {
+  assert(w->active && w->phase == kPhaseFlush);
+  assert((w->kind & (kWorkMusic | kWorkPan)) != (kWorkMusic | kWorkPan));
+  EndWorkPhase(w, now);
+  unsigned elapsed = now - w->start;
+  assert(w->first_write != UINT32_MAX); // every complete loop flushes DSP registers
+  assert(elapsed && elapsed == w->phase_cycles[0] + w->phase_cycles[1] + w->phase_cycles[2]);
+  WorkStats *s = &workload[w->kind];
+  if (!s->loops || elapsed < s->min_cycles) s->min_cycles = elapsed;
+  if (elapsed > s->max_cycles) s->max_cycles = elapsed;
+  if (!s->loops || w->first_write < s->first_write)
+    s->first_write = w->first_write;
+  if (w->last_write > s->last_write) s->last_write = w->last_write;
+  s->loops++; s->cycles += elapsed;
+  // Timer 0 is programmed for 16 * 128 APU cycles = 64 DSP samples.
+  assert(apu->timer[0].enabled && apu->timer[0].target == 16);
+  s->overruns += elapsed >= 16 * 128;
+  for (unsigned i = 0; i < kPhases; i++) {
+    s->phase_cycles[i] += w->phase_cycles[i];
+    s->writes[i] += w->writes[i];
+  }
+  w->active = false;
+  w->prior_valid = true; w->prior_kind = w->kind; w->prior_end = now;
+}
+
+static bool BeforeWorkCycle(WorkLoop *w) {
+  if (apu->cpuCyclesLeft) return false;
+  unsigned pc = apu->spc->pc, now = apu->cycles;
+  if (pc == 0x0873) {
+    if (w->active) FinishWork(w, now);
+    unsigned ticks = apu->timer[0].counter;
+    if (ticks) {
+      timer_counts[ticks]++;
+      if (w->prior_valid) {
+        WorkStats *s = &workload[w->prior_kind];
+        unsigned wait = now - w->prior_end;
+        // The read happens before this APU cycle's timer increment. Zero
+        // polling reads between nonzero reads do not consume any ticks.
+        unsigned elapsed = now - w->start;
+        unsigned expected = elapsed <= w->first_tick ? 0 : 1 + (elapsed - 1 - w->first_tick) / 2048;
+        assert(expected && expected < 16 && ticks == expected);
+        s->next_ticks[ticks]++; s->wait_cycles += wait;
+        if (wait > s->max_wait) s->max_wait = wait;
+      }
+      const Timer *timer = &apu->timer[0];
+      assert(timer->enabled && timer->target == 16 && timer->divider < 16 && timer->cycles <= 128);
+      unsigned first_tick = timer->cycles + (15 - timer->divider) * 128;
+      *w = (WorkLoop){.active = true, .start = now, .phase_start = now,
+                      .first_write = UINT32_MAX, .first_tick = first_tick};
+    }
+  }
+  if (!w->active) return false;
+  switch (pc) {
+  case 0x0883: w->kind |= kWorkSfx; break; // carry in SFX accumulator
+  case 0x08b7: // music accumulator entry, even if neither music branch runs
+    assert(w->phase == kPhaseSfx);
+    EndWorkPhase(w, now); w->phase = kPhaseMusic; break;
+  case 0x08c2: w->kind |= kWorkMusic; break;
+  case 0x08d1: w->kind |= kWorkPan; break;
+  case 0x0844: // common DSP flush before returning to the timer wait
+    assert(w->phase == kPhaseMusic);
+    EndWorkPhase(w, now); w->phase = kPhaseFlush; break;
+  }
+  // Keep the diagnostic history from saturating. It is not emulated state.
+  apu->hist.count = 0;
+  return true;
+}
+
+static void AfterWorkCycle(WorkLoop *w, bool instruction) {
+  if (!instruction || !apu->hist.count) return;
+  assert(w->active);
+  unsigned at = apu->cycles - 1 - w->start;
+  if (w->first_write == UINT32_MAX) w->first_write = at;
+  w->last_write = at;
+  w->writes[w->phase] += apu->hist.count;
+}
+
+static void ReportWorkload(unsigned sequences) {
+  unsigned long long completed = 0, started = 0, paired = 0;
+  for (unsigned ticks = 1; ticks < 16; ticks++) started += timer_counts[ticks];
+  for (unsigned kind = 0; kind < kWorkKinds; kind++) {
+    WorkStats *s = &workload[kind];
+    if (!s->loops) continue;
+    assert(s->cycles == s->phase_cycles[0] + s->phase_cycles[1] + s->phase_cycles[2]);
+    unsigned long long next = 0, multi = 0;
+    for (unsigned ticks = 1; ticks < 16; ticks++) {
+      next += s->next_ticks[ticks];
+      if (ticks > 1) multi += s->next_ticks[ticks];
+    }
+    assert(next <= s->loops && s->overruns <= s->loops);
+    completed += s->loops; paired += next;
+    printf("workload flags=%u loops=%llu cycles_min=%u cycles_max=%u cycles_sum=%llu "
+           "overruns=%llu paired=%llu next_multi=%llu wait_sum=%llu wait_max=%u "
+           "sfx_cycles=%llu music_cycles=%llu flush_cycles=%llu "
+           "sfx_writes=%llu music_writes=%llu flush_writes=%llu first_write_min=%u last_write_max=%u next_ticks=",
+           kind,s->loops,s->min_cycles,s->max_cycles,s->cycles,s->overruns,next,multi,
+           s->wait_cycles,s->max_wait,s->phase_cycles[0],s->phase_cycles[1],s->phase_cycles[2],
+           s->writes[0],s->writes[1],s->writes[2],s->first_write,s->last_write);
+    for (unsigned ticks = 1; ticks < 16; ticks++) if (s->next_ticks[ticks])
+      printf("%u:%llu,",ticks,s->next_ticks[ticks]);
+    puts("");
+  }
+  // Each sequence's final timer read has no following nonzero read.
+  assert(started == completed + partial_loops && paired == started - sequences);
+  printf("workload_summary started=%llu completed=%llu partial=%llu paired=%llu\n",
+         started,completed,partial_loops,paired);
+}
 static void CheckFrame(bool quantized, unsigned frame) {
   for (unsigned i = 0; i < 1068; i++) {
     int a = apu->dsp->sampleBuffer[i], b = native->dsp->sampleBuffer[i];
@@ -125,15 +257,17 @@ int main(int argc, char **argv) {
     if (bank_kind ? (song <16 && song !=11) : song>15) continue;
     Init();
     first_diff=first_ref_sound=first_native_sound=UINT32_MAX;
+    WorkLoop work = {0};
     for(unsigned frame=0;frame<64;frame++) {
       Input(frame);
       while(apu->dsp->sampleOffset<534) {
-        if (!apu->cpuCyclesLeft && apu->spc->pc==0x0873 && apu->timer[0].counter)
-          timer_counts[apu->timer[0].counter]++;
+        bool instruction = BeforeWorkCycle(&work);
         apu_cycle(apu);
+        AfterWorkCycle(&work, instruction);
       }
       SpcPlayer_GenerateSamples(native); CheckFrame(false,frame);
     }
+    partial_loops += work.active;
     timing_sequences++;
     if (first_diff!=UINT32_MAX) divergent_sequences++;
     if(first_ref_sound!=UINT32_MAX && first_native_sound!=UINT32_MAX) {
@@ -148,5 +282,6 @@ int main(int argc, char **argv) {
   for(unsigned i=1;i<16;i++)if(timer_counts[i])printf(" %u:%llu",i,timer_counts[i]);
   puts("");
   assert(physical_samples==56ull*64*1068 && audible_sequences>0);
+  ReportWorkload(timing_sequences);
   apu_free(apu); dsp_free(native->dsp); free(native);
 }
