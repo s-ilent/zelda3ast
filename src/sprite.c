@@ -1305,7 +1305,7 @@ void Sprite_ExecuteSingle(int k) {  // 8684e2
     switch (st) {
     case 0: case 7: case 8: case 9: case 11: break;
     case 6:
-      if (sprite_type[k] == 0x4e || sprite_type[k] == 0x4f || sprite_type[k] == 0x53 || sprite_type[k] == 0x83 || sprite_type[k] == 0x84 || sprite_type[k] == 0xa7 || (sprite_type[k] == 0xec && sprite_C[k] == 2)) break;
+      if (sprite_type[k] == 0x1b || sprite_type[k] == 0x4e || sprite_type[k] == 0x4f || sprite_type[k] == 0x53 || sprite_type[k] == 0x83 || sprite_type[k] == 0x84 || sprite_type[k] == 0xa7 || (sprite_type[k] == 0xec && sprite_C[k] == 2)) break;
       Die("Unsupported original AST sprite death handler");
       break;
     case 10:
