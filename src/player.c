@@ -2487,7 +2487,6 @@ void Player_Sword_SpinAttackJerks_HoldDown() {  // 879d9f
     uint8 frames = button_b_frames + 1;
     if (frames == 13) {
       if ((uint8)(link_sword_type + 1) & ~1 && (bitmask_of_dragstate & 9)) {
-        if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST sword wall tap");
         AncillaAdd_WallTapSpark(27, 1);
         Ancilla_Sfx2_Near((bitmask_of_dragstate & 8) ? 6 : 5);
         TileDetect_MainHandler(1);
@@ -5653,6 +5652,10 @@ void TileDetect_MainHandler(uint8 item) {  // 87d077
   static const int8 kDoSwordInteractionWithTiles_y[] = { 20, 20, 20, 20, 4, 28, 16, 16, 22, 22, 22, 22, 4, 24, 16, 16, 16, 16, 16, 16, 20, 20, 23, 23, -4, 36, 16, 16, 4, 28, 16, 16, 4, 28, 16, 16, 4, 4, 28, 28 };
   uint16 x = ((link_x_coord + kDoSwordInteractionWithTiles_x[o]) & tilemap_location_calc_mask) >> 3;
   uint16 y = ((link_y_coord + kDoSwordInteractionWithTiles_y[o]) & tilemap_location_calc_mask);
+  if (ZeldaAstOriginalCampaign()) {
+    WORD(g_ram[0]) = y; WORD(g_ram[2]) = x;
+    WORD(g_ram[0xa]) = 1;
+  }
 
   if (item == 1 || item == 2 || item == 3 || item == 6 || item == 7 || item == 8) {
     TileBehavior_HandleItemAndExecute(x, y);
@@ -5906,6 +5909,10 @@ void HandleNudging(int8 arg_r0) {  // 87d485
 
 void TileBehavior_HandleItemAndExecute(uint16 x, uint16 y) {  // 87dc4a
   uint8 tile = HandleItemTileAction_Overworld(x, y);
+  if (ZeldaAstOriginalCampaign()) {
+    if (cheatWalkThroughWalls) tile = 0;
+    WORD(g_ram[6]) = tile;
+  }
   TileDetect_ExecuteInner(tile, 0, 1, false);
 }
 
