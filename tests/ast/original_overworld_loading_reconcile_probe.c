@@ -51,7 +51,8 @@ int main(int argc, char **argv) {
   assert(argc==5 || (argc==6 && !strcmp(argv[5],"roundtrip")));
   bool roundtrip=argc==6;
 #else
-  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening") || !strcmp(argv[5],"crossing") || !strcmp(argv[5],"ledge-crossing") || !strcmp(argv[5],"exploration") || !strcmp(argv[5],"extended-exploration") || !strcmp(argv[5],"waterfall-crossing") || !strcmp(argv[5],"shore-entry") || !strcmp(argv[5],"cave-roundtrip") || !strcmp(argv[5],"water-drop") || !strcmp(argv[5],"river-crossing"))));
+  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening") || !strcmp(argv[5],"crossing") || !strcmp(argv[5],"ledge-crossing") || !strcmp(argv[5],"exploration") || !strcmp(argv[5],"extended-exploration") || !strcmp(argv[5],"waterfall-crossing") || !strcmp(argv[5],"shore-entry") || !strcmp(argv[5],"cave-roundtrip") || !strcmp(argv[5],"water-drop") || !strcmp(argv[5],"river-crossing") || !strcmp(argv[5],"eastern-grounds"))));
+  bool eastern_grounds=argc==6 && !strcmp(argv[5],"eastern-grounds");
   bool river_crossing=argc==6 && !strcmp(argv[5],"river-crossing");
   bool water_drop=argc==6 && (!strcmp(argv[5],"water-drop") || river_crossing);
   bool cave_roundtrip=argc==6 && (!strcmp(argv[5],"cave-roundtrip") || water_drop);
@@ -446,7 +447,31 @@ int main(int argc, char **argv) {
           week,id,f,input,applied,prevx,prevy,link_x_coord,link_y_coord,prevsx,prevsy,BG2HOFS_copy2,BG2VOFS_copy2,stripe);
       }
       assert(ZeldaGetMainModule()==9 && !submodule_index);
-      if (week==1) {
+      if (week==1 && eastern_grounds) {
+        // Recorded controller route from the verified normal starting-room exit.
+        static const uint16 spans[][2]={{27,128},{104,16},{125,64},{236,16},{333,128},{504,32},{519,160},{606,128},{627,32},{643,160},{656,128},{854,32},{918,128},{1187,16}};
+        unsigned waypoint=0;
+        for(unsigned n=0;n<1187;n++) {
+      c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+      while (n>=spans[waypoint][0]) waypoint++;
+      uint16 input=spans[waypoint][1];
+      uint16 reversed=0;for(int bit=0;bit<12;bit++)if(input&(1<<bit))reversed|=1<<(15-bit);
+      uint16 prevx=link_x_coord,prevy=link_y_coord;
+      sn->portAutoRead[0]=reversed; unsigned fs=0;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+      ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
+      while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+        assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      }
+      ZeldaRunFrameInternal(input,1);
+          if(!CheckOpening(sn,minsp,week,id,"transition",fs))return 1;
+          fprintf(stderr,"EASTERN_PATH,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n,input,prevx,prevy,link_x_coord,link_y_coord,overworld_screen_index,ZeldaGetMainModule(),submodule_index,link_player_handler_state,which_entrance);
+          assert(ZeldaGetMainModule()==9 && overworld_screen_index==0x1e);
+        }
+      } else if (week==1) {
         // New explicit edge fixture, not a controller-reached boundary.
         assert(overworld_screen_index==0x1e);
         link_y_coord=WORD(ref_ram[0x20])=0x602;

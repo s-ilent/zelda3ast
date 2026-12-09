@@ -8,6 +8,7 @@ static struct {
   uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
   uint8 buzzblob_walk[3][8], recoil_masks[32];
   uint8 crab_walk[2][4], crab_chars[4], crab_flags[4];
+  DrawMultipleData armos_tiles[2];
   int16 crab_x[4], shop_item_x[9];
   uint8 shop_rooms[13], rental_sword[3], rental_shovel[4];
   uint8 rental_draw_parent[32], rental_draw_offer[56];
@@ -280,6 +281,18 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    // Original $86:B51C -> $85:B385 dispatch slot $51; draw at $85:B5B1.
+    const uint8 *armos = rom + AstRomOffset(0x85b5b1);
+    if (memcmp(armos, "\xbd\x80\x0d\xd0\x03\x20\xd8\xde\xc2\x20\xa9", 11) ||
+        memcmp(armos + 13, "\x85\x08\xe2\x20\xa9\x02\x20", 7)) return false;
+    unsigned armos_data = AstRead16(armos + 11);
+    if (armos_data < 0x8000 || armos_data > 0xfff0) return false;
+    const uint8 *tiles = rom + AstRomOffset(0x850000 | armos_data);
+    for (unsigned i = 0; i < 2; i++, tiles += 8) {
+      int16 tx = AstRead16(tiles), ty = AstRead16(tiles + 2);
+      if (tx < -128 || tx > 127 || ty < -128 || ty > 127 || tiles[7] > 3) return false;
+      ast_sprites.armos_tiles[i] = (DrawMultipleData){tx, ty, AstRead16(tiles + 4), tiles[7]};
+    }
     // Original $B5 prep/active bodies are relocated as a single bank block.
     static const unsigned rental_prep[] = {0x9852, 0x9e00, 0xa544, 0x9ff8};
     const uint8 *rental = rom + AstRomOffset(0x9f0000 | rental_prep[week-1]);

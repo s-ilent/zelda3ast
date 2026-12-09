@@ -4104,7 +4104,7 @@ void Armos_Draw(int k) {  // 85b7ef
     if (Sprite_PrepOamCoordOrDoubleRet(k, &info))
       return;
   }
-  Sprite_DrawMultiple(k, &kArmos_Dmd[0], 2, &info);
+  Sprite_DrawMultiple(k, ZeldaAstOriginalCampaign() ? Sprite_AstArmosTiles() : kArmos_Dmd, 2, &info);
   SpriteDraw_Shadow(k, &info);
 }
 
@@ -8817,6 +8817,10 @@ void SpriteActive_Main(int k) {  // 869271
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x37) {
     if (sprite_subtype2[k] != 0) Die("Unsupported original AST waterfall actor subtype");
     Sprite_37_Waterfall(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x51) {
+    Sprite_51_ArmosStatue(k);
     return;
   }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x58) {

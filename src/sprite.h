@@ -84,6 +84,7 @@ void Sprite_AstBuzzblobSelectNewDirection(int k);
 int Sprite_AstCheckTileCollisionCarry(int k);
 void Sprite_AstCrabChooseDirection(int k, int carry);
 void Sprite_AstCrabVelocity(int k);
+const DrawMultipleData *Sprite_AstArmosTiles(void);
 void Sprite_AstCrabDrawTile(unsigned j, int16 *x, uint8 *ch, uint8 *flags);
 void Sprite_AstPrepareCustomActor(int k);
 void Sprite_AstRunEventActor(int k);

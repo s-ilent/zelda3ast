@@ -4600,6 +4600,10 @@ void Sprite_AstCrabChooseDirection(int k, int carry) {
   sprite_delay_main[k] = (r & 63) + 32 + c;
   sprite_D[k] = sprite_delay_main[k] & 3;
 }
+const DrawMultipleData *Sprite_AstArmosTiles(void) {
+  return ast_sprites.armos_tiles;
+}
+
 void Sprite_AstCrabVelocity(int k) {
   unsigned d = sprite_D[k];
   if (d >= 4) Die("AST invalid crab direction");
