@@ -36,7 +36,10 @@ def main():
     parser.add_argument('--programme-kind', choices=('japanese-recording', 'english-recreation'),
                         help='mix synthetic WAV or MSU1 through the actual SDL callback')
     parser.add_argument('--programme-map', action='store_true', help='use a measured-style map with a deliberate gap and cut')
+    parser.add_argument('--pause-route', action='store_true', help='pause outside and verify paced resumption')
     args = parser.parse_args()
+    if args.pause_route and (not args.routes or not args.audio_samples):
+        parser.error('--pause-route requires --routes and --audio-samples')
     if args.programme_map and not args.programme_kind:
         parser.error('--programme-map requires --programme-kind')
     if args.programme_kind and not args.audio_samples:
@@ -93,6 +96,8 @@ def main():
                     env['AST_TEST_LATE_AUDIO'] = '1'
             if args.routes:
                 env['AST_TEST_ROUTE'] = '1'
+                if args.pause_route:
+                    env['AST_TEST_PAUSE'] = '1'
                 if (i + a) % 2:
                     env['CONTROLLER'] = '1'
             if conflict:
@@ -111,6 +116,8 @@ def main():
             if (expect == 0 or conflict) and mode == '--opening-preview':
                 if args.routes:
                     assert 'SAVE_ROUTE ' in result.stdout, result.stdout
+                if args.pause_route:
+                    print(next(l for l in result.stdout.splitlines() if l.startswith('PAUSE_ROUTE ')), flush=True)
                 if args.audio_samples:
                     line = next(line for line in result.stdout.splitlines() if line.startswith('STARTUP_AUDIO '))
                     values = dict(field.split('=') for field in line.split()[1:])
