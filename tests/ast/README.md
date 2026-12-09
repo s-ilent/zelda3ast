@@ -1137,3 +1137,32 @@ ROM-free negative controls:
 ```sh
 python3 -m unittest discover -s tests/ast -p test_export_report.py
 ```
+
+
+### Replay mandatory evidence validators
+
+After a completed authenticated-export gate, replay every mandatory
+validator against its original captured stdout/stderr:
+
+```sh
+python3 tests/ast/replay_gate_evidence.py /path/to/private/results \
+    /path/to/independently-authenticated-manifest.json \
+    /path/to/private/corpus --candidate <exact-commit-id>
+```
+
+Run from the exact source export used for the original report. The replay
+authenticates source and report using verify_gate_report.py, consumes
+captured outputs in their recorded order, reruns the same full-gate
+comparison/count/fixture/trace validators, and regenerates aggregate CSVs
+in a temporary directory. Each aggregate must be byte-identical; missing
+or unexpected CSVs, missing captures, reordered cases and divergences
+fail closed. The private corpus is used to recheck restored ROM identity.
+
+No native or reference process is launched and no new verification report
+is written. Replay cannot establish independent ROM execution, replace the
+mandatory gate, or authenticate intentionally fabricated matching
+observations. It is a consistency and transport check for private evidence.
+
+```sh
+python3 -m unittest discover -s tests/ast -p test_replay_gate_evidence.py
+```
