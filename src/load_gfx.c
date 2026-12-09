@@ -344,10 +344,11 @@ static uint32 AstGfxPackAddress(const uint8 *rom, bool sprite, unsigned id) {
          rom[AstGfxRomOffset(hi + 0x1be) + id];
 }
 // Validate the compressed stream before passing it to the shared decompressor.
-static size_t AstGfxStreamSize(const uint8 *p, size_t available, size_t expected) {
+static size_t AstGfxStreamSize(const uint8 *p, size_t available, size_t expected, uint16 *last_count, uint8 *last_command) {
   size_t i = 0, out = 0;
   while (i < available) {
     unsigned cmd = p[i++], len;
+    unsigned raw_command = cmd;
     if (cmd == 0xff) return out == expected ? i : 0;
     if ((cmd & 0xe0) == 0xe0) {
       if (i == available) return 0;
@@ -360,6 +361,8 @@ static size_t AstGfxStreamSize(const uint8 *p, size_t available, size_t expected
     size_t n = cmd == 0 ? len : (cmd & 0x80) || cmd == 0x40 ? 2 : 1;
     if (n > available - i || len > expected - out) return 0;
     if ((cmd & 0x80) && (unsigned)(p[i] | p[i+1] << 8) >= out) return 0;
+    if (last_command) *last_command = raw_command;
+    if (last_count) *last_count = cmd == 0 || (cmd & 0x80) ? 0 : len;
     i += n; out += len;
   }
   return 0;
@@ -378,7 +381,7 @@ bool ZeldaConfigureAstItemGraphics(const uint8 *rom, size_t size) {
     if ((a & 0xffff) < 0x8000 || off >= size) return false;
     size_t cap = sizeof(ast_item_gfx.compressed[i]);
     if (cap > size - off) cap = size - off;
-    size_t n = AstGfxStreamSize(rom + off, cap, (i >= 9 && i <= 11) || i >= 18 ? 0x800 : 0x600);
+    size_t n = AstGfxStreamSize(rom + off, cap, (i >= 9 && i <= 11) || i >= 18 ? 0x800 : 0x600, NULL, NULL);
     if (!n) return false;
     memcpy(ast_item_gfx.compressed[i], rom + off, n);
   }
@@ -402,6 +405,11 @@ static struct {
   uint16 palette_bank[(0xe800 - 0xc900) / 2];
   uint8 packs[2][115][0x1000];
   bool valid[2][115];
+  uint32 stream_end[2][115];
+  uint16 stream_count[2][115];
+  uint8 stream_command[2][115];
+  uint16 follower_offset[14];
+  uint8 ending_follower;
 } ast_tilesets;
 
 bool ZeldaConfigureAstTilesets(const uint8 *rom, size_t size) {
@@ -411,6 +419,22 @@ bool ZeldaConfigureAstTilesets(const uint8 *rom, size_t size) {
   memcpy(ast_tilesets.aux, rom + AstGfxRomOffset(0x8e8e17), sizeof(ast_tilesets.aux));
   memcpy(ast_tilesets.sprite, rom + AstGfxRomOffset(0x8e8bd7), sizeof(ast_tilesets.sprite));
   memcpy(ast_tilesets.palette_bank, rom + AstGfxRomOffset(0x9bc900), sizeof(ast_tilesets.palette_bank));
+  // Resolve the actual follower offset and ending selection operands.
+  const uint8 *follower = rom + AstGfxRomOffset(0x8e84d8);
+  const uint8 *ending = rom + AstGfxRomOffset(0x85fbef);
+  if (follower[0] != 0x7f || follower[3] != 0x8e ||
+      ending[0] != 0xbf || ending[3] != 0x85) return false;
+  unsigned offset_addr = follower[1] | follower[2] << 8;
+  unsigned ending_addr = ending[1] | ending[2] << 8;
+  if (offset_addr < 0x8000 || offset_addr > 0xffe4 || ending_addr < 0x8000) return false;
+  const uint8 *offsets = rom + AstGfxRomOffset(0x8e0000 | offset_addr);
+  for (unsigned i = 0; i < 14; i++) {
+    unsigned offset = offsets[2*i] | offsets[2*i+1] << 8;
+    if (offset > 0x900 || offset % 0x300) return false;
+    ast_tilesets.follower_offset[i] = offset;
+  }
+  ast_tilesets.ending_follower = rom[AstGfxRomOffset(0x850000 | ending_addr)];
+  if (ast_tilesets.ending_follower >= 14) return false;
   memset(ast_tilesets.valid, 0, sizeof(ast_tilesets.valid));
   for (unsigned i = 0; i < 12; i++) {
     uint32 a = AstGfxPackAddress(rom, true, i);
@@ -424,10 +448,14 @@ bool ZeldaConfigureAstTilesets(const uint8 *rom, size_t size) {
     if ((a & 0xffff) < 0x8000 || off >= size) continue;
     size_t cap = sizeof(ast_tilesets.packs[spr][i]);
     if (cap > size - off) cap = size - off;
-    size_t n = AstGfxStreamSize(rom + off, cap, 0x600);
+    size_t n = AstGfxStreamSize(rom + off, cap, 0x600,
+                                &ast_tilesets.stream_count[spr][i], &ast_tilesets.stream_command[spr][i]);
     if (!n) continue;
     memcpy(ast_tilesets.packs[spr][i], rom + off, n);
     ast_tilesets.valid[spr][i] = true;
+    // The original stream reader skips the lower half when a bank wraps.
+    unsigned end = (a & 0x7fff) + n;
+    ast_tilesets.stream_end[spr][i] = ((a & 0xff0000) + (end >> 15) * 0x10000) | 0x8000 | (end & 0x7fff);
   }
   // Original item tile offset table is identical to the shared layout.
   const uint8 *item_op = rom + AstGfxRomOffset(0x8e8599);
@@ -444,6 +472,13 @@ bool ZeldaConfigureAstTilesets(const uint8 *rom, size_t size) {
       memcmp(rom + AstGfxRomOffset(0x8e0000 | sha), kShieldTypeToGfxOffs, sizeof(kShieldTypeToGfxOffs))) return false;
   ast_tilesets.ready = true;
   return true;
+}
+static void AstTilesetStreamScratch(bool sprite, unsigned id) {
+  uint32 end = ast_tilesets.stream_end[sprite][id];
+  WORD(g_ram[0xc8]) = end;
+  g_ram[0xca] = end >> 16;
+  WORD(g_ram[0xcb]) = ast_tilesets.stream_count[sprite][id];
+  g_ram[0xcd] = ast_tilesets.stream_command[sprite][id];
 }
 static void AstDecompressTileset(uint8 *dst, bool sprite, unsigned id) {
   if (!ast_tilesets.ready || id >= 115 || !ast_tilesets.valid[sprite][id]) Die("Invalid original AST tileset graphics pack");
@@ -653,6 +688,17 @@ void DecompressAnimatedOverworldTiles(uint8 a) {  // 80d394
   else Decomp_bg(&g_ram[0x14000], a + 1);
   Do3To4Low16Bit(&g_ram[0x9000 + 0x1E80], &g_ram[0x14000], 32);
   animated_tile_vram_addr = 0x3c00;
+  if (ZeldaAstOriginalCampaign()) {
+    // Original $8E:8414 uses the shared ROM stream reader and 3-to-4bpp
+    // conversion. Preserve their final scratch values, including the
+    // actual compressed stream cursor and the final command's count.
+    WORD(g_ram[0]) = 0x42f8;
+    g_ram[2] = 0x7f;
+    WORD(g_ram[3]) = 0x4300;
+    g_ram[5] = 0x7f;
+    WORD(g_ram[0xe]) = 0;
+    AstTilesetStreamScratch(false, a + 1);
+  }
 }
 
 void LoadItemGFX_Auxiliary() {  // 80d3c6
@@ -666,19 +712,41 @@ void LoadItemGFX_Auxiliary() {  // 80d3c6
   Do3To4Low16Bit(&g_ram[0x9000 + 0x2dc0], &g_ram[0x14480], 2);
 }
 
-void LoadFollowerGraphics() {  // 80d423
+static uint8 FollowerGraphicsPack(uint8 follower) {
   uint8 yv = 0x64;
-  if (follower_indicator != 1) {
+  if (follower != 1) {
     yv = 0x66;
-    if (follower_indicator >= 9) {
+    if (follower >= 9) {
       yv = 0x59;
-      if (follower_indicator >= 12)
+      if (follower >= 12)
         yv = 0x58;
     }
   }
+  return yv;
+}
+
+void LoadFollowerGraphics() {  // 80d423
+  uint8 yv = FollowerGraphicsPack(follower_indicator);
   Decomp_spr(&g_ram[0x14600], yv);
   Decomp_spr(&g_ram[0x14000], 0x65);
   Do3To4Low16Bit(&g_ram[0x9000] + 0x2940, &g_ram[0x14000 + kTagalongWhich[follower_indicator]], 0x20);
+}
+
+// Original ending call $85:FBE5 selects episode zero's follower graphic
+// without retaining any change to the working follower or episode field.
+void ZeldaAstEndingFollowerGraphics(void) {
+  assert(ZeldaAstOriginalCampaign() && main_module_index == 0x17 && ast_tilesets.ready);
+  unsigned follower = ast_tilesets.ending_follower;
+  unsigned offset = ast_tilesets.follower_offset[follower];
+  AstDecompressTileset(&g_ram[0x14600], true, FollowerGraphicsPack(follower));
+  AstDecompressTileset(&g_ram[0x14000], true, 0x65);
+  Do3To4Low16Bit(&g_ram[0x9000 + 0x2940], &g_ram[0x14000 + offset], 0x20);
+  WORD(g_ram[0]) = 0x4000 + offset + 0x2f8;
+  g_ram[2] = 0x7f;
+  WORD(g_ram[3]) = 0x4000 + offset + 0x300;
+  g_ram[5] = 0x7f;
+  WORD(g_ram[0xe]) = 0;
+  AstTilesetStreamScratch(true, 0x65);
 }
 
 void WriteTo4BPPBuffer_at_7F4000(uint8 a) {  // 80d4db
@@ -1010,6 +1078,16 @@ void InitializeTilesets() {  // 80e19b
   LoadBackgroundGraphics(&g_zenv.vram[0x3400], aux_bg_subset_2, 2, &g_ram[0x6c00]);
   LoadBackgroundGraphics(&g_zenv.vram[0x3800], aux_bg_subset_3, 1, &g_ram[0x7200]);
   LoadBackgroundGraphics(&g_zenv.vram[0x3c00], mt[7], 0, &g_ram[0x14000]);
+  if (ZeldaAstOriginalCampaign()) {
+    // Original $8E:921B keeps the selected background packs in DP $06–$0D.
+    WORD(g_ram[0]) = 0x4600;
+    g_ram[2] = 0x7f;
+    g_ram[6] = mt[7]; g_ram[7] = aux_bg_subset_3;
+    g_ram[8] = aux_bg_subset_2; g_ram[9] = aux_bg_subset_1;
+    g_ram[10] = aux_bg_subset_0; g_ram[11] = mt[2];
+    g_ram[12] = mt[1]; g_ram[13] = mt[0];
+    g_ram[15] = 0;
+  }
 }
 
 void LoadDefaultGraphics() {  // 80e2d0
@@ -1117,6 +1195,7 @@ void Do3To4High(uint16 *vram_ptr, const uint8 *decomp_addr) {  // 80e5af
       *vram_ptr++ = d | (t[i] | d) << 8;
     }
   }
+  if (ZeldaAstOriginalCampaign()) WORD(g_ram[0xbd]) = decomp_addr[-1];
 }
 
 void Do3To4Low(uint16 *vram_ptr, const uint8 *decomp_addr) {  // 80e63c
@@ -1129,7 +1208,10 @@ void Do3To4Low(uint16 *vram_ptr, const uint8 *decomp_addr) {  // 80e63c
 }
 
 void LoadSpriteGraphics(uint16 *vram_ptr, int gfx_pack, uint8 *decomp_addr) {  // 80e583
-  if (ZeldaAstOriginalCampaign()) AstDecompressTileset(decomp_addr, true, gfx_pack);
+  if (ZeldaAstOriginalCampaign()) {
+    AstDecompressTileset(decomp_addr, true, gfx_pack);
+    AstTilesetStreamScratch(true, gfx_pack);
+  }
   else Decomp_spr(decomp_addr, gfx_pack);
   if (gfx_pack == 0x52 || gfx_pack == 0x53 || gfx_pack == 0x5a || gfx_pack == 0x5b ||
       gfx_pack == 0x5c || gfx_pack == 0x5e || gfx_pack == 0x5f)
@@ -1139,7 +1221,10 @@ void LoadSpriteGraphics(uint16 *vram_ptr, int gfx_pack, uint8 *decomp_addr) {  /
 }
 
 void LoadBackgroundGraphics(uint16 *vram_ptr, int gfx_pack, int slot, uint8 *decomp_addr) {  // 80e609
-  if (ZeldaAstOriginalCampaign()) AstDecompressTileset(decomp_addr, false, gfx_pack);
+  if (ZeldaAstOriginalCampaign()) {
+    AstDecompressTileset(decomp_addr, false, gfx_pack);
+    AstTilesetStreamScratch(false, gfx_pack);
+  }
   else Decomp_bg(decomp_addr, gfx_pack);
   if ((main_tile_theme_index >= 0x20) ? (slot == 7 || slot == 2 || slot == 3 || slot == 4) : (slot >= 4))
     Do3To4High(vram_ptr, decomp_addr);
@@ -1959,6 +2044,13 @@ static void AstPaletteAvatar(void) {
   if (link_item_gloves) main_palette_buffer[0xfd]=aux_palette_buffer[0xfd]=AstPaletteWord(0xe5ff + 2*(link_item_gloves-1));
   flag_update_cgram_in_nmi++;
 }
+void ZeldaAstReceiptArmorPalette(void) {
+  AstPaletteAvatar();
+  // Original $9B:E609 calls the shared palette writer, retaining its cursor.
+  WORD(g_ram[0]) = AstPaletteWord(0xe605 + 2*g_zenv.sram[0x1c]) + 2*AstPaletteByte(0xe410 + link_armor) + 30;
+  WORD(g_ram[2]) = 0x9b;
+}
+
 static void AstPaletteHud(void) {
   Palette_LoadMultiple(AstPaletteWords(0xcdd2 + AstPaletteByte(0xe451 + hud_palette),32),0,15,1);
 }
@@ -1978,8 +2070,9 @@ static void AstDungeonLoadPalettes() {
 
 // $82:C24F and $8C relocated palette loader, regular outdoor screens.
 void ZeldaAstOverworldBasePalettes(void) {
-  assert(ZeldaAstOriginalCampaign() && !player_is_indoors && overworld_screen_index < 64);
-  uint8 sc=overworld_screen_index;
+  assert(ZeldaAstOriginalCampaign() && !player_is_indoors &&
+         (overworld_screen_index < 64 || (main_module_index == 0x17 && overworld_screen_index >= 0x80 && overworld_screen_index < 0x88)));
+  uint8 sc=overworld_screen_index & 0x3f;
   overworld_palette_mode = sc == 7 ? 3 : sc == 3 || sc == 5 ? 2 : 0;
   overworld_palette_aux_or_main &= 0xff;
   AstPaletteSpriteMain(); AstPaletteSpriteEnvironment(); AstPaletteSpriteAux();
@@ -1999,6 +2092,29 @@ void ZeldaAstOverworldAuxPalettes(const int8 *bg, const int8 *spr) {
   Palette_LoadMultiple(AstPaletteWords(0xdfde + AstPaletteWord(0xe41d+2*overworld_palette_aux2_bp5to7_hi),21),0xb2,6,2);
   Palette_LoadSingle(AstPaletteWords(0xdd76 + AstPaletteByte(0xe3ce + overworld_palette_aux3_bp7_lo),7),0xe2,6);
   AstPaletteSpriteAux();
+}
+
+// At the end of original $8C:D54C the last sprite palette copy has
+// advanced its source pointer by seven words; the preceding multi-row
+// BG2 writer leaves the destination/count scratch intact.
+void ZeldaAstEndingHudPalette(void) {
+  assert(ZeldaAstOriginalCampaign() && main_module_index == 0x17);
+  hud_palette = 0;
+  AstPaletteHud();
+  WORD(g_ram[0]) = 0xcdd2 + AstPaletteByte(0xe451) + 64;
+  WORD(g_ram[2]) = 0x9b;
+  WORD(g_ram[4]) = 0x40;
+  WORD(g_ram[6]) = 15;
+  WORD(g_ram[8]) = 0xffff;
+}
+
+void ZeldaAstEndingAuxPaletteScratch(void) {
+  assert(ZeldaAstOriginalCampaign() && main_module_index == 0x17);
+  WORD(g_ram[0]) = 0xcc44 + AstPaletteWord(0xe3de + 2*palette_sp6l) + 14;
+  WORD(g_ram[2]) = 0x9b;
+  WORD(g_ram[4]) = 0x112;
+  WORD(g_ram[6]) = 6;
+  WORD(g_ram[8]) = 0xffff;
 }
 
 void Dungeon_LoadPalettes() {  // 82c630

@@ -1,6 +1,7 @@
 #define main ast_previous_probe_main
 #include "compare_probe.c"
 #undef main
+static uint8 AstCounter(void *unused) { (void)unused; return 0xff; }
 // Test-only mapping of the documented original broadcast save window.
 // Never maps other broadcast devices or claims full hardware emulation.
 static bool original_map;
@@ -50,15 +51,18 @@ int main(int argc, char **argv) {
   assert(argc==5 || (argc==6 && !strcmp(argv[5],"roundtrip")));
   bool roundtrip=argc==6;
 #else
-  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening"))));
-  bool extended=argc==6 && !strcmp(argv[5],"extended");
+  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening") || !strcmp(argv[5],"crossing") || !strcmp(argv[5],"ledge-crossing"))));
+  bool ledge_crossing=argc==6 && !strcmp(argv[5],"ledge-crossing");
+  bool crossing=argc==6 && (!strcmp(argv[5],"crossing") || ledge_crossing);
+  bool extended=argc==6 && (!strcmp(argv[5],"extended") || crossing);
   bool direct_opening=argc==6 && !strcmp(argv[5],"direct-opening");
 #endif
   size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
   unsigned week=atoi(argv[3]); assert(os==0x100000 && week>=1 && week<=4);
   assert(ZeldaInstallAssetPack(assets,as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
   assert(Sprite_ConfigureAst(orig,os,week,false));
-  assert(ZeldaConfigureAstCampaign(orig,os,week)); assert(ZeldaAstOriginalCampaign());
+  assert(ZeldaConfigureAstCampaign(orig,os,week));
+  Sprite_SetAstCounterSource(AstCounter, NULL); assert(ZeldaAstOriginalCampaign());
   size_t fs; supplement=ReadWholeFile(argv[4],&fs); assert(ZeldaConfigureAstDungeonFloors(supplement,fs));
   static const unsigned starts[]={0xcee6,0xdd8a,0xe0a0,0xe721}, ends[]={0xd1ba,0xe05e,0xe374,0xe9f5};
   unsigned start=starts[week-1], end=ends[week-1];
@@ -452,9 +456,12 @@ int main(int argc, char **argv) {
         OverworldHandleTransitions();
         if(!CheckOpening(sn,minsp,week,id,"edge",ss))return 1;
         assert(submodule_index==1&&overworld_screen_index==0x16);
-        for(unsigned n=0;n<(extended?23:18);n++) {
+        for(unsigned n=0;n<(ledge_crossing?175:crossing?122:extended?23:18);n++) {
       c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
-      sn->portAutoRead[0]=0; unsigned fs=0;
+      uint16 input=crossing && n>=50 ? (n<82?0x0080:n<102?0x0010:0x0040):0;
+      uint16 reversed=0;for(int bit=0;bit<12;bit++)if(input&(1<<bit))reversed|=1<<(15-bit);
+      uint16 prevx=link_x_coord,prevy=link_y_coord;
+      sn->portAutoRead[0]=reversed; unsigned fs=0;
       while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
         assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
       }
@@ -463,9 +470,13 @@ int main(int argc, char **argv) {
       while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
         assert(++fs<5000000);cpu_runOpcode(c);for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
       }
-      ZeldaRunFrameInternal(0,1);
+      ZeldaRunFrameInternal(input,1);
           if(!CheckOpening(sn,minsp,week,id,"transition",fs))return 1;
-          assert(ZeldaGetMainModule()==9 && submodule_index==(n<5?n+2:6));
+          if (crossing && n>=50) fprintf(stderr,"OW_CROSS_MOVE,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n-50,input,prevx,prevy,link_x_coord,link_y_coord);
+          assert(ZeldaGetMainModule()==9 && submodule_index==(n<5?n+2:n<32?6:n<41?7:n<49?8:0));
+          if (crossing) assert(overworld_screen_index==0x16);
+          if (ledge_crossing && n>=122) fprintf(stderr,"OW_LEDGE,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n,link_player_handler_state,link_auxiliary_state,link_x_coord,link_y_coord,link_z_coord);
+          if (ledge_crossing && n==174) assert(link_player_handler_state==0 && !link_auxiliary_state);
         }
       }
 #endif

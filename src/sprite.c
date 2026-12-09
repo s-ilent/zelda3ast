@@ -1905,6 +1905,9 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   // The off-screen path still publishes Y using the incoming DP $04 word.
   R2 = y - ((ZeldaAstOriginalCampaign() && (uint16)(x + 0x40) >= 0x170) ? WORD(g_ram[4]) : sprite_z[k]);
   ret->flags = sprite_oam_flags[k] ^ sprite_obj_prio[k];
+  // $86:D5A2 publishes flags as the high byte of the coordinate scratch.
+  // A following off-screen sprite reads this word before loading its Z.
+  if (ZeldaAstOriginalCampaign()) WORD(g_ram[4]) = (uint16)ret->flags << 8;
   ret->r4 = 0;
   int xt = (enhanced_features0 & kFeatures0_ExtendScreen64) ? 0x40 : 0;
 
@@ -2233,12 +2236,16 @@ bool Sprite_AstDrawWitch(int k) {
   if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || (unsigned)k >= 16 || sprite_graphics[k] >= 8)
     return false;
   PrepOamCoordsRet info;
-  if (Sprite_PrepOamCoordOrDoubleRet(k, &info)) return true;
+  bool clipped = Sprite_PrepOamCoordOrDoubleRet(k, &info);
+  WORD(g_ram[4]) = info.flags << 8;
+  if (clipped) return true;
   Oam_AllocateDeferToPlayer(k);
   unsigned orientation = sprite_D[k] == 0;
   const uint8 *stir = ast_sprites.witch_stir + 64 * orientation + 8 * sprite_graphics[k];
   const uint8 *body = ast_sprites.witch_body + 12 * orientation;
   const uint8 *face = ast_sprites.witch_face + 8 * orientation + (sprite_graphics[k] < 4 ? 4 : 0);
+  if (oam_cur_ptr < 0x800 || oam_cur_ptr > 0x9e8 || (oam_cur_ptr & 3) ||
+      oam_ext_cur_ptr < 0xa20 || oam_ext_cur_ptr > 0xa9a) return false;
   OamEnt *oam = GetOamCurPtr();
   uint8 *ext = g_ram + oam_ext_cur_ptr;
   for (unsigned i = 0; i < 6; i++) {
@@ -2249,6 +2256,7 @@ bool Sprite_AstDrawWitch(int k) {
     oam[i].flags = i >= 2 && i < 5 ? p[3] ^ info.flags : p[3] | info.flags;
     ext[i] = i < 2 ? 0 : 2;
   }
+  WORD(g_ram[4]) = Sprite_GetX(k) + (int8)(oam[5].x - (uint8)info.x);
   Sprite_CorrectOamEntries(k, 5, 0xff);
   return true;
 }
@@ -3152,20 +3160,41 @@ bool CheckIfHitBoxesOverlap(SpriteHitBox *hb) {  // 86f836
   return CheckHitBoxAxes(hb);
 }
 
+// The original rectangular contact routines share direct-page box scratch.
+// These paths call the unconditional $86:E940 box setup.
+static void AstPublishPlayerBox(const SpriteHitBox *hb) {
+  g_ram[0]=hb->r0_xlo; g_ram[8]=hb->r8_xhi;
+  g_ram[1]=hb->r1_ylo; g_ram[9]=hb->r9_yhi;
+  g_ram[2]=hb->r2; g_ram[3]=hb->r3;
+}
+static void AstCurrentPlayerBox(SpriteHitBox *hb) {
+  unsigned x=link_x_coord+4;
+  uint16 y=link_y_coord+8+(x>>16);
+  hb->r0_xlo=x; hb->r8_xhi=x>>8;
+  hb->r1_ylo=y; hb->r9_yhi=y>>8;
+  hb->r2=hb->r3=8;
+  AstPublishPlayerBox(hb);
+}
+
 // Current-position contact at $86:E2E7/$E3C5, for a non-damaging
 // rectangular actor. Do not enter the unrelated damaging contact path.
-static bool AstEndingSwordContact(int k, bool *contact) {
+static bool AstCurrentActorContact(int k, bool solicitation, bool *contact) {
   if (link_is_on_lower_level != sprite_floor[k]) { *contact=false; return true; }
   unsigned shape=sprite_flags4[k]&31;
   if (!shape || !sign8(sprite_flags2[k]) || sign8(sprite_z[k])) return false;
-  unsigned i=2*(shape-1);
+  unsigned i=2*(shape-1)+(solicitation?62:0);
   uint16 x=Sprite_GetX(k)+(uint16)(ast_sprites.barrier_x[i]|ast_sprites.barrier_x[i+1]<<8);
   uint16 y=Sprite_GetY(k)+(uint16)(ast_sprites.barrier_y[i]|ast_sprites.barrier_y[i+1]<<8)-sprite_z[k];
+  WORD(g_ram[4]) = (uint8)x | (uint16)(uint8)y << 8;
   SpriteHitBox hb={.r4_spr_xlo=x,.r10_spr_xhi=x>>8,.r5_spr_ylo=y,.r11_spr_yhi=y>>8,
     .r6_spr_xsize=ast_sprites.barrier_size[i],.r7_spr_ysize=ast_sprites.barrier_size[i+1]};
-  Link_SetupHitBox(&hb);
+  AstCurrentPlayerBox(&hb);
   *contact=CheckHitBoxAxes(&hb);
   return true;
+}
+
+static bool AstEndingSwordContact(int k, bool *contact) {
+  return AstCurrentActorContact(k,false,contact);
 }
 
 // Original $86:E2FF/$E37D, the non-damaging rectangular contact path.
@@ -3181,19 +3210,101 @@ bool Sprite_AstBarrierContact(int k, bool *contact) {
   unsigned i = 2 * (index - 1);
   uint16 x = Sprite_GetX(k) + (uint16)(ast_sprites.barrier_x[i] | ast_sprites.barrier_x[i+1] << 8);
   uint16 y = Sprite_GetY(k) + (uint16)(ast_sprites.barrier_y[i] | ast_sprites.barrier_y[i+1] << 8) - sprite_z[k];
+  WORD(g_ram[4]) = (uint8)x | (uint16)(uint8)y << 8;
   uint16 px = link_x_coord_prev + 4, py = link_y_coord_prev + 8;
   SpriteHitBox hb = { .r0_xlo = px, .r8_xhi = px >> 8, .r1_ylo = py, .r9_yhi = py >> 8,
     .r2 = 8, .r3 = 8, .r4_spr_xlo = x, .r10_spr_xhi = x >> 8,
     .r5_spr_ylo = y, .r11_spr_yhi = y >> 8, .r6_spr_xsize = ast_sprites.barrier_size[i],
     .r7_spr_ysize = ast_sprites.barrier_size[i+1] };
+  AstPublishPlayerBox(&hb);
   bool previous = CheckHitBoxAxes(&hb);
-  Link_SetupHitBox(&hb);
+  AstCurrentPlayerBox(&hb);
   if (previous) {
-    hb.r9_yhi = 0x80;
+    g_ram[9] = hb.r9_yhi = 0x80;
     if (!countdown_for_blink) countdown_for_blink = 0x3a;
   }
   *contact = CheckHitBoxAxes(&hb);
   return true;
+}
+
+// Original $9D:EEF9 rollback and $87:91FB dash cancellation. The
+// low-byte dash state and original hookshot type are shared by both callers.
+static bool AstWitchRollback(void) {
+  bool carry = false;
+  for (int i = 4; i >= 0; i--) {
+    carry = ancilla_type[i] >= 0x1f;
+    if (ancilla_type[i] == 0x1f && related_to_hookshot) {
+      related_to_hookshot = 0;
+      break;
+    }
+  }
+  link_x_coord_safe_return_hi = link_x_coord >> 8;
+  link_y_coord_safe_return_hi = link_y_coord >> 8;
+  link_x_coord = link_x_coord_prev;
+  link_y_coord = link_y_coord_prev;
+  if (player_is_indoors) {
+    // Original camera helper finishes with the page subtraction carry
+    // when the player remains within the current page.
+    carry = (link_x_coord >> 8) >= link_x_coord_safe_return_hi;
+    HandleIndoorCameraAndDoors();
+  }
+  link_speed_setting = 0;
+  if (link_is_running) {
+    for (int i = 4; i >= 0; i--) carry = ancilla_type[i] >= 0x1e;
+    uint8 high = g_ram[0x32c];
+    Link_CancelDash(); g_ram[0x32c] = high;
+  }
+  return carry;
+}
+
+// Original current-position, non-damaging rectangular solicitation.
+static bool AstWitchSolicit(int k, uint16 msg) {
+  dialogue_message_index = msg;
+  bool contact;
+  if (!AstCurrentActorContact(k, true, &contact)) return false;
+  if (!contact || Sprite_CheckIfLinkIsBusy() || !(filtered_joypad_L & 0x80) ||
+      sprite_delay_aux4[k] || link_auxiliary_state == 2) return true;
+  uint8 direction = Sprite_DirectionToFaceLink(k, NULL);
+  if (link_direction_facing != ast_sprites.witch_facing[direction]) return true;
+  byte_7E0223 = 0;
+  messaging_module = 0;
+  submodule_index = 2;
+  saved_module_for_menu = main_module_index;
+  ZeldaSetMainModule(14);
+  AstWitchRollback();
+  link_auxiliary_state = 0;
+  link_incapacitated_timer = 0;
+  if (link_player_handler_state == kPlayerState_RecoilWall) link_player_handler_state = kPlayerState_Ground;
+  sprite_delay_aux4[k] = 64;
+  return true;
+}
+
+// Original shared idle body ($9F:A5D6 in week 1), after drawing.
+bool Sprite_AstWitchIdle(int k) {
+  if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || sprite_type[k]!=0x36) return false;
+  if (!frame_counter && !Sprite_AstHasCounterSource()) return false;
+  bool contact;
+  if (!Sprite_AstBarrierContact(k, &contact)) return false;
+  bool carry = contact ? AstWitchRollback() : false;
+  if (!frame_counter) sprite_A[k] = (Sprite_AstRandom(&carry) & 1) + 2;
+  uint8 shift = sprite_A[k], g = frame_counter;
+  do { g >>= 1; } while (!sign8(--shift));
+  sprite_graphics[k] = g & 7;
+  g_ram[0] = shift;
+  if (Sprite_CheckIfLinkIsBusy()) return true;
+  // Potion/ingredient transactions are a different original dispatch.
+  if (sprite_delay_main[k] || g_ram[0xf347]==1) return false;
+  for (unsigned i=0;i<4;i++) if (g_ram[0xf35c+i]==9) return false;
+  if (main_module_index==0x17) return true;
+  unsigned j=0;
+  g_ram[0]=0;
+  if (g_ram[0x1e10]) {
+    unsigned ep=g_ram[0x2b2]>>1;
+    if (ep>=4) return false;
+    g_ram[0]=g_ram[0xf2ef] & ast_sprites.witch_episode_mask[ep];
+    if (!g_ram[0]) j=2;
+  }
+  return AstWitchSolicit(k, ast_sprites.witch_message[j]);
 }
 
 void Oam_AllocateDeferToPlayer(int k) {  // 86f86c
@@ -4356,6 +4467,144 @@ void Sprite_AstRunEventActor(int k) {
   sprite_graphics[k] = ast_sprites.event_actor_active_gfx;
   sprite_delay_main[k] = ast_sprites.event_actor_active_delay;
   AstEventActorBounds(k);
+}
+
+// Alternate four-piece scripted animation, followed by the original shadow.
+static void AstWeatherNpcDrawAlternate(int k) {
+  unsigned g = sprite_graphics[k];
+  if (g >= 26) Die("AST invalid weather NPC alternate graphics index");
+  const uint8 *p = ast_sprites.weather_npc_alternate + g*32;
+  DrawMultipleData tiles[4];
+  for (unsigned i=0;i<4;i++,p+=8) {
+    tiles[i].x=(int8)AstRead16(p);
+    tiles[i].y=(int8)AstRead16(p+2);
+    tiles[i].char_flags=AstRead16(p+4);
+    tiles[i].ext=p[7];
+  }
+  PrepOamCoordsRet info;
+  Sprite_DrawMultiplePlayerDeferred(k,tiles,4,&info);
+  WORD(g_ram[4])=info.flags<<8;
+  SpriteDraw_Shadow(k,&info);
+}
+
+// Original weather route's two-tile door change. The fixed location is
+// an operand of the original mechanic, not a production eligibility check.
+static void AstWeatherNpcOpenDoor(int k) {
+  sprite_A[k] += 2;
+  unsigned pos=ast_sprites.weather_door_pos;
+  unsigned tile=dung_bg2[pos>>1];
+  if (tile>=4096) Die("AST invalid weather door Map16 index");
+  if ((GetMap16toMap8Table()[tile*4+1]&ast_sprites.weather_door_mask)!=ast_sprites.weather_door_match) return;
+  Overworld_DrawMap16_Persist(pos,ast_sprites.weather_door_tiles[0]);
+  Overworld_DrawMap16_Persist(pos+2,ast_sprites.weather_door_tiles[1]);
+  nmi_load_bg_from_vram=1;
+  SpriteSfx_QueueSfx3WithPan(k,0x15);
+}
+
+static void AstWeatherNpcWalk(int k, unsigned side, unsigned index) {
+  if (index >= (side?6:8) || ast_sprites.weather_route_walk[side][index][0]==0xff || sprite_D[k]>=4)
+    Die("AST invalid weather NPC walking phase");
+  sprite_graphics[k]=ast_sprites.weather_route_walk[side][index][(frame_counter>>3)&1];
+  if (!side && sprite_delay_aux1[k]) {
+    if (sprite_delay_aux1[k]==1) AstWeatherNpcOpenDoor(k);
+    return;
+  }
+  if (!side) g_ram[4]=sprite_ai_state[k]==2?2:4;
+  unsigned dir=sprite_D[k];
+  if (dir&2) Sprite_MoveY(k); else Sprite_MoveX(k);
+  uint8 pos=dir&2?sprite_y_lo[k]:sprite_x_lo[k];
+  bool negative=(uint8)(pos-ast_sprites.weather_route_target[side][index])>=0x80;
+  if (negative != !!(dir&1)) return;
+  if (!side && index==(sprite_ai_state[k]==2?2:4)) {
+    sprite_delay_aux1[k]=4;
+    return;
+  }
+  if (sprite_A[k]==(side?(sprite_ai_state[k]==2?5:10):(sprite_ai_state[k]==2?7:16))) {
+    sprite_ai_state[k]++;
+  } else {
+    sprite_A[k]++;
+    sprite_B[k]=0;
+  }
+}
+
+static void AstWeatherNpcRoute(int k) {
+  unsigned side=player_is_indoors!=0, a=sprite_A[k];
+  if ((a&1)==side) {
+    if (sprite_delay_main[k]) return;
+    unsigned index=a>>1;
+    unsigned frame=(uint8)(sprite_B[k]+1);
+    if (index >= (side?5:9) || frame>=ast_sprites.weather_route_anim_len[side][index])
+      Die("AST invalid weather NPC animation phase");
+    sprite_B[k]=frame;
+    uint8 next=ast_sprites.weather_route_anim[side][index][frame];
+    if (next!=0xff) {
+      sprite_graphics[k]=next;
+      if ((!side && sprite_ai_state[k]==2 && frame==1 && a==0) ||
+          (side && sprite_ai_state[k]==6 && frame==1 && a==7))
+        SpriteSfx_QueueSfx2WithPan(k,0x1d);
+      else if ((!side && sprite_ai_state[k]!=2 && frame==5 && a==16) ||
+               (side && sprite_ai_state[k]!=6 && frame==5 && a==5))
+        SpriteSfx_QueueSfx2WithPan(k,0x0b);
+      sprite_delay_main[k]=ast_sprites.weather_route_delay[side][index]+1;
+      return;
+    }
+    unsigned dir=ast_sprites.weather_route_dir[side][index];
+    sprite_D[k]=dir;
+    if (dir&2) sprite_y_vel[k]=ast_sprites.weather_route_vel[dir];
+    else sprite_x_vel[k]=ast_sprites.weather_route_vel[dir];
+    if (a==(side?(sprite_ai_state[k]==2?5:10):(sprite_ai_state[k]==2?7:16)))
+      sprite_ai_state[k]++;
+    else {sprite_A[k]++;sprite_B[k]=0;}
+    return;
+  }
+  AstWeatherNpcWalk(k,side,a>>1);
+}
+
+void Sprite_AstRunWeatherNpc(int k) {
+  if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign() || sprite_type[k]!=0x36)
+    Die("AST weather NPC configuration unavailable");
+  unsigned ai=sprite_ai_state[k];
+  if (((ai==0 && g_ram[0x4db]==2) || (ai==4 && g_ram[0x4db]==1)) && main_module_index!=0x0a)
+    ai=++sprite_ai_state[k];
+  if (ai>=8) Die("AST invalid weather NPC AI state");
+  bool draw=player_is_indoors ? (ai==4 || ai==5) : (ai==0 || ai==1);
+  bool no_draw=player_is_indoors ? ai==0 : ai==4;
+  if (draw) { if (!Sprite_AstDrawWitch(k)) Die("AST invalid weather NPC graphics index"); }
+  else if (!no_draw) AstWeatherNpcDrawAlternate(k);
+  if (main_module_index==0x17) Die("AST weather NPC ending behavior not ported");
+  if (Sprite_ReturnIfInactive(k)) return;
+  if (no_draw) {
+    unsigned i=player_is_indoors!=0;
+    Sprite_SetX(k,ast_sprites.weather_npc_hidden_x[i]);
+    Sprite_SetY(k,ast_sprites.weather_npc_hidden_y[i]);
+    return;
+  }
+  if (ai==1 || ai==5) {
+    flag_is_link_immobilized=1;
+    if (ai==1) {
+      sprite_x_vel[k]=player_is_indoors ? 0x10 : 0xf0;
+      sprite_y_vel[k]=player_is_indoors ? 0xf0 : 0x10;
+      sprite_delay_main[k]=player_is_indoors ? 9 : 5;
+      sprite_A[k]=0;
+      if (player_is_indoors) sprite_D[k]=3;
+    } else {
+      sprite_x_vel[k]=sprite_y_vel[k]=0x10;
+      sprite_delay_main[k]=0;
+      sprite_A[k]=player_is_indoors ? 7 : 9;
+      if (!player_is_indoors) sprite_D[k]=2;
+    }
+    sprite_B[k]=sprite_graphics[k]=0;
+    sprite_ai_state[k]++;
+    return;
+  }
+  if (ai==3 || ai==7) {
+    flag_is_link_immobilized=0;
+    sprite_A[k]=sprite_B[k]=sprite_graphics[k]=0;
+    sprite_ai_state[k]=(ai+1)&7;
+    return;
+  }
+  if (ai==2 || ai==6) {AstWeatherNpcRoute(k);return;}
+  if (!Sprite_AstWitchIdle(k)) Die("AST unsupported weather NPC interaction");
 }
 
 // One sample represents the low byte read after latching the H counter.

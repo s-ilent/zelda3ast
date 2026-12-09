@@ -1070,6 +1070,9 @@ void LinkState_HoppingDiagonallyUpOW() {  // 878dc6
   Player_ChangeZ(2);
   Link_MovePosition();
   if (sign8(link_z_coord)) {
+    // Original $87:8F32 has distinct water/bunny landing effects.
+    if (ZeldaAstOriginalCampaign() && (link_is_in_deep_water || link_is_bunny_mirror))
+      Die("AST diagonal hop water/bunny landing not ported");
     Link_SplashUponLanding();
     if (link_player_handler_state != kPlayerState_Swimming && !link_is_in_deep_water)
       Ancilla_Sfx2_Near(33);
@@ -1960,7 +1963,8 @@ void Link_ReceiveItem(uint8 item, int chest_position) {  // 8799ad
 }
 
 // Original $87:99E8 (W3/4 -5), including the full $89:8613 call.
-// No emulated fallback, and no live dispatch until receipt animation is ready.
+// Shared by the original chest caller and nested receipt; other callers
+// remain guarded until their own acquisition operations are implemented.
 void ZeldaAstReceiveItem(uint8 item, uint16 chest_position) {
   if (!ZeldaAstOriginalCampaign() || item >= kAstReceiptItems || item_receipt_method > 3)
     Die("Invalid original AST receive-item context");
@@ -2305,7 +2309,7 @@ attempt_action:
 }
 
 void Link_APress_PerformBasic(uint8 action_x2) {  // 879c5f
-  if (ZeldaAstOriginalCampaign() && player_is_indoors && action_x2 != 2)
+  if (ZeldaAstOriginalCampaign() && player_is_indoors && action_x2 != 2 && action_x2 != 10)
     Die("Unsupported original AST A-button action");
   switch (action_x2 >> 1) {
   case 0: Link_PerformDesertPrayer(); break;
@@ -4089,7 +4093,7 @@ void ZeldaAstOpenChest(void) {
 }
 
 void Link_PerformOpenChest() {  // 87b574
-  if (ZeldaAstOriginalCampaign()) Die("Original AST chest dispatch requires receipt lifecycle integration");
+  if (ZeldaAstOriginalCampaign()) { ZeldaAstOpenChest(); return; }
   static const uint8 kReceiveItemAlternates[] = { 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 68, 255, 255, 255, 255, 255, 53, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 70, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
   if (!Link_CanOpenChest()) return;
   int chest_position;
@@ -6575,7 +6579,7 @@ void Link_Initialize() {  // 87f13c
   }
 }
 
-void Link_ResetProperties_A() {  // 87f1a3
+static void Link_ResetPropertiesAPrefix(void) {
   link_direction_last = 0;
   link_direction = 0;
   link_flag_moving = 0;
@@ -6598,10 +6602,14 @@ void Link_ResetProperties_A() {  // 87f1a3
   BYTE(tiledetect_tile_type) = 0;
   item_receipt_method = 0;
   link_triggered_by_whirlpool_sprite = 0;
+}
+
+void Link_ResetProperties_A() {  // 87f1a3
+  Link_ResetPropertiesAPrefix();
   Link_ResetProperties_B();
 }
 
-void Link_ResetProperties_B() {  // 87f1e6
+static void Link_ResetPropertiesBPrefix(void) {
   player_on_somaria_platform = 0;
   link_spin_attack_step_counter = 0;
   fallhole_var1 = 0;
@@ -6609,6 +6617,10 @@ void Link_ResetProperties_B() {  // 87f1e6
   bitmask_of_dragstate = 0;
   link_this_controls_sprite_oam = 0;
   player_near_pit_state = 0;
+}
+
+void Link_ResetProperties_B() {  // 87f1e6
+  Link_ResetPropertiesBPrefix();
   Link_ResetProperties_C();
 }
 
@@ -6665,6 +6677,14 @@ void Link_ResetProperties_C() {  // 87f1fa
 
 void Link_AstResetEndingProperties(void) {
   assert(ZeldaAstOriginalCampaign());
+  Link_ResetPropertiesCore(true);
+}
+
+// Original $87:F1D6, full player reset used by the ending scene loader.
+void Link_AstResetSceneProperties(void) {
+  assert(ZeldaAstOriginalCampaign());
+  Link_ResetPropertiesAPrefix();
+  Link_ResetPropertiesBPrefix();
   Link_ResetPropertiesCore(true);
 }
 

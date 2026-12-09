@@ -862,6 +862,16 @@ void ZeldaAstBuildIntroTiles(void) {
     memset(g_ram + 0xbfc0, 0, 50);
     memcpy(g_ram + 0xbfc0, record, 44);
   }
+  if (ZeldaAstOriginalCampaign()) {
+    // $8E:A1A2 leaves its final two source pointers, while the sparse
+    // mask expansion and plane-unpacking loop consume the mask/count.
+    WORD(g_ram[0]) = 0;
+    WORD(g_ram[2]) = 0x7f;
+    WORD(g_ram[3]) = 0x20;
+    WORD(g_ram[5]) = 0x7f;
+    memset(g_ram + 9, 0, 5);
+    WORD(g_ram[0xe]) = 0xff;
+  }
 }
 
 static void AstCampaignPreFrame(void) {
