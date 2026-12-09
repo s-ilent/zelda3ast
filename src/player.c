@@ -668,6 +668,9 @@ void HandleSomariaAndGraves() {  // 878689
       return;
     }
   } while (--i >= 0);
+  if (ZeldaAstOriginalCampaign() && !flag_is_link_immobilized &&
+      WORD(g_ram[0x2b6]) && !(WORD(g_ram[0x2b6]) & 3))
+    Ancilla_AstTimedPotionSpark();
 }
 
 void LinkState_Recoil() {  // 8786b5
@@ -2696,12 +2699,11 @@ static void LinkItem_AstBottle(void) {
   case 4: if (full_magic) goto fail; submodule = 8; break;
   case 5: if (full_health && full_magic) goto fail; submodule = 9; break;
   case 9:
-    // Original content 9 grants a timed power ($02B6) and emits
-    // original ancilla $44. Ordinary refusal is supported; activation
-    // must wait for the power's complete auxiliary-object lifecycle.
+    // Original content 9 also replenishes the temporary sword-charge power.
     if (full_health && full_magic && WORD(g_ram[0x2b6])) goto fail;
-    Die("Unsupported original AST timed potion effect");
-    return;
+    WORD(g_ram[0x2b6]) = 36000;
+    submodule = 9;
+    break;
   case 6: case 7: case 8:
     Die("Unsupported original AST bottled creature release");
     return;
