@@ -51,8 +51,10 @@ int main(int argc, char **argv) {
   assert(argc==5 || (argc==6 && !strcmp(argv[5],"roundtrip")));
   bool roundtrip=argc==6;
 #else
-  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening") || !strcmp(argv[5],"crossing") || !strcmp(argv[5],"ledge-crossing"))));
-  bool ledge_crossing=argc==6 && !strcmp(argv[5],"ledge-crossing");
+  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening") || !strcmp(argv[5],"crossing") || !strcmp(argv[5],"ledge-crossing") || !strcmp(argv[5],"exploration") || !strcmp(argv[5],"extended-exploration"))));
+  bool extended_exploration=argc==6 && !strcmp(argv[5],"extended-exploration");
+  bool exploration=argc==6 && (!strcmp(argv[5],"exploration") || extended_exploration);
+  bool ledge_crossing=argc==6 && (!strcmp(argv[5],"ledge-crossing") || exploration);
   bool crossing=argc==6 && (!strcmp(argv[5],"crossing") || ledge_crossing);
   bool extended=argc==6 && (!strcmp(argv[5],"extended") || crossing);
   bool direct_opening=argc==6 && !strcmp(argv[5],"direct-opening");
@@ -456,9 +458,9 @@ int main(int argc, char **argv) {
         OverworldHandleTransitions();
         if(!CheckOpening(sn,minsp,week,id,"edge",ss))return 1;
         assert(submodule_index==1&&overworld_screen_index==0x16);
-        for(unsigned n=0;n<(ledge_crossing?175:crossing?122:extended?23:18);n++) {
+        for(unsigned n=0;n<(extended_exploration?2200:exploration?1100:ledge_crossing?175:crossing?122:extended?23:18);n++) {
       c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
-      uint16 input=crossing && n>=50 ? (n<82?0x0080:n<102?0x0010:0x0040):0;
+      uint16 input=crossing && n>=50 ? (n<82?0x0080:n<102?0x0010:(!exploration || n<175)?0x0040:n<275?0x0020:n<375?0x0080:n<450?0x0010:n<500?0x0040:n<750?0x0020:(!extended_exploration || n<1100)?0x0040:n<1400?0x0020:n<1700?0x0040:n<2000?0x0080:0x0010):0;
       uint16 reversed=0;for(int bit=0;bit<12;bit++)if(input&(1<<bit))reversed|=1<<(15-bit);
       uint16 prevx=link_x_coord,prevy=link_y_coord;
       sn->portAutoRead[0]=reversed; unsigned fs=0;
@@ -473,9 +475,10 @@ int main(int argc, char **argv) {
       ZeldaRunFrameInternal(input,1);
           if(!CheckOpening(sn,minsp,week,id,"transition",fs))return 1;
           if (crossing && n>=50) fprintf(stderr,"OW_CROSS_MOVE,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n-50,input,prevx,prevy,link_x_coord,link_y_coord);
-          assert(ZeldaGetMainModule()==9 && submodule_index==(n<5?n+2:n<32?6:n<41?7:n<49?8:0));
-          if (crossing) assert(overworld_screen_index==0x16);
-          if (ledge_crossing && n>=122) fprintf(stderr,"OW_LEDGE,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n,link_player_handler_state,link_auxiliary_state,link_x_coord,link_y_coord,link_z_coord);
+          if (!exploration || n<175) assert(ZeldaGetMainModule()==9 && submodule_index==(n<5?n+2:n<32?6:n<41?7:n<49?8:0));
+          if (crossing && (!exploration || n<175)) assert(overworld_screen_index==0x16);
+          if (exploration && n>=175) fprintf(stderr,"OW_EXPLORE,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n,input,overworld_screen_index,ZeldaGetMainModule(),submodule_index,link_player_handler_state,link_x_coord,link_y_coord);
+          if (ledge_crossing && n>=122 && n<175) fprintf(stderr,"OW_LEDGE,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n,link_player_handler_state,link_auxiliary_state,link_x_coord,link_y_coord,link_z_coord);
           if (ledge_crossing && n==174) assert(link_player_handler_state==0 && !link_auxiliary_state);
         }
       }

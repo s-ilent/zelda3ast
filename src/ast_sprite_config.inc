@@ -7,6 +7,8 @@ static struct {
   void *counter_context;
   uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
   uint8 buzzblob_walk[3][8], recoil_masks[32];
+  uint8 crab_walk[2][4], crab_chars[4], crab_flags[4];
+  int16 crab_x[4];
   uint8 secret[5][23];
   uint8 event_actor_home[4], event_actor_mask[4], event_actor_location[32], event_actor_indoors[32];
   uint8 event_actor_prep_gfx, event_actor_active_gfx, event_actor_active_delay;
@@ -339,6 +341,22 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
         return false;
       memcpy(ast_sprites.buzzblob_walk[i], rom + AstRomOffset(0x860000 | addr), 8);
     }
+    // Original $85:9519 crab active and $85:9574 drawing routines.
+    const uint8 *crab = rom + AstRomOffset(0x859519);
+    if (memcmp(crab, "\x20\x74\x95\x20\xd6\xdd\x20\xf9\xdd", 9) ||
+        memcmp(crab+0x19, "\x22\xd7\xb9\x8d\x29\x3f\x69\x20", 8)) return false;
+    for (unsigned i=0;i<2;i++) {
+      const uint8 *p=rom+AstRomOffset(0x859545)+6*i;
+      unsigned addr=AstRead16(p+1);
+      if (p[0]!=0xb9 || p[3]!=0x9d || AstRead16(p+4)!=(i?0x0d40:0x0d50) || addr<0x8000 || addr>0xfffc) return false;
+      memcpy(ast_sprites.crab_walk[i],rom+AstRomOffset(0x850000|addr),4);
+    }
+    const uint8 *cx=rom+AstRomOffset(0x85958d), *cc=rom+AstRomOffset(0x8595ac), *cf=rom+AstRomOffset(0x8595b2);
+    unsigned xa=AstRead16(cx+1), ca=AstRead16(cc+1), fa=AstRead16(cf+1);
+    if (cx[0]!=0x7d || cc[0]!=0xbd || cf[0]!=0xbd || xa<0x8000 || xa>0xfff8 || ca<0x8000 || ca>0xfffc || fa<0x8000 || fa>0xfffc) return false;
+    for (unsigned i=0;i<4;i++) ast_sprites.crab_x[i]=AstRead16(rom+AstRomOffset(0x850000|xa)+2*i);
+    memcpy(ast_sprites.crab_chars,rom+AstRomOffset(0x850000|ca),4);
+    memcpy(ast_sprites.crab_flags,rom+AstRomOffset(0x850000|fa),4);
     // The original recoil routine indexes the mask with the whole positive
     // timer byte >> 2; include its actual adjacent ROM bytes as well.
     const uint8 *recoil = rom + AstRomOffset(0x86f1e7);
