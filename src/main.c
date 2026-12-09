@@ -48,6 +48,7 @@ static bool LoadRom(const char *filename);
 static void LoadLinkGraphics();
 static void RenderNumber(uint8 *dst, size_t pitch, int n, bool big);
 static void HandleInput(int keyCode, int modCode, bool pressed);
+static void AstRebuildDigitalInputs(void);
 static void HandleCommand(uint32 j, bool pressed);
 static int RemapSdlButton(int button);
 static void HandleGamepadInput(int button, bool pressed);
@@ -81,6 +82,9 @@ static int g_sdl_audio_mixer_volume = SDL_MIX_MAXVOLUME;
 static struct RendererFuncs g_renderer_funcs;
 static uint32 g_gamepad_modifiers;
 static uint16 g_gamepad_last_cmd[kGamepadBtn_Count];
+// Same keycode domain as FindCmdForSdlKey, without modifier bits. Keep the
+// press-time binding until release, including when the modifiers change.
+static uint16 g_ast_keyboard_cmds[1024];
 
 void NORETURN Die(const char *error) {
 #if defined(NDEBUG) && defined(_WIN32)
@@ -510,8 +514,15 @@ int main(int argc, char** argv) {
           }
         }
         break;
+      case SDL_WINDOWEVENT:
+        if (g_ast_preview && event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
+          memset(g_ast_keyboard_cmds, 0, sizeof(g_ast_keyboard_cmds));
+          AstRebuildDigitalInputs();
+        }
+        break;
       case SDL_KEYDOWN:
-        HandleInput(event.key.keysym.sym, event.key.keysym.mod, true);
+        if (!g_ast_preview || !event.key.repeat)
+          HandleInput(event.key.keysym.sym, event.key.keysym.mod, true);
         break;
       case SDL_KEYUP:
         HandleInput(event.key.keysym.sym, event.key.keysym.mod, false);
@@ -539,9 +550,15 @@ int main(int argc, char** argv) {
 
     // Clear gamepad inputs when joypad directional inputs to avoid wonkiness
     int inputs = g_input1_state;
-    if (g_input1_state & 0xf0)
-      g_gamepad_buttons = 0;
-    inputs |= g_gamepad_buttons;
+    if (g_ast_preview) {
+      // Digital directions take precedence only while held. Do not destroy
+      // the still-held stick state when there is no new axis event.
+      if (!(inputs & 0xf0)) inputs |= g_gamepad_buttons;
+    } else {
+      if (g_input1_state & 0xf0)
+        g_gamepad_buttons = 0;
+      inputs |= g_gamepad_buttons;
+    }
 
     if (g_ast_preview && !running) break;
     SDL_LockMutex(g_audio_mutex);
@@ -696,9 +713,26 @@ static void RenderNumber(uint8 *dst, size_t pitch, int n, bool big) {
 
 static void HandleCommand_Locked(uint32 j, bool pressed);
 
+static const uint8 kKbdRemap[] = { 0, 4, 5, 6, 7, 2, 3, 8, 0, 9, 1, 10, 11 };
+
+static unsigned AstControlBit(unsigned cmd) {
+  return cmd >= kKeys_Controls && cmd <= kKeys_Controls_Last ? 1u << kKbdRemap[cmd] : 0;
+}
+
+static void AstRebuildDigitalInputs(void) {
+  // A physical input releasing must not cancel the same SNES button held
+  // through another binding. Rebuild from press-time keyboard and pad state.
+  unsigned inputs = 0;
+  for (unsigned i = 0; i < countof(g_ast_keyboard_cmds); ++i)
+    inputs |= AstControlBit(g_ast_keyboard_cmds[i]);
+  for (unsigned i = 0; i < kGamepadBtn_Count; ++i)
+    if (g_gamepad_modifiers & (1u << i))
+      inputs |= AstControlBit(g_gamepad_last_cmd[i]);
+  g_input1_state = inputs;
+}
+
 static void HandleCommand(uint32 j, bool pressed) {
   if (j <= kKeys_Controls_Last) {
-    static const uint8 kKbdRemap[] = { 0, 4, 5, 6, 7, 2, 3, 8, 0, 9, 1, 10, 11 };
     if (pressed)
       g_input1_state |= 1 << kKbdRemap[j];
     else
@@ -790,6 +824,21 @@ static void HandleCommand_Locked(uint32 j, bool pressed) {
 }
 
 static void HandleInput(int keyCode, int keyMod, bool pressed) {
+  if (g_ast_preview) {
+    if (keyCode & ~(SDLK_SCANCODE_MASK | 0x1ff)) return;
+    unsigned i = (keyCode & 0x1ff) | (keyCode & SDLK_SCANCODE_MASK ? 0x200 : 0);
+    unsigned j = g_ast_keyboard_cmds[i];
+    if (pressed) {
+      if (j) return;
+      j = FindCmdForSdlKey(keyCode, keyMod);
+      g_ast_keyboard_cmds[i] = j;
+    } else {
+      g_ast_keyboard_cmds[i] = 0;
+    }
+    if (AstControlBit(j)) AstRebuildDigitalInputs();
+    else if (j) HandleCommand(j, pressed);
+    return;
+  }
   int j = FindCmdForSdlKey(keyCode, keyMod);
   if (j != 0)
     HandleCommand(j, pressed);
@@ -830,7 +879,9 @@ static void HandleGamepadInput(int button, bool pressed) {
   g_gamepad_modifiers ^= 1 << button;
   if (pressed)
     g_gamepad_last_cmd[button] = FindCmdForGamepadButton(button, g_gamepad_modifiers);
-  if (g_gamepad_last_cmd[button] != 0)
+  if (g_ast_preview && AstControlBit(g_gamepad_last_cmd[button]))
+    AstRebuildDigitalInputs();
+  else if (g_gamepad_last_cmd[button] != 0)
     HandleCommand(g_gamepad_last_cmd[button], pressed);
 }
 
