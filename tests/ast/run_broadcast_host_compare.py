@@ -17,7 +17,7 @@ here = Path(__file__).resolve().parent
 root = here.parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("corpus", type=Path)
-parser.add_argument("--progression", choices=("idle", "eastern", "dungeon"), help="native Week 1 boot-to-terminal or natural first-dungeon entry; not dungeon-clear or differential acceptance")
+parser.add_argument("--progression", choices=("idle", "eastern", "dungeon", "sword"), help="native Week 1 boot-to-terminal or natural first-dungeon entry/sword acquisition; not dungeon-clear or differential acceptance")
 args = parser.parse_args()
 corpus = args.corpus.resolve()
 hashes = json.loads((here / 'input-hashes.json').read_text())
@@ -71,11 +71,14 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus/'AST-PC-Corpus
         assert hashlib.sha256(supplement).hexdigest() == hashes['supplement_w1']
         orig, supp = t/'original.bs', t/'supplement.sfc'
         orig.write_bytes(original); supp.write_bytes(supplement)
-        subprocess.run([str(exe), '--campaign', 'ast', '--opening-preview', '--episode', '1',
-                        '--rom', str(orig), '--supplement', str(supp), '--assets', str(src/'zelda3_assets.dat'),
-                        '--identity', '1', '--avatar', '0', '--modem', 'offline', '--fresh',
-                        '--save-out', str(t/'terminal.srm')], env=dict(os.environ, AST_PROGRESSION_ROUTE=args.progression),
-                       check=True, timeout=600)
+        profiles = [(i, a) for i in range(1, 8) for a in range(2)] if args.progression == 'sword' else [(1, 0)]
+        for identity, avatar in profiles:
+            print(f'Week 1 progression: {args.progression}, identity {identity}, avatar {avatar}', flush=True)
+            subprocess.run([str(exe), '--campaign', 'ast', '--opening-preview', '--episode', '1',
+                            '--rom', str(orig), '--supplement', str(supp), '--assets', str(src/'zelda3_assets.dat'),
+                            '--identity', str(identity), '--avatar', str(avatar), '--modem', 'offline', '--fresh',
+                            '--save-out', str(t/f'terminal-{identity}-{avatar}.srm')], env=dict(os.environ, AST_PROGRESSION_ROUTE=args.progression),
+                           check=True, timeout=600)
         sys.exit(0)
     exe = t/'host_probe'
     subprocess.run(flags+[str(here/'broadcast_host_probe.c'), *objects, '-Wl,--gc-sections', '-lm', '-o', str(exe)], cwd=src, check=True)

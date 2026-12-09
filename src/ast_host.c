@@ -242,7 +242,8 @@ int AstHostRun(int argc, char **argv) {
 bool AstHostAdvanceOpeningFrame(uint16 input) {
   // The original independent boot machine owns ordering. Do not route this
   // through the reference-seeded/ALTTP state recorder or reset machinery.
-  if (ZeldaAstBootGetPhase() != kAstBootNeedsLandingNmi || g_zenv.ast_reference_seeded)
+  if (ZeldaAstEpisodeCompleted() || ZeldaAstBootGetPhase() != kAstBootNeedsLandingNmi ||
+      g_zenv.ast_reference_seeded)
     return false;
   if ((input & 0x30) == 0x30) input ^= 0x30;
   if ((input & 0xc0) == 0xc0) input ^= 0xc0;

@@ -214,6 +214,42 @@ static bool PlayRoute(void) {
   return false;
 }
 
+// Let the native broadcast run to its terminal commit after normal input.
+// Unlike the short save route, this observer never requests SDL_QUIT.
+static void EpisodeRoute(void) {
+  unsigned week = WORD(g_ram[0x2b2]) / 2 + 1, module = ZeldaGetMainModule();
+  static const uint16_t target[] = {0x278, 0x1d78, 0x178, 0x1cf8};
+  assert(week >= 1 && week <= 4 && frames < 240000 && !g_zenv.ast_reference_seeded);
+  assert(!ZeldaAstEpisodeCompleted()); // host must not poll a subsequent frame
+  bool control = module == 7 && !submodule_index && !link_player_handler_state &&
+      !flag_is_link_immobilized && !player_sleep_in_bed_state && !link_pose_for_item && !messaging_module;
+  if (module == 9 && !submodule_index && !player_is_indoors) {
+    if (!outside) printf("EPISODE_OUTSIDE frames=%u\n", (unsigned)frames);
+    outside = true;
+  }
+  uint16_t input = 0;
+  if (module == 14 && frames % (week == 4 ? 8 : 2) == 0) input = 0x100;
+  else if (!outside && control)
+    input = link_x_coord > target[week-1]+1 ? 0x40 : link_x_coord+1 < target[week-1] ? 0x80 : 0x20;
+  if (!outside) assert(frames < 3000);
+  for (unsigned b = 4; b <= 8; b++) if ((held ^ input) & (1u << b)) Key(b, !!(input & (1u << b)));
+  held = input;
+}
+
+void SDL_Quit(void) {
+  void (*real)(void) = dlsym(RTLD_NEXT, "SDL_Quit");
+  assert(real);
+  if (getenv("AST_TEST_EPISODE")) {
+    assert(outside && ZeldaAstEpisodeCompleted() && !g_zenv.ast_reference_seeded);
+    const char *path = getenv("AST_TEST_SRAM"); assert(path);
+    FILE *f = fopen(path, "wb");
+    assert(f && g_zenv.sram_size == 0x4000 && fwrite(g_zenv.sram,1,g_zenv.sram_size,f)==g_zenv.sram_size && !fclose(f));
+    printf("EPISODE_TERMINAL frames=%u\n", (unsigned)frames);
+    fflush(stdout);
+  }
+  real();
+}
+
 int SDL_PollEvent(SDL_Event *e) {
   static int (*real)(SDL_Event *); if (!real) real=dlsym(RTLD_NEXT,"SDL_PollEvent");
   if (!quit && getenv("AST_TEST_PAUSE")) PauseRoute(true);
@@ -225,6 +261,7 @@ int SDL_PollEvent(SDL_Event *e) {
     }
     scheduled = frames;
     bool alttp_input = getenv("ALTTP_TEST_INPUT") != NULL;
+    if (getenv("AST_TEST_EPISODE")) { EpisodeRoute(); return real(e); }
     bool finish = alttp_input ? (frames >= 300 && InputRoute()) :
         getenv("AST_TEST_ROUTE") ? PlayRoute() : frames >= 32;
     if (finish) {
@@ -263,6 +300,7 @@ int SDL_PollEvent(SDL_Event *e) {
 }
 void SDL_RenderPresent(SDL_Renderer *r) {
   static void (*real)(SDL_Renderer *); if (!real) real=dlsym(RTLD_NEXT,"SDL_RenderPresent");
+  if (getenv("AST_TEST_EPISODE")) assert(!ZeldaAstEpisodeCompleted());
   ++frames; real(r);
   if (pause_state == 2) {
     if (frames == pause_frame + 1) first_present = SDL_GetTicks();

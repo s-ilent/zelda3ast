@@ -44,7 +44,7 @@ int main(int argc,char **argv) {
   assert(rs==0x100000&&ZeldaInstallAssetPack(assets,as));ZeldaInitializeAst();ZeldaSetLanguage(NULL);
   assert(Sprite_ConfigureAst(rom,rs,week,false));assert(ZeldaConfigureAstCampaign(rom,rs,week));
   AstEventTables tables;assert(AstBroadcast_ExtractEventTables(rom,rs,&tables));
-  AstEventContext event = {&tables, g_zenv.sram, 0x4000, NULL};
+  AstEventContext event = {&tables, g_zenv.sram, g_zenv.sram_size, NULL};
   uint8 ref[0x20000];Snes *sn=snes_init(ref);cart_load(sn->cart,1,rom,rs,0x4000);sn->astReference=true;
   unsigned root=ReadRomWord(rom,0x80,0x8aad),directory=ReadRomWord(rom,0x8c,root+0x4d);
   unsigned table=ReadRomWord(rom,0x8c,directory+2*(week-1));
