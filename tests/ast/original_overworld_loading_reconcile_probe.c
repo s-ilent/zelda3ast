@@ -51,8 +51,9 @@ int main(int argc, char **argv) {
   assert(argc==5 || (argc==6 && !strcmp(argv[5],"roundtrip")));
   bool roundtrip=argc==6;
 #else
-  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening") || !strcmp(argv[5],"crossing") || !strcmp(argv[5],"ledge-crossing") || !strcmp(argv[5],"exploration") || !strcmp(argv[5],"extended-exploration") || !strcmp(argv[5],"waterfall-crossing") || !strcmp(argv[5],"shore-entry") || !strcmp(argv[5],"cave-roundtrip") || !strcmp(argv[5],"water-drop"))));
-  bool water_drop=argc==6 && !strcmp(argv[5],"water-drop");
+  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening") || !strcmp(argv[5],"crossing") || !strcmp(argv[5],"ledge-crossing") || !strcmp(argv[5],"exploration") || !strcmp(argv[5],"extended-exploration") || !strcmp(argv[5],"waterfall-crossing") || !strcmp(argv[5],"shore-entry") || !strcmp(argv[5],"cave-roundtrip") || !strcmp(argv[5],"water-drop") || !strcmp(argv[5],"river-crossing"))));
+  bool river_crossing=argc==6 && !strcmp(argv[5],"river-crossing");
+  bool water_drop=argc==6 && (!strcmp(argv[5],"water-drop") || river_crossing);
   bool cave_roundtrip=argc==6 && (!strcmp(argv[5],"cave-roundtrip") || water_drop);
   bool shore_entry=argc==6 && (!strcmp(argv[5],"shore-entry") || cave_roundtrip);
   bool waterfall_crossing=argc==6 && (!strcmp(argv[5],"waterfall-crossing") || shore_entry);
@@ -462,9 +463,9 @@ int main(int argc, char **argv) {
         OverworldHandleTransitions();
         if(!CheckOpening(sn,minsp,week,id,"edge",ss))return 1;
         assert(submodule_index==1&&overworld_screen_index==0x16);
-        for(unsigned n=0;n<(water_drop?3650:cave_roundtrip?2985:shore_entry?2784:waterfall_crossing?2500:extended_exploration?2200:exploration?1100:ledge_crossing?175:crossing?122:extended?23:18);n++) {
+        for(unsigned n=0;n<(river_crossing?4300:water_drop?3650:cave_roundtrip?2985:shore_entry?2784:waterfall_crossing?2500:extended_exploration?2200:exploration?1100:ledge_crossing?175:crossing?122:extended?23:18);n++) {
       c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
-      uint16 input=crossing && n>=50 ? (n<82?0x0080:n<102?0x0010:(!exploration || n<175)?0x0040:n<275?0x0020:n<375?0x0080:n<450?0x0010:n<500?0x0040:n<750?0x0020:(!extended_exploration || n<1100)?0x0040:n<1400?0x0020:n<1700?0x0040:n<2000?0x0080:(!waterfall_crossing||n<2315)?0x0010:(!shore_entry||n<2500)?0x0040:n<2600?0x0080:(!cave_roundtrip||n<2860)?0x0010:(!water_drop||n<3120)?0x0020:n<3300?0x0040:0x0010):0;
+      uint16 input=crossing && n>=50 ? (n<82?0x0080:n<102?0x0010:(!exploration || n<175)?0x0040:n<275?0x0020:n<375?0x0080:n<450?0x0010:n<500?0x0040:n<750?0x0020:(!extended_exploration || n<1100)?0x0040:n<1400?0x0020:n<1700?0x0040:n<2000?0x0080:(!waterfall_crossing||n<2315)?0x0010:(!shore_entry||n<2500)?0x0040:n<2600?0x0080:(!cave_roundtrip||n<2860)?0x0010:(!water_drop||n<3120)?0x0020:n<3300?0x0040:!river_crossing?0x0010:n<3500?0x0020:n<3620?0x0080:n<3750?0x0020:n<3805?0x0040:n<3880?0x0020:n<3906?0x0040:0x0020):0;
       uint16 reversed=0;for(int bit=0;bit<12;bit++)if(input&(1<<bit))reversed|=1<<(15-bit);
       uint16 prevx=link_x_coord,prevy=link_y_coord;
       sn->portAutoRead[0]=reversed; unsigned fs=0;
