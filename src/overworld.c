@@ -818,7 +818,10 @@ void Module09_00_PlayerControl() {  // 82a53c
   if (ZeldaAstOriginalCampaign()) {
     if (trigger_special_entrance || flag_custom_spell_anim_active)
       Die("AST outdoor scripted entrance or spell handler not ported");
-    if (!flag_is_link_immobilized && (link_player_handler_state != kPlayerState_Ground || link_auxiliary_state ||
+    // Original $87:8041 dispatch slot 13: diagonal upward ledge hop.
+    bool ordinary_ground = link_player_handler_state == kPlayerState_Ground && !link_auxiliary_state;
+    bool diagonal_hop = link_player_handler_state == 13 && link_auxiliary_state == 2;
+    if (!flag_is_link_immobilized && ((!ordinary_ground && !diagonal_hop) ||
         link_give_damage || link_cape_mode || link_is_running || link_item_in_hand || link_state_bits || link_position_mode))
       Die("AST outdoor player mechanic not ported");
     if ((joypad1H_last & (kJoypadH_B | kJoypadH_Y | kJoypadH_Select | kJoypadH_Start)) ||

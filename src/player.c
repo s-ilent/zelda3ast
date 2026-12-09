@@ -1069,6 +1069,9 @@ void LinkState_HoppingDiagonallyUpOW() {  // 878dc6
   Player_ChangeZ(2);
   Link_MovePosition();
   if (sign8(link_z_coord)) {
+    // Original $87:8F32 has distinct water/bunny landing effects.
+    if (ZeldaAstOriginalCampaign() && (link_is_in_deep_water || link_is_bunny_mirror))
+      Die("AST diagonal hop water/bunny landing not ported");
     Link_SplashUponLanding();
     if (link_player_handler_state != kPlayerState_Swimming && !link_is_in_deep_water)
       Ancilla_Sfx2_Near(33);

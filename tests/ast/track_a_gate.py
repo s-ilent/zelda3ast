@@ -2,9 +2,9 @@
 from verification_integrity import read_csv, validate_room_identities
 from full_gate_cases import ROOM_PROPERTY_FIELDS
 
-PROBES = ["original_overworld_loading_reconcile_probe","original_overworld_transition_probe","original_overworld_scroll_transition_probe","original_overworld_entrance_probe","original_overworld_reentry_reconcile_probe","original_overworld_actor_probe","original_custom_actor_probe","original_buzzblob_active_probe","original_weather_route_chain_probe","original_witch_idle_probe"]
+PROBES = ["original_overworld_loading_reconcile_probe","original_overworld_transition_probe","original_overworld_scroll_transition_probe","original_overworld_entrance_probe","original_overworld_reentry_reconcile_probe","original_overworld_actor_probe","original_custom_actor_probe","original_buzzblob_active_probe","original_weather_route_chain_probe","original_witch_idle_probe","original_ledge_hop_probe"]
 WRAPPED = ('original_overworld_loading_reconcile_probe','original_overworld_reentry_reconcile_probe')
-COUNTS = dict(loading_frames=84,iris_frames=252,walkout_frames=224,movement_frames=2002,transition_cases=38432,entrance_lookups=34372,scroll_transition_cases=153228,screen_transition_frames=126,screen_transition_edges=7,entrance_activation_cases=95840,reentry_frames=378,dungeon_entrance_prefixes=14,dungeon_roundtrip_frames=714,indoor_movement_frames=448,actor_cases=49088,extended_movement_frames=266,extended_transition_frames=35,week4_outdoor_frames=1078,custom_actor_cases=186880,week3_outdoor_frames=812,opening_stage_cases=140,buzzblob_active_cases=65536,buzzblob_hit_timer_cases=16384,buzzblob_combat_cases=262144,buzzblob_recoil_cases=131072,weather_route_calls=98688,weather_route_uploads=64,weather_route_legs=512,weather_crossing_frames=693,weather_crossing_movement_frames=504,witch_idle_cases=262144,witch_boundary_cases=262144)
+COUNTS = dict(loading_frames=84,iris_frames=252,walkout_frames=224,movement_frames=2002,transition_cases=38432,entrance_lookups=34372,scroll_transition_cases=153228,screen_transition_frames=126,screen_transition_edges=7,entrance_activation_cases=95840,reentry_frames=378,dungeon_entrance_prefixes=14,dungeon_roundtrip_frames=714,indoor_movement_frames=448,actor_cases=49088,extended_movement_frames=266,extended_transition_frames=35,week4_outdoor_frames=1078,custom_actor_cases=186880,week3_outdoor_frames=812,opening_stage_cases=140,buzzblob_active_cases=65536,buzzblob_hit_timer_cases=16384,buzzblob_combat_cases=262144,buzzblob_recoil_cases=131072,weather_route_calls=98688,weather_route_uploads=64,weather_route_legs=512,weather_crossing_frames=693,weather_crossing_movement_frames=504,witch_idle_cases=262144,witch_boundary_cases=262144,ledge_hop_calls=79872,ledge_hop_landings=2048,ledge_crossing_frames=371)
 REQUIRED_CASES = ({f'overworld-{kind}-w{w}' for kind in ('loading','transition','scroll-transition','entrance-activation') for w in range(1,5)}
                   | {f'overworld-reentry-w{w}' for w in (1,2)}
                   | {f'overworld-roundtrip-w{w}' for w in (1,2)}
@@ -15,10 +15,11 @@ REQUIRED_CASES = ({f'overworld-{kind}-w{w}' for kind in ('loading','transition',
                   | {f'overworld-buzzblob-active-w{w}' for w in range(1,5)}
                   | {f'weather-route-chain-w{w}' for w in range(1,5)}
                   | {f'overworld-witch-idle-w{w}' for w in range(1,5)}
-                  | {'overworld-weather-crossing-w1'})
+                  | {f'overworld-ledge-hop-w{w}' for w in range(1,5)}
+                  | {'overworld-weather-crossing-w1','overworld-ledge-crossing-w1'})
 
 def execute(t,assets,out,capture,require_rows,write_rows):
-    load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[];scroll_transition=[];transition_frames=[];entrance_activation=[];reentry=[];roundtrips=[];inside=[];actors=[];extended_frames=[];extended_positions=[];custom_actors=[];week3_frames=[];week3_positions=[];opening_stages=[];buzzblob=[];weather_routes=[];weather_crossing=[];crossing_positions=[];witch_idle=[]
+    load_frames=[];iris_walkout=[];movement=[];movement_positions=[];transitions=[];entrance_lookups=[];scroll_transition=[];transition_frames=[];entrance_activation=[];reentry=[];roundtrips=[];inside=[];actors=[];extended_frames=[];extended_positions=[];custom_actors=[];week3_frames=[];week3_positions=[];opening_stages=[];buzzblob=[];weather_routes=[];weather_crossing=[];crossing_positions=[];witch_idle=[];ledge_hops=[];ledge_crossing=[];ledge_states=[]
     for w in range(1,5):
         orig=t/f'original{w}.bs'
         label=f'overworld-loading-w{w}'
@@ -146,6 +147,10 @@ def execute(t,assets,out,capture,require_rows,write_rows):
         assert (int(wr[0]['week']),wr[0]['stage'],int(wr[0]['legs']),int(wr[0]['calls']),int(wr[0]['uploads']))==(w,'route_chain36',128,24672,16)
         assert int(wr[0]['steps'])>0 and int(wr[0]['upload_steps'])>0
         weather_routes.extend(wr)
+        label=f'overworld-ledge-hop-w{w}'
+        r=capture(label,[str(t/'original_ledge_hop_probe'),str(orig),str(assets),str(w)],capture_output=True,text=True,timeout=180)
+        assert r.stdout.strip()==f'week={w} cases=19968 landings=512 steps=3268228' and not r.stderr
+        ledge_hops.append(dict(week=w,calls=19968,landings=512,steps=3268228))
         if w==3:
             label=f'overworld-extended-w{w}'
             r=capture(label,[str(t/'original_overworld_loading_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc'),'extended'],capture_output=True,text=True,timeout=480)
@@ -215,6 +220,30 @@ def execute(t,assets,out,capture,require_rows,write_rows):
                 assert sum((x['prev_x'],x['prev_y'])!=(x['x'],x['y']) for x in mi)==35
                 assert any(x['prev_x']!=x['x'] for x in mi) and any(x['prev_y']!=x['y'] for x in mi)
                 crossing_positions.extend(mi)
+            label='overworld-ledge-crossing-w1'
+            r=capture(label,[str(t/'original_overworld_loading_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc'),'ledge-crossing'],capture_output=True,text=True,timeout=480)
+            assert read_csv(r.stdout)==prior
+            lc=[dict(zip(keys,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CHAIN,')]
+            require_rows(lc,2625,ROOM_PROPERTY_FIELDS,label)
+            lm=[dict(zip(ck,x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_CROSS_MOVE,')]
+            ls=[dict(zip('week identity frame handler auxiliary x y z'.split(),x.split(',')[1:],strict=True)) for x in r.stderr.splitlines() if x.startswith('OW_LEDGE,')]
+            assert [(int(x['week']),int(x['identity']),int(x['frame']),int(x['handler']),int(x['auxiliary'])) for x in ls]==[(1,i,f,13 if f<154 else 0,2 if f<154 else 0) for i in range(1,8) for f in range(122,175)]
+            assert [(int(x['week']),int(x['identity']),int(x['frame']),int(x['input'])) for x in lm]==[(1,i,f,128 if f<32 else 16 if f<52 else 64) for i in range(1,8) for f in range(125)]
+            for i in range(1,8):
+                before=[x for x in cross if int(x['identity'])==i]
+                after=[x for x in lc if int(x['identity'])==i]
+                assert after[:len(before)]==before
+                extra=after[len(before):]
+                assert len(extra)==53 and all(x['stage']=='transition' and int(x['module'])==9 and int(x['submodule'])==0 and int(x['steps'])>0 for x in extra)
+                ledge_crossing.extend(extra)
+                old=[x for x in cm if int(x['identity'])==i]
+                new=[x for x in lm if int(x['identity'])==i]
+                assert new[:len(old)]==old and all((a['x'],a['y'])==(b['prev_x'],b['prev_y']) for a,b in zip(new,new[1:]))
+                states=[x for x in ls if int(x['identity'])==i]
+                assert [(x['x'],x['y']) for x in states]==[(x['x'],x['y']) for x in new[72:]]
+                assert int(states[1]['z'])>0 and int(states[31]['z'])<int(states[15]['z']) and int(states[32]['z'])==65535
+                assert int(states[32]['x'])<int(states[0]['x']) and int(states[32]['y'])<int(states[0]['y'])
+                ledge_states.extend(states)
         if w<=2:
             label=f'overworld-reentry-w{w}'
             r=capture(label,[str(t/'original_overworld_reentry_reconcile_probe'),str(orig),str(assets),str(w),str(t/f'supplement{w}.sfc')],capture_output=True,text=True,timeout=480)
@@ -272,6 +301,9 @@ def execute(t,assets,out,capture,require_rows,write_rows):
     write_rows(out/'original-overworld-weather-crossing-frames.csv',weather_crossing)
     write_rows(out/'original-overworld-weather-crossing-positions.csv',crossing_positions)
     write_rows(out/'original-witch-idle-comparison.csv',witch_idle)
-    actual=dict(loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups),scroll_transition_cases=len(scroll_transition),screen_transition_frames=sum(x['stage']=='transition' for x in transition_frames),screen_transition_edges=sum(x['stage']=='edge' for x in transition_frames),entrance_activation_cases=len(entrance_activation),reentry_frames=sum(x['stage']!='dungeon_entrance' for x in reentry),dungeon_entrance_prefixes=sum(x['stage']=='dungeon_entrance' for x in reentry),dungeon_roundtrip_frames=len(roundtrips),indoor_movement_frames=len(inside),actor_cases=len(actors),extended_movement_frames=sum(x['stage']=='movement' for x in extended_frames),extended_transition_frames=sum(x['stage']=='transition' for x in extended_frames),week4_outdoor_frames=sum(x['week']=='4' for x in extended_frames),custom_actor_cases=sum(int(x['cases']) for x in custom_actors),week3_outdoor_frames=len(week3_frames),opening_stage_cases=len(opening_stages),buzzblob_active_cases=sum(x['stage']=='buzzblob_active' for x in buzzblob),buzzblob_hit_timer_cases=sum(x['stage']=='buzzblob_hit_timer' for x in buzzblob),buzzblob_combat_cases=sum(x['stage']=='buzzblob_combat' for x in buzzblob),buzzblob_recoil_cases=sum(x['stage']=='buzzblob_recoil' for x in buzzblob),weather_route_calls=sum(int(x['calls']) for x in weather_routes),weather_route_uploads=sum(int(x['uploads']) for x in weather_routes),weather_route_legs=sum(int(x['legs']) for x in weather_routes),weather_crossing_frames=len(weather_crossing),weather_crossing_movement_frames=len(crossing_positions),witch_idle_cases=sum(x['stage']=='witch_idle' for x in witch_idle),witch_boundary_cases=sum(x['stage']=='witch_boundary' for x in witch_idle))
+    write_rows(out/'original-ledge-hop-comparison.csv',ledge_hops)
+    write_rows(out/'original-overworld-ledge-crossing-frames.csv',ledge_crossing)
+    write_rows(out/'original-overworld-ledge-crossing-states.csv',ledge_states)
+    actual=dict(loading_frames=len(load_frames),iris_frames=sum(x['stage']=='iris' for x in iris_walkout),walkout_frames=sum(x['stage']=='walkout' for x in iris_walkout),movement_frames=len(movement),transition_cases=len(transitions),entrance_lookups=sum(int(x['cases']) for x in entrance_lookups),scroll_transition_cases=len(scroll_transition),screen_transition_frames=sum(x['stage']=='transition' for x in transition_frames),screen_transition_edges=sum(x['stage']=='edge' for x in transition_frames),entrance_activation_cases=len(entrance_activation),reentry_frames=sum(x['stage']!='dungeon_entrance' for x in reentry),dungeon_entrance_prefixes=sum(x['stage']=='dungeon_entrance' for x in reentry),dungeon_roundtrip_frames=len(roundtrips),indoor_movement_frames=len(inside),actor_cases=len(actors),extended_movement_frames=sum(x['stage']=='movement' for x in extended_frames),extended_transition_frames=sum(x['stage']=='transition' for x in extended_frames),week4_outdoor_frames=sum(x['week']=='4' for x in extended_frames),custom_actor_cases=sum(int(x['cases']) for x in custom_actors),week3_outdoor_frames=len(week3_frames),opening_stage_cases=len(opening_stages),buzzblob_active_cases=sum(x['stage']=='buzzblob_active' for x in buzzblob),buzzblob_hit_timer_cases=sum(x['stage']=='buzzblob_hit_timer' for x in buzzblob),buzzblob_combat_cases=sum(x['stage']=='buzzblob_combat' for x in buzzblob),buzzblob_recoil_cases=sum(x['stage']=='buzzblob_recoil' for x in buzzblob),weather_route_calls=sum(int(x['calls']) for x in weather_routes),weather_route_uploads=sum(int(x['uploads']) for x in weather_routes),weather_route_legs=sum(int(x['legs']) for x in weather_routes),weather_crossing_frames=len(weather_crossing),weather_crossing_movement_frames=len(crossing_positions),witch_idle_cases=sum(x['stage']=='witch_idle' for x in witch_idle),witch_boundary_cases=sum(x['stage']=='witch_boundary' for x in witch_idle),ledge_hop_calls=sum(x['calls'] for x in ledge_hops),ledge_hop_landings=sum(x['landings'] for x in ledge_hops),ledge_crossing_frames=len(ledge_crossing))
     assert actual==COUNTS
     return actual
