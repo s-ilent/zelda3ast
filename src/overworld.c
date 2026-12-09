@@ -968,6 +968,7 @@ static uint8 ast_ow_special_bgpal[16], ast_ow_special_sprpal[16];
 static uint16 ast_ow_special_raw_y[16], ast_ow_special_raw_x[16], ast_ow_special_bounds[9][16];
 static uint16 ast_ow_up[64], ast_ow_left[64], ast_ow_bounds[4][3];
 static bool ast_ow_ready;
+static uint16 ast_ow_tool_shovel[10], ast_ow_tool_grass, ast_ow_tool_bush[2];
 static int8 ast_ow_bgpal[31][4], ast_ow_sprpal[20][2];
 static uint8 ast_ow_bgpal_index[0x88];
 static const uint8 *AstOwPtr(const uint8 *rom, unsigned a) {
@@ -1136,6 +1137,21 @@ static bool AstOwConfigureMaps(const uint8 *rom) {
 bool ZeldaConfigureAstOverworldExits(const uint8 *rom, size_t size) {
   ast_ow_ready = false;
   if (!rom || size != 0x100000 || memcmp(AstOwPtr(rom, 0x82d7f3), "\xa2\x5e\xca\xca\xdd\x84\xd3", 7)) return false;
+  // Original tool interaction uses immediate CMP operands, not ALTTP map16 IDs.
+  for (unsigned i = 0; i < 11; i++) {
+    unsigned a = 0x9bb8c8 + i * 5;
+    const uint8 *p = AstOwPtr(rom, a);
+    if (p[0] != 0xc9 || p[3] != 0xf0 || AstOwWord(rom, a + 1) >= 4096) return false;
+    if (i < 10) ast_ow_tool_shovel[i] = AstOwWord(rom, a + 1);
+    else ast_ow_tool_grass = AstOwWord(rom, a + 1);
+  }
+  for (unsigned i = 0; i < 2; i++) {
+    unsigned a = 0x9bb890 + i * 8, b = 0x9bb902 + i * 8;
+    if (*AstOwPtr(rom, a) != 0xc9 || *AstOwPtr(rom, b) != 0xc9 ||
+        AstOwWord(rom, a + 1) != AstOwWord(rom, b + 1) ||
+        AstOwWord(rom, a + 1) >= 4096) return false;
+    ast_ow_tool_bush[i] = AstOwWord(rom, a + 1);
+  }
   unsigned special = 0x8f0000 | AstOwWord(rom,0x82a85d);
   if (*AstOwPtr(rom,0x82a85c)!=0x22 || *AstOwPtr(rom,0x82a85f)!=0x8f ||
       special < 0x8f8020 || special > 0x8fff00) return false;
@@ -4073,6 +4089,33 @@ uint16 Overworld_ToolAndTileInteraction(uint16 x, uint16 y) {  // 9bbd82
   uint16 pos = ((y - overworld_offset_base_y) & overworld_offset_mask_y) * 8 +
     ((x - overworld_offset_base_x) & overworld_offset_mask_x);
   uint16 attr = overworld_tileattr[pos >> 1], yv;
+
+  if (ZeldaAstOriginalCampaign()) {
+    // Original $9B:B84E: ordinary non-destructive sword/tile lookup.
+    // AST has different bush/grass identities and secret/replacement
+    // routines. Fail closed at the actual unported mutation, not at a map.
+    WORD(g_ram[6]) = ((y - overworld_offset_base_y) & overworld_offset_mask_y) * 8;
+    if (link_item_in_hand & 2) Die("Unsupported original AST hammer tile interaction");
+    if (!ast_ow_ready) Die("Original AST tool interaction not configured");
+    bool shovel_tile = false;
+    for (unsigned i = 0; i < 10; i++) shovel_tile |= attr == ast_ow_tool_shovel[i];
+    bool shovel = link_position_mode == 1;
+    if (!(link_item_in_hand & 0x40) && shovel_tile) {
+      if (shovel) Die("Unsupported original AST shovel tile mutation");
+      return attr;
+    }
+    if (!(link_item_in_hand & 0x40) && attr == ast_ow_tool_grass && !shovel)
+      Die("Unsupported original AST grass tile mutation");
+    if (attr == ast_ow_tool_bush[0] || attr == ast_ow_tool_bush[1]) {
+      if (!shovel) Die("Unsupported original AST bush tile mutation");
+      // Original $9B:B9A2 reads the fine tile when the bush is not cut.
+      WORD(g_ram[6]) = attr * 4 + ((y & 8) >> 2);
+      uint16 fine = GetMap16toMap8Table()[WORD(g_ram[6]) + (x & 1)];
+      WORD(g_ram[0]) = scratch_0; WORD(g_ram[2]) = scratch_1;
+      return GetMap8toTileAttr()[fine & 0x1ff];
+    }
+    return attr;
+  }
 
   if (!(link_item_in_hand & 2)) {
     if (!(link_item_in_hand & 0x40)) {

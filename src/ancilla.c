@@ -14,6 +14,11 @@
 #include "assets.h"
 
 static uint16 ast_charge_handlers[2];
+static struct {
+  bool ready;
+  uint16 handler, init_x[4], init_y[4], draw_x[32], draw_y[32];
+  uint8 chr[32], prop[32], numspr;
+} ast_wall_tap;
 // Original spin-effect data, resolved from the actual ROM operands.
 static struct {
   uint16 handlers[2], init_y[4], init_x[4], trans_y[4], trans_x[4];
@@ -762,7 +767,7 @@ static void AstAncilla49_EndingSwordSparkle(int k) {
 
 void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
   if (k < 6) {
-    if (ZeldaAstOriginalCampaign() && (type == 0x0d || type == 0x3c || type == 0x2a || type == 0x2b)) g_ram[0x0e] = ancilla_numspr[k];
+    if (ZeldaAstOriginalCampaign() && (type == 0x0d || type == 0x3c || type == 0x2a || type == 0x2b || type == 0x1b)) g_ram[0x0e] = ancilla_numspr[k];
     ancilla_oam_idx[k] = Ancilla_AllocateOamFromRegion_A_or_D_or_F(k, ancilla_numspr[k]);
   }
 
@@ -771,6 +776,11 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
 
   if (ZeldaAstOriginalCampaign()) {
     if (type == 0x0d || type == 0x3c) WORD(g_ram[0]) = ast_charge_handlers[type == 0x3c];
+    if (type == 0x1b) {
+      if (k < 6) g_ram[0x0f] = 0;
+      if (!ast_wall_tap.ready) Die("Missing original AST wall tap tables");
+      WORD(g_ram[0]) = ast_wall_tap.handler;
+    }
     if (type == 0x2a || type == 0x2b) {
       if (!ast_spin.ready) Die("Missing original AST spin tables");
       WORD(g_ram[0]) = ast_spin.handlers[type == 0x2b];
@@ -785,7 +795,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     if (player_is_indoors && ZeldaGetMainModule() == 7) {
       switch (type) {
       case 5: case 6: case 7: case 9: case 10: case 0x0d: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
-      case 0x20: case 0x21: case 0x26: case 0x2a: case 0x2b: case 0x2f: case 0x41: break;
+      case 0x1b: case 0x20: case 0x21: case 0x26: case 0x2a: case 0x2b: case 0x2f: case 0x41: break;
       default: Die("Unsupported original AST auxiliary object handler");
       }
     }
@@ -1567,9 +1577,29 @@ void WallHit_Draw(int k) {  // 8894df
   Ancilla_PrepOamCoord(k, &info);
 
   int t = ancilla_item_to_link[k] * 4;
-
+  // Original $88:9517 preserves the base and last emitted coordinates,
+  // including on clipping. Only sword wall hits use this new path.
+  bool original = ZeldaAstOriginalCampaign() && ancilla_type[k] == 0x1b;
+  if (original) {
+    if (!ast_wall_tap.ready || (unsigned)t >= 32) Die("Invalid original AST wall tap animation");
+    WORD(g_ram[0]) = WORD(g_ram[4]) = info.y;
+    WORD(g_ram[2]) = WORD(g_ram[6]) = info.x;
+    g_ram[8] = 3;
+  }
   OamEnt *oam = GetOamCurPtr();
   for (int n = 3; n >= 0; n--, t++) {
+    if (original) {
+      uint8 ch = ast_wall_tap.chr[t];
+      if (ch) {
+        uint16 y = info.y + ast_wall_tap.draw_y[t], x = info.x + ast_wall_tap.draw_x[t];
+        WORD(g_ram[0]) = y; WORD(g_ram[2]) = x;
+        // Original $88:F002 leaves X unchanged if either coordinate has a high byte.
+        Ancilla_SetOam(oam++, x, y, ch, (ast_wall_tap.prop[t] & ~0x30) | HIBYTE(oam_priority_value), 0);
+      }
+      oam = Ancilla_AllocateOamFromCustomRegion(oam);
+      g_ram[8]--;
+      continue;
+    }
     if (kWallHit_Char[t] != 0) {
       Ancilla_SetOam(oam, info.x + kWallHit_X[t], info.y + kWallHit_Y[t], kWallHit_Char[t],
                      kWallHit_Flags[t] & ~0x30 | HIBYTE(oam_priority_value), 0);
@@ -6662,12 +6692,23 @@ void AncillaAdd_MagicPowder(uint8 a, uint8 y) {  // 8992f0
 void AncillaAdd_WallTapSpark(uint8 a, uint8 y) {  // 899395
   static const int8 kWallTapSpark_X[4] = {11, 10, -12, 29};
   static const int8 kWallTapSpark_Y[4] = {-4, 32, 17, 17};
+  bool original = ZeldaAstOriginalCampaign();
+  if (original) {
+    if (!ast_wall_tap.ready || a != 0x1b || (link_direction_facing & ~6)) Die("Invalid original AST wall tap context");
+    g_ram[0x0e] = y + 1; g_ram[0x0f] = y;
+  }
   int k = Ancilla_AddAncilla(a, y);
   if (k >= 0) {
     ancilla_item_to_link[k] = 5;
     ancilla_aux_timer[k] = 1;
     int i = link_direction_facing >> 1;
-    Ancilla_SetXY(k, link_x_coord + kWallTapSpark_X[i], link_y_coord + kWallTapSpark_Y[i]);
+    uint16 x = link_x_coord + (original ? ast_wall_tap.init_x[i] : kWallTapSpark_X[i]);
+    uint16 py = link_y_coord + (original ? ast_wall_tap.init_y[i] : kWallTapSpark_Y[i]);
+    if (original) {
+      g_ram[0x0e] = ast_wall_tap.numspr;
+      WORD(g_ram[0]) = py; WORD(g_ram[2]) = x;
+    }
+    Ancilla_SetXY(k, x, py);
   }
 }
 
@@ -7419,6 +7460,35 @@ static const uint8 *AstSpinOperand(const uint8 *bank, unsigned pc, uint8 op, uns
   return addr >= 0x8000 && addr + bytes <= 0x10000 ? bank + addr - 0x8000 : NULL;
 }
 
+static bool ConfigureAstWallTap(const uint8 *rom) {
+  ast_wall_tap.ready = false;
+  const uint8 *b8 = rom + 8 * 0x8000, *b9 = rom + 9 * 0x8000;
+  const uint8 *dispatch = b8 + 0x38b + (0x1b - 1) * 2;
+  ast_wall_tap.handler = dispatch[0] | dispatch[1] << 8;
+  if (ast_wall_tap.handler != 0x9437) return false;
+  const uint8 *iy = AstSpinOperand(b9, 0x9632, 0x79, 8), *ix = AstSpinOperand(b9, 0x963a, 0x79, 8);
+  const uint8 *ch = AstSpinOperand(b8, 0x9533, 0xbd, 32), *prop = AstSpinOperand(b8, 0x955a, 0xbd, 32);
+  const uint8 *dy = AstSpinOperand(b8, 0x953e, 0xbd, 64), *dx = AstSpinOperand(b8, 0x9546, 0xbd, 64);
+  if (!iy || !ix || !ch || !prop || !dy || !dx) return false;
+  const uint8 *alloc = b9 + 0x1f8c;
+  if (alloc[0] != 0xbf || alloc[3] != 0x88) return false;
+  unsigned addr = alloc[1] | alloc[2] << 8;
+  if (addr < 0x8000 || addr + 0x1b >= 0x10000) return false;
+  ast_wall_tap.numspr = b8[addr - 0x8000 + 0x1b];
+  if (ast_wall_tap.numspr != kAncilla_Pflags[0x1b]) return false;
+  memcpy(ast_wall_tap.chr, ch, 32); memcpy(ast_wall_tap.prop, prop, 32);
+  for (unsigned i = 0; i < 4; ++i) {
+    ast_wall_tap.init_y[i] = iy[i*2] | iy[i*2+1] << 8;
+    ast_wall_tap.init_x[i] = ix[i*2] | ix[i*2+1] << 8;
+  }
+  for (unsigned i = 0; i < 32; ++i) {
+    ast_wall_tap.draw_y[i] = dy[i*2] | dy[i*2+1] << 8;
+    ast_wall_tap.draw_x[i] = dx[i*2] | dx[i*2+1] << 8;
+  }
+  ast_wall_tap.ready = true;
+  return true;
+}
+
 static bool ConfigureAstSpinEffect(const uint8 *rom) {
   ast_spin.ready = false;
   const uint8 *b8 = rom + 8 * 0x8000, *b9 = rom + 9 * 0x8000;
@@ -7488,7 +7558,7 @@ bool ZeldaConfigureAstSwordCharge(const uint8 *rom, size_t size) {
     ast_charge_y[i] = bank[y] | bank[y+1] << 8;
     if ((ast_charge_mask_y[i] && ast_charge_mask_x[i]) || (!ast_charge_mask_y[i] && !ast_charge_mask_x[i])) return false;
   }
-  if (!ConfigureAstSpinEffect(rom)) return false;
+  if (!ConfigureAstSpinEffect(rom) || !ConfigureAstWallTap(rom)) return false;
   ast_charge_ready = true;
   return true;
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Original Japanese spin attack and auxiliary effect comparisons."""
+"""Original Japanese spin attack, wall tap and auxiliary effect comparisons."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -13,6 +13,7 @@ import zipfile
 
 from run_export_gate import copy_verified
 from spin_attack_route import spin_route_source, spin_room_source, validate_route, validate_room
+from wall_tap_route import wall_route_source, validate_wall_route
 
 
 def main():
@@ -37,7 +38,7 @@ def main():
         if args.manifest:
             manifest = json.loads(args.manifest.read_text())
             copy_verified(source, src, t / 'gate-tests', manifest, {})
-            for name in ('original_spin_effect_probe.c', 'run_spin_attack_compare.py', 'spin_attack_route.py', 'sword_charge_route.py', 'original_room54_combat_probe.c'):
+            for name in ('original_spin_effect_probe.c', 'run_spin_attack_compare.py', 'spin_attack_route.py', 'sword_charge_route.py', 'original_room54_combat_probe.c', 'original_wall_tap_probe.c', 'wall_tap_route.py'):
                 data = (here / name).read_bytes()
                 from run_export_gate import git_hash
                 assert git_hash('blob', data) == manifest['files']['tests/ast/' + name]
@@ -88,6 +89,12 @@ def main():
         room.write_text(spin_room_source((here / 'original_room54_combat_probe.c').read_text()))
         room_exe = t / 'spin_room'
         subprocess.run(common + ['-I' + str(here), str(room)] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(room_exe)], cwd=src, check=True)
+        wall_exe = t / 'wall_direct'
+        subprocess.run(common + [str(here / 'original_wall_tap_probe.c')] + objs + ['-Wl,--gc-sections,--wrap=ppu_read', '-lm', '-o', str(wall_exe)], cwd=src, check=True)
+        wall_route = t / 'wall_route.c'
+        wall_route.write_text(wall_route_source(route_original.read_text()))
+        wall_route_exe = t / 'wall_route'
+        subprocess.run(common + ['-I' + str(here), str(wall_route)] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(wall_route_exe)], cwd=src, check=True)
         def run_week(week):
             r = subprocess.run([str(exe), str(t / f'original{week}.bs'), str(src / 'zelda3_assets.dat'), str(week)], capture_output=True, text=True, timeout=240)
             (out / f'week{week}.stdout').write_text(r.stdout)
@@ -100,7 +107,18 @@ def main():
             (out / f'route-week{week}.stdout').write_text(r.stdout)
             (out / f'route-week{week}.stderr').write_text(r.stderr)
             r.check_returncode()
-            return direct + '\n' + validate_route(week, r.stdout, r.stderr)
+            spin_summary = validate_route(week, r.stdout, r.stderr)
+            r = subprocess.run([str(wall_exe), str(t / f'original{week}.bs'), str(src / 'zelda3_assets.dat'), str(week)], capture_output=True, text=True, timeout=240)
+            (out / f'wall-week{week}.stdout').write_text(r.stdout)
+            (out / f'wall-week{week}.stderr').write_text(r.stderr)
+            r.check_returncode()
+            assert r.stdout.strip() == f'week={week} init=768 effects=2304 closed=384 hold=82944 taps=4608 lookup=16369 cpu=6254824', r.stdout
+            wall_summary = r.stdout.strip()
+            r = subprocess.run([str(wall_route_exe), str(t / f'original{week}.bs'), str(src / 'zelda3_assets.dat'), str(week), str(t / f'supplement{week}.sfc'), '2'], capture_output=True, text=True, timeout=480)
+            (out / f'wall-route-week{week}.stdout').write_text(r.stdout)
+            (out / f'wall-route-week{week}.stderr').write_text(r.stderr)
+            r.check_returncode()
+            return '\n'.join([direct, spin_summary, wall_summary, validate_wall_route(week, r.stdout, r.stderr)])
         with ThreadPoolExecutor(max_workers=min(args.jobs, 4)) as pool:
             for line in pool.map(run_week, range(1, 5)):
                 print(line, flush=True)
