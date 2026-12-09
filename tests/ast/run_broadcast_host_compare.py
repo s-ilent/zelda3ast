@@ -17,7 +17,9 @@ here = Path(__file__).resolve().parent
 root = here.parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("corpus", type=Path)
-parser.add_argument("--progression", choices=("idle", "eastern", "dungeon", "sword"), help="native Week 1 boot-to-terminal or natural first-dungeon entry/sword acquisition; not dungeon-clear or differential acceptance")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--progression", choices=("idle", "eastern", "dungeon", "sword", "carry"), help="native boot-to-terminal, natural first-dungeon entry or four-week SRAM carry; not dungeon-clear or differential acceptance")
+mode.add_argument("--companion-bee", action="store_true", help="independent original companion-bee spawn, active and bottle receipt comparisons")
 args = parser.parse_args()
 corpus = args.corpus.resolve()
 hashes = json.loads((here / 'input-hashes.json').read_text())
@@ -62,23 +64,44 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus/'AST-PC-Corpus
         return str(obj)
     with ThreadPoolExecutor(max_workers=4) as pool:
         objects = list(pool.map(compile_unit, enumerate(units)))
+    if args.companion_bee:
+        exe = t/'bee_probe'
+        subprocess.run(flags+[str(here/'original_companion_bee_probe.c'), *objects, '-Wl,--gc-sections,--wrap=ppu_read', '-lm', '-o', str(exe)], cwd=src, check=True)
+        for week in range(1, 5):
+            original = z.read(next(n for n in z.namelist() if f'Dai-{week}-wa' in n and n.endswith('.bs')))
+            assert hashlib.sha256(original).hexdigest() == hashes[f'original_w{week}']
+            orig = t/'original.bs'; orig.write_bytes(original)
+            result = subprocess.run([str(exe), str(orig), str(src/'zelda3_assets.dat'), str(week)], check=True, capture_output=True, text=True, timeout=120)
+            print(result.stdout, end='', flush=True)
+            rows = [dict(field.split('=') for field in line.split()) for line in result.stdout.splitlines()]
+            assert len(rows) == 2 and int(rows[0]['week']) == int(rows[1]['week']) == week
+            assert int(rows[0]['spawn']) == 1024 and int(rows[1]['active']) == 16384
+            assert int(rows[1]['capture']) == 1024 and int(rows[1]['received']) == 128
+        sys.exit(0)
     if args.progression:
         exe = t / 'episode_progression'
         subprocess.run(flags + [str(here/'original_episode_progression_probe.c'), *objects, '-Wl,--gc-sections', '-lm', '-o', str(exe)], cwd=src, check=True)
-        original = z.read(next(n for n in z.namelist() if 'Dai-1-wa' in n and n.endswith('.bs')))
-        supplement = z.read(next(n for n in z.namelist() if '(Week 1)' in n and n.endswith('.sfc')))
-        assert hashlib.sha256(original).hexdigest() == hashes['original_w1']
-        assert hashlib.sha256(supplement).hexdigest() == hashes['supplement_w1']
-        orig, supp = t/'original.bs', t/'supplement.sfc'
-        orig.write_bytes(original); supp.write_bytes(supplement)
-        profiles = [(i, a) for i in range(1, 8) for a in range(2)] if args.progression == 'sword' else [(1, 0)]
-        for identity, avatar in profiles:
-            print(f'Week 1 progression: {args.progression}, identity {identity}, avatar {avatar}', flush=True)
-            subprocess.run([str(exe), '--campaign', 'ast', '--opening-preview', '--episode', '1',
-                            '--rom', str(orig), '--supplement', str(supp), '--assets', str(src/'zelda3_assets.dat'),
-                            '--identity', str(identity), '--avatar', str(avatar), '--modem', 'offline', '--fresh',
-                            '--save-out', str(t/f'terminal-{identity}-{avatar}.srm')], env=dict(os.environ, AST_PROGRESSION_ROUTE=args.progression),
-                           check=True, timeout=600)
+        weeks = range(1, 5) if args.progression == 'carry' else (1,)
+        for week in weeks:
+            original = z.read(next(n for n in z.namelist() if f'Dai-{week}-wa' in n and n.endswith('.bs')))
+            supplement = z.read(next(n for n in z.namelist() if f'(Week {week})' in n and n.endswith('.sfc')))
+            assert hashlib.sha256(original).hexdigest() == hashes[f'original_w{week}']
+            assert hashlib.sha256(supplement).hexdigest() == hashes[f'supplement_w{week}']
+            orig, supp = t/'original.bs', t/'supplement.sfc'
+            orig.write_bytes(original); supp.write_bytes(supplement)
+            profiles = [(i,a) for i in range(1,8) for a in range(2)] if args.progression == 'sword' else [(1,0)]
+            for identity,avatar in profiles:
+                output = t/f'week-{week}-terminal.srm' if args.progression == 'carry' else t/f'terminal-{identity}-{avatar}.srm'
+                start = ['--fresh'] if week == 1 else ['--sram', str(t/f'week-{week-1}-terminal.srm')]
+                route = args.progression if args.progression != 'carry' else 'eastern' if week == 1 else 'idle'
+                print(f'Native progression: week {week}, route {route}', flush=True)
+                subprocess.run([str(exe), '--campaign', 'ast', '--opening-preview', '--episode', str(week),
+                                '--rom', str(orig), '--supplement', str(supp), '--assets', str(src/'zelda3_assets.dat'),
+                                '--identity', str(identity), '--avatar', str(avatar), '--modem', 'offline', *start,
+                                '--save-out', str(output)], env=dict(os.environ, AST_PROGRESSION_ROUTE=route),
+                               check=True, timeout=600)
+                if route not in ('dungeon', 'sword'):
+                    assert output.stat().st_size == 0x4000
         sys.exit(0)
     exe = t/'host_probe'
     subprocess.run(flags+[str(here/'broadcast_host_probe.c'), *objects, '-Wl,--gc-sections', '-lm', '-o', str(exe)], cwd=src, check=True)

@@ -622,7 +622,7 @@ void RecoverPositionAfterDrowning() {  // 829583
   subsubmodule_index = 0;
   overworld_screen_transition = 0;
   submodule_index = 0;
-  if (!link_health_current) {
+  if (!(ZeldaAstOriginalCampaign() ? g_ram[0xf36f] : link_health_current)) {
     mapbak_TM = TM_copy;
     mapbak_TS = TS_copy;
     saved_module_for_menu = main_module_index;

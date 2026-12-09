@@ -1166,7 +1166,7 @@ static void SpawnSecretWithCarry(int k, bool carry) {
 
 // Original $89:A215 checks that the inventory does NOT already contain the
 // designated good bee, then searches live slots for an existing player bee.
-// Return true only when it would invoke the unported spawn/RNG operation.
+// Return true only when the original spawn constructor should be invoked.
 bool Sprite_AstNeedsInventoryBee(void) {
   if (main_module_index == 0x17) return false;
   unsigned ep = g_ram[0x2b2];
@@ -1198,9 +1198,8 @@ static void Sprite_PrepareFrame() {
   if (ZeldaAstOriginalCampaign()) {
     // Original follower dispatch owns its mechanic-specific guards.
     Follower_Main();
-    // The inventory bee hook remains separate.
     if (Sprite_AstNeedsInventoryBee())
-      Die("AST: original inventory bee spawn/RNG is not implemented");
+      Sprite_AstSpawnInventoryBee();
   } else {
     Follower_Main();
   }
@@ -1680,7 +1679,12 @@ void SpriteDraw_SingleSmall(int k) {  // 86dcef
   oam->x = info.x;
   if ((uint16)(info.y + 0x10) < 0x100) {
     oam->y = info.y;
-    oam->charnum = kSprite_PrepAndDrawSingleLarge_Tab2[kSprite_PrepAndDrawSingleLarge_Tab1[sprite_type[k]] + sprite_graphics[k]];
+    if (ZeldaAstOriginalCampaign() && sprite_type[k]==0xb2) {
+      if (sprite_graphics[k]>=2) Die("Invalid original AST companion bee graphic");
+      oam->charnum=ast_sprites.bee_body[sprite_graphics[k]];
+    } else {
+      oam->charnum = kSprite_PrepAndDrawSingleLarge_Tab2[kSprite_PrepAndDrawSingleLarge_Tab1[sprite_type[k]] + sprite_graphics[k]];
+    }
     oam->flags = info.flags;
   }
   bytewise_extended_oam[oam - oam_buf] = 0 | (info.x >= 256);
@@ -2362,8 +2366,8 @@ bool Sprite_AstDrawWitch(int k) {
   return true;
 }
 
-// Original $85:8087 emits a garnish at a signed ROM-table offset.
-static void AstEndingEffectSparkle(int k, bool carry) {
+// Original $85:8008/$8087 emit a garnish at a signed ROM-table offset.
+void Sprite_AstSpawnSparkle(int k, bool carry) {
   if (frame_counter & 3) return;
   unsigned x=Sprite_AstRandom(&carry)&3, y=Sprite_AstRandom(&carry)&3;
   int j=GarnishAllocForce();
@@ -2404,7 +2408,7 @@ bool Sprite_AstEndingEffect(int k) {
       if(carry)sprite_B[k]=0x40;
     }
   }
-  AstEndingEffectSparkle(k,carry);
+  Sprite_AstSpawnSparkle(k,carry);
   if(sprite_ai_state[k]==0) {
     for(int i=9;i>=0;i--) if(ancilla_type[i]==0x48 && ancilla_item_to_link[i]==0x31) {
       sprite_delay_main[k]=0x30;sprite_ai_state[k]++;
@@ -5353,6 +5357,41 @@ static void AstPublishSpawnScratch(const SpriteSpawnInfo *info) {
   g_ram[4] = info->r4_z;
   g_ram[5] = info->r5_overlord_x; g_ram[6] = info->r5_overlord_x >> 8;
   g_ram[7] = info->r7_overlord_y; g_ram[8] = info->r7_overlord_y >> 8;
+}
+
+// Original $9E:DAD5 release constructor. The episode-3 inventory scan
+// arrives with X=$FF; the source is not a live parent actor. Use that
+// no-parent convention for the inventory hook. The constructor overwrites
+// the inherited position and floor. The Week 1 caller can retain a different
+// incidental X value; that does not affect the active bee mechanic.
+int Sprite_AstSpawnInventoryBee(void) {
+  SpriteSpawnInfo info;
+  int j=Sprite_SpawnDynamically(0xff,0xb2,&info);
+  if (j<0) return j;
+  AstPublishSpawnScratch(&info);
+  sprite_floor[j]=link_is_on_lower_level;
+  Sprite_SetX(j,link_x_coord+8);
+  Sprite_SetY(j,link_y_coord+16);
+  unsigned bottle=g_ram[0xf33f+hud_cur_item];
+  unsigned value=g_ram[0xf35b+bottle];
+  bool carry=value>=8;
+  sprite_head_dir[j]=1; // inventory hook sets this after successful allocation
+  sprite_ai_state[j]=1;
+  sprite_delay_main[j]=sprite_A[j]=ast_sprites.bee_spawn_delay[j&3];
+  sprite_delay_aux4[j]=96;
+  sprite_x_vel[j]=ast_sprites.bee_spawn_vel[Sprite_AstRandom(&carry)&7];
+  sprite_y_vel[j]=ast_sprites.bee_spawn_vel[Sprite_AstRandom(&carry)&7];
+  sprite_x_vel[j]=ast_sprites.bee_release_vel[Sprite_AstRandom(&carry)&7];
+  sprite_y_vel[j]=ast_sprites.bee_release_vel[Sprite_AstRandom(&carry)&7];
+  sprite_delay_main[j]=sprite_A[j]=64;
+  return j;
+}
+unsigned Sprite_AstBeeAttackLimit(unsigned variant) {
+  assert(variant<2);return ast_sprites.bee_attack_limit[variant];
+}
+
+unsigned Sprite_AstBeeTargetOffset(unsigned index) {
+  assert(index<4);return ast_sprites.bee_target_offset[index];
 }
 
 // Original $9E:EE23 uses the ordinary bounded allocator with source

@@ -7574,6 +7574,15 @@ void Module07_07_0F_FallingFadeIn() {  // 828ea1
   if (BYTE(darkening_or_lightening_screen))
     return;
   HIBYTE(tiledetect_which_y_pos[0]) = HIBYTE(link_y_coord) + (BYTE(link_y_coord) >= BYTE(tiledetect_which_y_pos[0]));
+  if (ZeldaAstOriginalCampaign()) {
+    // Original $82:8F4F/$8F5E branches both return at $8F70.
+    if ((BYTE(cur_palace_index_x2) == 6 && BYTE(dungeon_room_index) == 0x36) ||
+        (BYTE(cur_palace_index_x2) == 12 && BYTE(dungeon_room_index) == 0x21))
+      return;
+    dung_cur_floor--;
+    Dungeon_PlayBlipAndCacheQuadrantVisits();
+    return;
+  }
   Dungeon_SetBossMusicUnorthodox();
   if (BYTE(dungeon_room_index) == 0x89 || BYTE(dungeon_room_index) == 0x4f)
     return;
@@ -7605,7 +7614,7 @@ void Module07_07_10_LandLinkFromFalling() {  // 828ee0
 void Module07_07_11_CacheRoomAndSetMusic() {  // 828efa
   if (overworld_map_state == 5) {
     ResetThenCacheRoomEntryProperties();
-    Dungeon_PlayMusicIfDefeated();
+    if (!ZeldaAstOriginalCampaign()) Dungeon_PlayMusicIfDefeated();
     Graphics_LoadChrHalfSlot();
   }
 }

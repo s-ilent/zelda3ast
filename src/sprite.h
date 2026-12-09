@@ -112,6 +112,10 @@ void Sprite_AstRentalOffer(int k);
 void Sprite_AstPreparePotionShop(int k);
 // Original inventory bee hook: true when the actual spawn operation is required.
 bool Sprite_AstNeedsInventoryBee(void);
+int Sprite_AstSpawnInventoryBee(void);
+void Sprite_AstSpawnSparkle(int k, bool carry);
+unsigned Sprite_AstBeeTargetOffset(unsigned index);
+unsigned Sprite_AstBeeAttackLimit(unsigned variant);
 uint8 Sprite_AstRandom(bool *carry);
 bool Sprite_AstPrepSupported(unsigned type);
 bool Sprite_TryInitializeAst(int k);

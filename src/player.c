@@ -188,14 +188,14 @@ void Link_ControlHandler() {  // 87807f
           uint8 new_dmg = link_health_current - dmg;
           bool dead = original ? AstApplyPlayerDamage(dmg) : (!new_dmg || new_dmg >= 0xa8);
           if (dead) {
-            if (original) Die("Unsupported original AST player death");
             mapbak_TM = TM_copy;
             mapbak_TS = TS_copy;
             saved_module_for_menu = main_module_index;
             ZeldaSetMainModule(18);
             submodule_index = 1;
             countdown_for_blink = 0;
-            link_hearts_filler = 0;
+            if (original) g_ram[0xf374] = 0;
+            else link_hearts_filler = 0;
             new_dmg = 0;
           }
           if (!original) link_health_current = new_dmg;
@@ -1658,13 +1658,15 @@ void HandleDungeonLandingFromPit() {  // 879520
   subsubmodule_index = 0;
   submodule_index = 0;
   link_disable_sprite_damage = 0;
-  if (follower_indicator != 0 && follower_indicator != 3) {
+  uint8 *follower = ZeldaAstOriginalCampaign() ? &g_ram[0xf3ce] : &follower_indicator;
+  if (*follower != 0 && *follower != 3) {
     tagalong_var5 = 0;
-    if (follower_indicator == 13) {
-      follower_indicator = 0;
+    if (*follower == 13) {
+      *follower = 0;
       super_bomb_indicator_unk2 = 0;
       super_bomb_indicator_unk1 = 0;
-      follower_dropped = 0;
+      if (ZeldaAstOriginalCampaign()) g_ram[0xf3d5] = 0;
+      else follower_dropped = 0;
     } else {
       Follower_Initialize();
     }
@@ -1683,7 +1685,7 @@ void HandleDungeonLandingFromPit() {  // 879520
     link_some_direction_bits = link_direction_last;
     Link_ResetSwimmingState();
     link_is_on_lower_level = 1;
-    AncillaAdd_Splash(0x15, 1);
+    AncillaAdd_Splash(0x15, ZeldaAstOriginalCampaign() ? 0 : 1);
     link_player_handler_state = kPlayerState_Swimming;
     Link_ForceUnequipCape_quietly();
     link_state_bits = 0;
