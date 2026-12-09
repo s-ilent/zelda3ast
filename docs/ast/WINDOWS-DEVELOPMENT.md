@@ -33,14 +33,30 @@ public installer. The existing TCC/legacy MSVC and ALTTP paths are not removed.
 
 ## 2. Prepare private inputs once
 
-Extract your supplied `AST-PC-Corpus.zip` into `ast-corpus\` in the repository
-root (or use `--data` to point to another extracted directory). The convenience
-launcher expects the original names from that corpus:
+Only the selected episode's original ROM and matching supplemental ROM are
+required, plus the shared base asset pack. The complete research corpus and
+other episodes are not runtime requirements. For maintainers who already
+have the extracted corpus, the convenience launcher defaults to these names
+in `ast-corpus\` (or the directory selected by `--data`):
 
 - `BS Zelda no Densetsu - Inishie no Sekiban - Dai-N-wa (Japan) (SoundLink).bs`
   (1 MiB, N = 1–4)
 - `BS Zelda - Kodai no Sekiban (Week N).sfc` (2 MiB)
-- The US A Link to the Past ROM used only to build shared base assets.
+- The US A Link to the Past ROM is used only when generating shared base assets.
+
+For independently named files, specify `--rom` and `--supplement` directly:
+
+```bat
+python tools\ast\play.py 1 --rom "D:\Games\AST\week1.bs" --supplement "D:\Games\AST\week1-data.sfc" --data "D:\Games\AST"
+```
+
+`--data` also selects the parent directory for saves; explicit ROM paths can
+be anywhere. No other episode files are opened or checked. The intended
+public-release input is one supported ROM for the selected episode. The
+current native loader still needs the separate supplemental data and base
+asset pack; original SoundLink dumps lack required broadcast-delivered data.
+Single-file launch support, including supported restoration revisions, needs
+separate verified data-source work, not removal of ROM authentication.
 
 Do not substitute a patched English executable or headered ROM. The native
 loader checks the exact per-episode SHA-256 identities against the private
@@ -73,7 +89,7 @@ The launcher runs the shared desktop with its existing `--opening-preview`
 and `--modem offline` options and the normal `zelda3.ini`. The default
 identity is 1 and avatar is 0. For a different executable, configuration or
 asset pack use `--exe`, `--config`, or `--assets`; use `--data` for a different
-corpus directory. There is no new configuration file format.
+private input/save directory. There is no new configuration file format.
 
 The original keyboard controls remain arrows, X (A), Z (B), S (X), A (Y),
 Enter (Start), right Shift (Select), C (L), V (R). Controllers use the existing

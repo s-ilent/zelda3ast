@@ -17,7 +17,9 @@ def main(argv=None):
         argv, extra = argv[:split], argv[split + 1:]
     parser = argparse.ArgumentParser(description=__doc__, epilog='Pass optional native broadcast arguments after --.')
     parser.add_argument('episode', type=int, choices=range(1, 5))
-    parser.add_argument('--data', type=Path, default=ROOT / 'ast-corpus', help='directory containing extracted AST-PC-Corpus inputs')
+    parser.add_argument('--data', type=Path, default=ROOT / 'ast-corpus', help='private input/save directory; only the selected episode files are needed')
+    parser.add_argument('--rom', type=Path, help='explicit original ROM path for the selected episode')
+    parser.add_argument('--supplement', type=Path, help='explicit matching supplemental ROM path for the selected episode')
     parser.add_argument('--exe', type=Path, default=ROOT / ('bin/x64-Debug/zelda3.exe' if sys.platform == 'win32' else 'zelda3'))
     parser.add_argument('--assets', type=Path, default=ROOT / 'zelda3_assets.dat')
     parser.add_argument('--config', type=Path, default=ROOT / 'zelda3.ini')
@@ -33,8 +35,8 @@ def main(argv=None):
         parser.error('Only native broadcast option/value pairs are accepted after --')
     w = args.episode
     data, exe, assets, config = (p.resolve() for p in (args.data, args.exe, args.assets, args.config))
-    original = data / f'BS Zelda no Densetsu - Inishie no Sekiban - Dai-{w}-wa (Japan) (SoundLink).bs'
-    supplement = data / f'BS Zelda - Kodai no Sekiban (Week {w}).sfc'
+    original = args.rom.resolve() if args.rom else data / f'BS Zelda no Densetsu - Inishie no Sekiban - Dai-{w}-wa (Japan) (SoundLink).bs'
+    supplement = args.supplement.resolve() if args.supplement else data / f'BS Zelda - Kodai no Sekiban (Week {w}).sfc'
     for label, path in (('executable', exe), ('original SoundLink ROM', original), ('supplemental data ROM', supplement), ('base assets', assets), ('configuration', config)):
         if not path.is_file():
             parser.error(f'Missing {label}: {path}')
