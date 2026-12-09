@@ -167,18 +167,7 @@ bool Sprite_TryInitializeAst(int k) {
       break;
     }
     case 0xE4: SpritePrep_SmallKey(k); break;
-    case 0xEA: SpritePrep_HeartContainer(k); break;
-    case 0xEB:
-      // Original $85:EC02, including the scripted first-episode reward.
-      if (!player_is_indoors && BYTE(overworld_screen_index) == 0x0f && !g_ram[0x2b2] && !g_ram[0x1e0a]) {
-        sprite_ignore_projectile[k]++;
-        sprite_ai_state[k] = 2;
-      } else {
-        if (player_is_indoors && BYTE(dungeon_room_index) == 0x6b)
-          sprite_ai_state[k] = 3;
-        HeartUpgrade_CheckIfAlreadyObtained(k);
-      }
-      break;
+    case 0xEA: case 0xEB: SpritePrep_HeartContainer(k); break;
     default: abort();
   }
   return true;

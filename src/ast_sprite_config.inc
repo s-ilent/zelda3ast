@@ -25,7 +25,7 @@ static struct {
   uint8 weather_route_target[2][8], weather_route_walk[2][8][2], weather_route_vel[4];
   uint16 weather_door_pos, weather_door_mask, weather_door_match, weather_door_tiles[2];
   uint16 weather_npc_hidden_x[2], weather_npc_hidden_y[2];
-  uint16 witch_message[3];
+  uint16 witch_message[3], heart_piece_message[4];
   uint8 witch_episode_mask[4], witch_facing[4];
   uint8 barrier_x[124], barrier_y[124], barrier_size[124];
   uint16 ending_effect_x[8], ending_effect_y[8];
@@ -278,6 +278,14 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    // Original $85:EE43/EE47 selects separate message low/high tables.
+    const uint8 *piece_msg = rom + AstRomOffset(0x85ee43);
+    unsigned piece_lo = AstRead16(piece_msg + 1), piece_hi = AstRead16(piece_msg + 5);
+    if (piece_msg[0] != 0xb9 || piece_msg[3] != 0xeb || piece_msg[4] != 0xb9 ||
+        piece_lo < 0x8000 || piece_lo > 0xfffc || piece_hi < 0x8000 || piece_hi > 0xfffc) return false;
+    for (unsigned i = 0; i < 4; i++)
+      ast_sprites.heart_piece_message[i] = rom[AstRomOffset(0x850000 | piece_lo)+i] |
+                                          rom[AstRomOffset(0x850000 | piece_hi)+i] << 8;
     // Original $86:8B2A shopkeeper prep: first matching room byte,
     // followed by the actual thirteen-entry handler directory.
     const uint8 *shop = rom + AstRomOffset(0x868b56);
