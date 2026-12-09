@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import copy
 import sys
+import struct
 import tempfile
 import unittest
 import wave
@@ -49,6 +50,19 @@ class AlignmentTests(unittest.TestCase):
             align.validate(m, self.info)
         with self.assertRaises(ValueError):
             align.locate(self.m, -1)
+
+    def test_desktop_map(self):
+        data = align.pack_map(self.m, self.info)
+        self.assertEqual(struct.unpack('<4s7I32s', data[:64]),
+                         (b'ASLM', 1, 1, 4, 8000, 2, 80000, 2, bytes.fromhex(self.info['sha256'])))
+        self.assertEqual(struct.unpack('<8I', data[64:]), (360000, 362000, 1000, 17000, 363000, 365000, 18000, 34100))
+        msu = Path(self.tmp.name) / 'test.pcm'
+        msu.write_bytes(b'MSU1' + bytes(4) + bytes(400))
+        self.assertEqual(align.inspect(msu)['frames'], 100)
+        self.assertEqual(align.inspect(msu)['rate'], 44100)
+        msu.write_bytes(b'MSU1' + bytes(5))
+        with self.assertRaises(ValueError):
+            align.inspect(msu)
 
     def test_truncated(self):
         self.wav.write_bytes(self.wav.read_bytes()[:-4])

@@ -16,6 +16,8 @@ void ZeldaDiscardUnusedAudioFrames();
 void ZeldaRestoreMusicAfterLoad_Locked(bool is_reset);
 void ZeldaSaveMusicStateToRam_Locked();
 void ZeldaPushApuState();
+// Caller holds the audio lock.
+bool ZeldaApuHasPendingFrames(void);
 
 // Original AST only: cache validated ROM-backed startup, outdoor and dungeon transfers.
 bool ZeldaConfigureAstOverworldSpc(const uint8 *rom, size_t size);
