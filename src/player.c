@@ -1658,13 +1658,15 @@ void HandleDungeonLandingFromPit() {  // 879520
   subsubmodule_index = 0;
   submodule_index = 0;
   link_disable_sprite_damage = 0;
-  if (follower_indicator != 0 && follower_indicator != 3) {
+  uint8 *follower = ZeldaAstOriginalCampaign() ? &g_ram[0xf3ce] : &follower_indicator;
+  if (*follower != 0 && *follower != 3) {
     tagalong_var5 = 0;
-    if (follower_indicator == 13) {
-      follower_indicator = 0;
+    if (*follower == 13) {
+      *follower = 0;
       super_bomb_indicator_unk2 = 0;
       super_bomb_indicator_unk1 = 0;
-      follower_dropped = 0;
+      if (ZeldaAstOriginalCampaign()) g_ram[0xf3d5] = 0;
+      else follower_dropped = 0;
     } else {
       Follower_Initialize();
     }
@@ -1683,7 +1685,7 @@ void HandleDungeonLandingFromPit() {  // 879520
     link_some_direction_bits = link_direction_last;
     Link_ResetSwimmingState();
     link_is_on_lower_level = 1;
-    AncillaAdd_Splash(0x15, 1);
+    AncillaAdd_Splash(0x15, ZeldaAstOriginalCampaign() ? 0 : 1);
     link_player_handler_state = kPlayerState_Swimming;
     Link_ForceUnequipCape_quietly();
     link_state_bits = 0;
