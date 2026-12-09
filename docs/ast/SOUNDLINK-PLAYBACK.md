@@ -24,9 +24,8 @@ The signed offset is the position **in the selected media at broadcast minute
 minute 6 corresponds to six minutes into the file; `-10000` means the file
 starts ten seconds after minute 6. These are examples, not measured offsets for
 any specific pack. Align recordings with the existing SoundLink alignment
-research/tool; for edited material, prepare a continuous timeline with explicit
-silence for missing intervals. This implementation supports one offset, not
-piecewise time warping or automatically matching dialogue. Original mixed-in
+research/tool; for edited material, use the measured interval map below. Offset mode supports
+one offset, not piecewise time warping or automatically matching dialogue. Original mixed-in
 SFX remain in Japanese recordings; live native SFX are not suppressed.
 
 The host reads the original minute and countdown under its existing audio
@@ -59,3 +58,27 @@ boot verification for arguments). These generate original synthetic marker
 tracks with a distinct lead-in; actual SDL PCM must contain the selected marker
 and the native SPC contribution while fresh/reloaded gameplay returns indoors.
 The ordinary save suite runs without programme audio and remains mandatory.
+
+## Edited or incomplete recordings
+
+Use the existing private alignment JSON with measured anchor pairs. Export a
+compact read-only map directly from either WAV or MSU1 PCM:
+
+    python3 tools/ast/soundlink_align.py PRIVATE_FILE --manifest PRIVATE.json --export-map PRIVATE.map
+
+Replace `--broadcast-offset-ms SIGNED_MS` with `--broadcast-map PRIVATE.map`
+in the launch arguments. The game checks the selected episode and source
+category, PCM format, SHA-256 of the open audio file, and ordered non-overlapping
+intervals before starting the audio device. All map intervals are half-open;
+unaligned broadcast time leaves native SPC only. It does not join across cuts,
+play discarded media, or extrapolate. Each interval is interpolated at its own
+measured rate; no pitch-preserving time stretch is attempted. This uses the same
+nominal 60-poll clock and bounded jitter policy as offset mode. The map is private
+user-supplied measurement data, not evidence that the source is authentic.
+No actual recording-specific anchors are supplied here.
+
+The map is little-endian: `ASLM`, seven uint32 values (version 1, episode,
+kind 1 clean Japanese/2 mixed Japanese/3 reconstruction/4 synthetic, rate,
+channels, PCM frames, interval count up to 4096), followed by 32 SHA-256 bytes
+and four uint32 values per interval (start ms, end ms, first frame, end frame).
+Synthetic maps are only accepted by the standalone unit test, not the game.

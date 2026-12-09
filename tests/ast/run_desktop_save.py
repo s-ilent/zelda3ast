@@ -16,6 +16,9 @@ import tempfile
 import zipfile
 import struct
 import wave
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/ast"))
+import soundlink_align as align
 
 
 def main():
@@ -32,7 +35,10 @@ def main():
     parser.add_argument('--late-audio', action='store_true', help='delay first real callback to exercise startup queue drain')
     parser.add_argument('--programme-kind', choices=('japanese-recording', 'english-recreation'),
                         help='mix synthetic WAV or MSU1 through the actual SDL callback')
+    parser.add_argument('--programme-map', action='store_true', help='use a measured-style map with a deliberate gap and cut')
     args = parser.parse_args()
+    if args.programme_map and not args.programme_kind:
+        parser.error('--programme-map requires --programme-kind')
     if args.programme_kind and not args.audio_samples:
         parser.error('--programme-kind requires --audio-samples')
     if args.late_audio and not args.audio_samples:
@@ -63,6 +69,16 @@ def main():
                     f.writeframes(data)
             else:
                 media.write_bytes(b'MSU1' + struct.pack('<I', 0) + data)
+            if args.programme_map:
+                actual = align.inspect(media)
+                def anchor(ms, frame):
+                    return dict(ms=ms, frame=frame, uncertainty_ms=0, evidence='synthetic test anchor')
+                for week in range(1, 5):
+                    m = dict(version=1, episode=week, kind='original-mixed' if args.programme_kind == 'japanese-recording' else 'reconstruction',
+                             provenance='synthetic test fixture, no real programme audio', pcm=actual, segments=[
+                                 dict(anchors=[anchor(360000, rate * 2), anchor(361000, rate * 3)]),
+                                 dict(anchors=[anchor(362000, rate * 4), anchor(394000, rate * 36)])])
+                    (root / f'programme{week}.map').write_bytes(align.pack_map(m, actual))
         # Test-only fast, muted software renderer. Never read a user's config.
         (root / 'zelda3.ini').write_text('[Graphics]\nOutputMethod=SDL-Software\nWindowScale=1\nNewRenderer=1\n[General]\nDisableFrameDelay=1\n')
 
@@ -89,7 +105,7 @@ def main():
             if args.programme_kind:
                 env['AST_TEST_PROGRAMME'] = '1'
                 command += ['--broadcast-audio', str(media), '--broadcast-kind', args.programme_kind,
-                            '--broadcast-offset-ms', '2000']
+                            *(['--broadcast-map', str(root / f'programme{w}.map')] if args.programme_map else ['--broadcast-offset-ms', '2000'])]
             result = subprocess.run(command, cwd=case if args.audio_samples else root, env=env, capture_output=True, text=True, timeout=75)
             assert result.returncode == expect, (w, i, a, mode, result.returncode, result.stdout, result.stderr)
             if (expect == 0 or conflict) and mode == '--opening-preview':

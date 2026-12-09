@@ -8,7 +8,7 @@ static void Fill(int16 *p, unsigned n, int16 value) {
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 5);
+  assert(argc == 9);
   AstSoundLink s = {0};
   int16 out[9600 * 2];
   // 44.1 kHz stereo MSU1: second 0 = +/-1000, second 1 = +/-2000.
@@ -60,5 +60,34 @@ int main(int argc, char **argv) {
   AstSoundLinkClose(&s);
   assert(!AstSoundLinkOpen(&s, argv[4], 0, 44100));
   assert(!s.file);
+  assert(AstSoundLinkOpen(&s, argv[5], 0, 48000));
+  assert(!AstSoundLinkLoadMap(&s, argv[6], 1, 4)); // wrong week
+  assert(!AstSoundLinkLoadMap(&s, argv[6], 2, 1)); // wrong provenance category
+  assert(!AstSoundLinkLoadMap(&s, argv[7], 2, 4)); // wrong SHA
+  assert(!AstSoundLinkLoadMap(&s, argv[8], 2, 4)); // overlap
+  assert(AstSoundLinkLoadMap(&s, argv[6], 2, 4));
+  AstSoundLinkSync(&s, 6, 3600);
+  Fill(out, 8, 10);
+  assert(AstSoundLinkMix(&s, out, 4, 2) == 4);
+  for (unsigned i = 0; i < 8; ++i) assert(out[i] == 1121);
+  // Last 1/60s before cut: no interpolation into discarded media, then gap.
+  AstSoundLinkSync(&s, 6, 3541);
+  Fill(out, 2400, 10);
+  assert(AstSoundLinkMix(&s, out, 1200, 2) == 800);
+  for (unsigned i = 0; i < 2400; ++i) assert(out[i] == (i < 1600 ? 1121 : 10));
+  AstSoundLinkSync(&s, 6, 3540);
+  Fill(out, 8, 10); assert(!AstSoundLinkMix(&s, out, 4, 2));
+  for (unsigned i = 0; i < 8; ++i) assert(out[i] == 10);
+  AstSoundLinkSync(&s, 6, 3480);
+  Fill(out, 8, 10); assert(AstSoundLinkMix(&s, out, 4, 2) == 4);
+  for (unsigned i = 0; i < 8; ++i) assert(out[i] == -2212);
+  // Return to first interval on backwards clock correction.
+  AstSoundLinkSync(&s, 6, 3600);
+  Fill(out, 8, 0); assert(AstSoundLinkMix(&s, out, 4, 2) == 4);
+  for (unsigned i = 0; i < 8; ++i) assert(out[i] == 1111);
+  AstSoundLinkSync(&s, 6, 3360);
+  Fill(out, 8, 0); assert(!AstSoundLinkMix(&s, out, 4, 2));
+  AstSoundLinkClose(&s);
+  puts("PASS: authenticated piecewise map, cut, gap, drift, backwards jump, EOF, invalid maps");
   puts("PASS: MSU1/WAV, exact resampling, stereo/mono, mixing/clipping, clock stall/jump, negative offset, EOF, malformed input");
 }

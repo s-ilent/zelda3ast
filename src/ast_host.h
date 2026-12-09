@@ -14,8 +14,9 @@ int AstHostRun(int argc, char **argv);
 int AstHostPrepare(int argc, char **argv, bool *opening_preview);
 // Explicit programme selection is independent of ROM and packet provenance.
 typedef struct AstHostProgramme {
-  const char *path, *kind;
+  const char *path, *kind, *map;
   int32 offset_ms;
+  unsigned episode;
 } AstHostProgramme;
 const AstHostProgramme *AstHostGetProgramme(void);
 // Desktop preview: validate and initialize through the first NMI boundary;

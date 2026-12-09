@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import re
+import struct
 import wave
 from pathlib import Path
 from fractions import Fraction
@@ -20,6 +21,14 @@ def inspect(path):
     with path.open('rb') as f:
         for chunk in iter(lambda: f.read(1024 * 1024), b''):
             h.update(chunk)
+    # MSU1: 8-byte header followed by 44.1 kHz stereo S16LE samples.
+    with path.open('rb') as f:
+        header = f.read(8)
+        if header[:4] == b'MSU1':
+            n = path.stat().st_size - 8
+            if len(header) != 8 or n <= 0 or n % 4 or int.from_bytes(header[4:], 'little') >= n // 4:
+                raise ValueError('invalid MSU1 PCM')
+            return dict(sha256=h.hexdigest(), rate=44100, frames=n // 4, channels=2)
     with wave.open(str(path), 'rb') as w:
         rate, frames = w.getframerate(), w.getnframes()
         channels, width = w.getnchannels(), w.getsampwidth()
@@ -82,23 +91,40 @@ def report(m):
                     for a, b in (s['anchors'] for s in m['segments'])])
 
 
+def pack_map(m, actual):
+    """Pack already validated private alignment data; keep source hash and role."""
+    validate(m, actual)
+    kinds = {'original-clean': 1, 'original-mixed': 2, 'reconstruction': 3, 'synthetic': 4}
+    integer(actual['rate'], 8000, 96000)
+    integer(actual['frames'], 1, 0x7fffffff // (actual['channels'] * 2))
+    integer(len(m['segments']), 0, 4096)
+    header = struct.pack('<4s7I32s', b'ASLM', 1, m['episode'], kinds[m['kind']], actual['rate'],
+                         actual['channels'], actual['frames'], len(m['segments']), bytes.fromhex(actual['sha256']))
+    return header + b''.join(struct.pack('<4I', a['ms'], b['ms'], a['frame'], b['frame'])
+                            for a, b in (s['anchors'] for s in m['segments']))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('wav', type=Path)
     p.add_argument('--manifest', type=Path)
     p.add_argument('--at-ms', type=int)
+    p.add_argument('--export-map', type=Path, help='write private desktop alignment map; never overwrite')
     args = p.parse_args()
     try:
         info = inspect(args.wav)
         if args.manifest is None:
-            if args.at_ms is not None:
-                p.error('--at-ms requires --manifest')
+            if args.at_ms is not None or args.export_map is not None:
+                p.error('--at-ms and --export-map require --manifest')
             result = info
         else:
             m = validate(json.loads(args.manifest.read_text(encoding='utf-8')), info)
+            if args.export_map is not None:
+                with args.export_map.open('xb') as out:
+                    out.write(pack_map(m, info))
             result = report(m) if args.at_ms is None else dict(ms=args.at_ms, frame=locate(m, args.at_ms))
         print(json.dumps(result, indent=2))
-    except (OSError, EOFError, ValueError, KeyError, TypeError, wave.Error) as e:
+    except (OSError, EOFError, ValueError, KeyError, TypeError, wave.Error, struct.error) as e:
         p.exit(1, f'{e}\n')
 
 
