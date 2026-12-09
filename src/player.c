@@ -211,6 +211,8 @@ void Link_ControlHandler() {  // 87807f
     case kPlayerState_RecoilWall:
     case kPlayerState_SpinAttacking:
     case kPlayerState_StartDash:
+    case kPlayerState_Ether:
+    case kPlayerState_Bombos:
     case kPlayerState_AsleepInBed:
       break;
     default:
@@ -2962,6 +2964,9 @@ void LinkItem_Ether() {  // 87a494
 
 void LinkState_UsingEther() {  // 87a50f
   flag_unk1++;
+  // Original AST starts the effect in the broadcast scheduler; the
+  // player's handler only publishes the active animation flag.
+  if (ZeldaAstOriginalCampaign()) return;
   if (!sign8(--link_delay_timer_spin_attack))
     return;
 
@@ -3011,6 +3016,9 @@ void LinkItem_Bombos() {  // 87a569
 
 void LinkState_UsingBombos() {  // 87a5f7
   flag_unk1++;
+  // Original AST starts the effect in the broadcast scheduler; the
+  // player's handler only publishes the active animation flag.
+  if (ZeldaAstOriginalCampaign()) return;
   if (!sign8(--link_delay_timer_spin_attack))
     return;
 

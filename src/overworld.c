@@ -816,7 +816,11 @@ void OverworldOverlay_HandleRain() {  // 82a4cd
 
 void Module09_00_PlayerControl() {  // 82a53c
   if (ZeldaAstOriginalCampaign()) {
-    if (trigger_special_entrance || flag_custom_spell_anim_active)
+    // The scheduler owns the spell and the ordinary graphics loader clears
+    // its animation lock after the two half-slot restoration passes.
+    bool automatic_spell = link_player_handler_state == kPlayerState_Ether || link_player_handler_state == kPlayerState_Bombos;
+    bool restoring_spell_graphics = load_chr_halfslot_even_odd == 1 || load_chr_halfslot_even_odd == 2;
+    if (trigger_special_entrance || (flag_custom_spell_anim_active && !automatic_spell && !restoring_spell_graphics))
       Die("AST outdoor scripted entrance or spell handler not ported");
     // Original $87:8041 dispatch slot 13: diagonal upward ledge hop.
     bool ordinary_ground = link_player_handler_state == kPlayerState_Ground && !link_auxiliary_state;
@@ -826,12 +830,12 @@ void Module09_00_PlayerControl() {  // 82a53c
     // Original $87:86C5: auxiliary 1 is also used for a drop into deep water.
     bool water_drop = link_player_handler_state == kPlayerState_RecoilOther && link_auxiliary_state == 1 && link_is_in_deep_water;
     bool shovel_action = link_position_mode == 1 && current_item_active == 21 && (button_mask_b_y & 0x40);
-    if (!flag_is_link_immobilized && ((!ordinary_ground && !ledge_hop && !swimming && !water_drop) ||
+    if (!automatic_spell && !flag_is_link_immobilized && ((!ordinary_ground && !ledge_hop && !swimming && !water_drop) ||
         link_give_damage || link_cape_mode || link_is_running || link_item_in_hand || link_state_bits || (link_position_mode && !shovel_action)))
       Die("AST outdoor player mechanic not ported");
-    if (((joypad1H_last & kJoypadH_Y) && current_item_y != 21) ||
+    if (!automatic_spell && (((joypad1H_last & kJoypadH_Y) && current_item_y != 21) ||
         (joypad1H_last & (kJoypadH_B | kJoypadH_Select | kJoypadH_Start)) ||
-        (joypad1L_last & (kJoypadL_A | kJoypadL_X | kJoypadL_L | kJoypadL_R)))
+        (joypad1L_last & (kJoypadL_A | kJoypadL_X | kJoypadL_L | kJoypadL_R))))
       Die("AST outdoor action handler not ported");
   }
   if (!(flag_custom_spell_anim_active | flag_is_link_immobilized | flag_block_link_menu | trigger_special_entrance)) {
