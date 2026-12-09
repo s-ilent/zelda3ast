@@ -311,6 +311,13 @@ void OpenGLRenderer_Create(struct RendererFuncs *funcs, bool use_opengl_es);
 #undef main
 int main(int argc, char** argv) {
   argc--, argv++;
+  // The existing leading --config option belongs to the shared host.
+  // Resolve it before dispatching campaign-specific arguments.
+  const char *config_file = NULL;
+  if (argc >= 2 && strcmp(argv[0], "--config") == 0) {
+    config_file = argv[1];
+    argc -= 2, argv += 2;
+  }
   if (AstHostRequested(argc, argv)) {
     // Explicit AST input, before config/chdir and the default ALTTP path.
     // Use the shared audio lock for startup and the desktop frame loop.
@@ -323,13 +330,8 @@ int main(int argc, char** argv) {
     }
     argc = 0; // Never interpret an AST argument as an ALTTP ROM.
   }
-  const char *config_file = NULL;
-  if (!g_ast_preview && argc >= 2 && strcmp(argv[0], "--config") == 0) {
-    config_file = argv[1];
-    argc -= 2, argv += 2;
-  } else if (!g_ast_preview) {
+  if (!g_ast_preview && !config_file)
     SwitchDirectory();
-  }
   ParseConfigFile(config_file);
   const AstHostProgramme *programme = g_ast_preview ? AstHostGetProgramme() : NULL;
   if (programme && !g_config.enable_audio) {

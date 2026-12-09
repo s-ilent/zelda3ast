@@ -52,6 +52,7 @@ static int Usage(void) {
         "Usage: zelda3 --campaign ast --boot-check --episode 1..4 --rom ORIGINAL\n"
         "  --supplement DATA --assets zelda3_assets.dat --identity 1..7 --avatar 0..1\n"
         "  --modem idle|unavailable|offline (--fresh | --sram FILE)\n"
+        "The shared desktop --config FILE option may precede --campaign.\n"
         "Experimental desktop opening: replace --boot-check with\n"
         "  --opening-preview and use --modem offline.\n"
         "Optional preview only: --save-out FILE (explicit SRAM output).\n"
