@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 
 SOURCE_ROOTS = ('src/', 'snes/', 'third_party/', 'assets/', 'other/')
 TEST_SUFFIXES = ('.py', '.c', '.h', '.json', '.csv')
@@ -125,6 +126,12 @@ def verify(results, repo, ref='HEAD'):
     if test_names is not None:
         require(set(tests) == set(test_names), 'Missing committed mandatory test files')
         verify_export_manifest(results, repo, commit, report, test_names)
+    validate_evidence(results, report, contents)
+    return commit
+
+
+def validate_evidence(results, report, contents):
+    """Apply exactly the same coverage and control checks to either input mode."""
     expected = json.loads(contents['input-hashes.json'])
     require(report.get('expected_rom_sha256') == expected, 'ROM manifest differs from candidate')
     require(report.get('validated_rom_sha256') == {key: expected[key] for key in ROM_KEYS},
@@ -153,6 +160,46 @@ def verify(results, repo, ref='HEAD'):
         if optional and name.startswith('us-'):
             require(sha((results / ('pristine-' + label + '.stdout')).read_bytes()) == controls[name],
                     'Raw pristine control hash differs: ' + name)
+
+
+def verify_export(results, source, manifest_path, candidate=None):
+    """Authenticate a source export against independently acquired Git metadata.
+
+    Never treat the report's own manifest as a trust anchor. The caller must
+    obtain the supplied manifest from the candidate's Git object metadata.
+    This checks evidence consistency only; it does not execute the ROMs.
+    """
+    from run_export_gate import copy_verified, TEST_FILES
+    report = json.loads((results / 'verification-report.json').read_text())
+    require(report.get('suite') == 'full' and report.get('mandatory_gate') is True
+            and report.get('status') == 'PASS', 'Not a completed passing mandatory full gate')
+    require(report.get('source_kind') == 'verified-export'
+            and report.get('test_files_scope') == 'mandatory-inputs',
+            'Not a verified-export mandatory report')
+    evidence_path = results / 'source-export-manifest.json'
+    require(manifest_path.resolve() != evidence_path.resolve(),
+            'Supply an independently acquired manifest, not the report manifest')
+    raw = evidence_path.read_bytes()
+    require(sha(raw) == report.get('export_manifest_sha256'), 'Export manifest hash differs')
+    manifest = json.loads(manifest_path.read_bytes())
+    require(json.loads(raw) == manifest, 'Evidence manifest differs from supplied manifest')
+    commit = manifest['commit']
+    if candidate is not None:
+        require(candidate == commit, 'Manifest commit differs from requested candidate')
+    # Recompute every required blob and all five engine trees from source bytes.
+    with tempfile.TemporaryDirectory() as temp:
+        t = Path(temp)
+        authenticated = {}
+        copy_verified(source.resolve(), t / 'source', t / 'tests', manifest, authenticated)
+        for key in ('source_head', 'source_commit_tree', 'source_trees',
+                    'source_files_sha256', 'test_files_sha256'):
+            require(report.get(key) == authenticated[key],
+                    'Report differs from authenticated export: ' + key)
+        require(set(authenticated['test_files_sha256']) == set(TEST_FILES),
+                'Missing committed mandatory test files')
+        contents = {name: (t / 'tests' / name).read_bytes()
+                    for name in ('input-hashes.json', 'ast81-regression.csv')}
+        validate_evidence(results, report, contents)
     return commit
 
 
@@ -160,10 +207,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('results', type=Path)
     parser.add_argument('--repo', type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument('--candidate', default='HEAD')
+    parser.add_argument('--candidate', help='Git ref, or exact commit ID with --export-manifest (default HEAD for Git)')
+    parser.add_argument('--export-manifest', type=Path,
+                        help='independently obtained Git object manifest; --repo points to source export')
     args = parser.parse_args()
     try:
-        commit = verify(args.results, args.repo, args.candidate)
+        commit = (verify_export(args.results, args.repo, args.export_manifest, args.candidate)
+                  if args.export_manifest else verify(args.results, args.repo, args.candidate or 'HEAD'))
     except (ValueError, KeyError, TypeError, OSError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f'Gate evidence rejected: {exc}\n')
     print(f'Gate evidence consistent with {commit}; not an independent ROM verification.')
