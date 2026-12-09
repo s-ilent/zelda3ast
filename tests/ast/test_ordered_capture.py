@@ -59,10 +59,25 @@ class OrderedCaptureTests(unittest.TestCase):
         self.assertEqual(self.recorded, ['a', 'b'])
 
     def test_timeout_retains_partial_output(self):
-        execution = execute_probe([sys.executable, '-c', 'import time; print("prefix", flush=True); time.sleep(5)'], capture_output=True, timeout=1)
+        # Simulate the actual subprocess exception: process startup latency
+        # must not decide whether this wrapper preserves the returned bytes.
+        command = [sys.executable, '-c', 'print("prefix")']
+        exc = subprocess.TimeoutExpired(command, 1, output=b'prefix\n', stderr=b'diagnostic\n')
+        with patch('verification_integrity.subprocess.run', side_effect=exc) as run:
+            with patch('verification_integrity.time.monotonic', side_effect=[10, 10.25]):
+                execution = execute_probe(command, capture_output=True, timeout=1)
+        run.assert_called_once_with(command, check=False, capture_output=True, timeout=1)
         with self.assertRaises(subprocess.TimeoutExpired) as caught:
             execution.result()
+        self.assertIs(caught.exception, exc)
         self.assertEqual(caught.exception.stdout, b'prefix\n')
+        self.assertEqual(caught.exception.stderr, b'diagnostic\n')
+        self.assertEqual(execution.seconds, 0.25)
+
+    def test_real_subprocess_timeout(self):
+        execution = execute_probe([sys.executable, '-c', 'import time; time.sleep(30)'], capture_output=True, timeout=1)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            execution.result()
         self.assertGreater(execution.seconds, 0)
 
     def test_invalid_plan_or_consumption(self):
@@ -81,14 +96,14 @@ class OrderedCaptureTests(unittest.TestCase):
 
     def test_world_plan_keeps_all_required_cases(self):
         specs = list(probe_specs(Path('/build'), Path('/assets.dat')))
-        self.assertEqual(len(specs), 99)
+        self.assertEqual(len(specs), 104)
         self.assertEqual({label for label, _, _ in specs}, REQUIRED_CASES)
         self.assertEqual(specs[0][1], ['/build/original_overworld_loading_reconcile_probe', '/build/original1.bs', '/assets.dat', '1', '/build/supplement1.sfc'])
         self.assertEqual(specs[0][2], dict(capture_output=True, text=True, timeout=480))
         self.assertEqual(specs[1][1][-1], 'direct-opening')
         self.assertEqual(specs[6][1][0], '/build/original_custom_actor_probe')
         self.assertEqual(specs[7][1][0], '/build/original_buzzblob_active_probe')
-        self.assertEqual(specs[30][1][-1], 'roundtrip')
+        self.assertEqual(specs[32][1][-1], 'roundtrip')
         self.assertEqual(specs[-1][1][-1], 'extended')
 
 

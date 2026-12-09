@@ -823,8 +823,10 @@ void Module09_00_PlayerControl() {  // 82a53c
     // Original slot 6 uses the shared recoil handler for vertical ledge hops.
     bool ledge_hop = (link_player_handler_state == 13 || link_player_handler_state == kPlayerState_RecoilOther) && link_auxiliary_state == 2;
     bool swimming = link_player_handler_state == kPlayerState_Swimming && !link_auxiliary_state;
+    // Original $87:86C5: auxiliary 1 is also used for a drop into deep water.
+    bool water_drop = link_player_handler_state == kPlayerState_RecoilOther && link_auxiliary_state == 1 && link_is_in_deep_water;
     bool shovel_action = link_position_mode == 1 && current_item_active == 21 && (button_mask_b_y & 0x40);
-    if (!flag_is_link_immobilized && ((!ordinary_ground && !ledge_hop && !swimming) ||
+    if (!flag_is_link_immobilized && ((!ordinary_ground && !ledge_hop && !swimming && !water_drop) ||
         link_give_damage || link_cape_mode || link_is_running || link_item_in_hand || link_state_bits || (link_position_mode && !shovel_action)))
       Die("AST outdoor player mechanic not ported");
     if (((joypad1H_last & kJoypadH_Y) && current_item_y != 21) ||

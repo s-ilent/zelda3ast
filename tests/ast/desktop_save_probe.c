@@ -13,6 +13,35 @@ static _Atomic unsigned frames;
 static unsigned scheduled = ~0u, outdoor_frames, outdoor_moves, indoor_frames, indoor_moves;
 static bool quit, outside;
 static uint16_t held, x, y;
+static unsigned pause_state, pause_frame, paused_minute, paused_countdown;
+static Uint32 pause_at, resumed_at, first_present;
+static unsigned resume_span;
+
+static void TogglePause(void) {
+  SDL_Event e = {0};
+  e.type = SDL_KEYDOWN;
+  e.key.keysym.sym = SDLK_p;
+  e.key.keysym.mod = KMOD_SHIFT;
+  e.key.state = SDL_PRESSED;
+  assert(SDL_PushEvent(&e) == 1);
+  e.type = SDL_KEYUP; e.key.state = 0;
+  assert(SDL_PushEvent(&e) == 1);
+}
+
+// Pause via ordinary SDL key events, not a host or game-state write.
+static void PauseRoute(void) {
+  if (!pause_state && outdoor_frames == 4) {
+    pause_state = 1; pause_frame = frames; pause_at = SDL_GetTicks();
+    paused_minute = g_ram[0x1ffff]; paused_countdown = WORD(g_ram[0x1fffa]);
+    TogglePause();
+  } else if (pause_state == 1) {
+    assert(frames == pause_frame && g_ram[0x1ffff] == paused_minute &&
+           WORD(g_ram[0x1fffa]) == paused_countdown);
+    if (SDL_GetTicks() - pause_at >= 350) {
+      pause_state = 2; resumed_at = SDL_GetTicks(); TogglePause();
+    }
+  }
+}
 
 static void Key(unsigned bit, bool down) {
   static const SDL_Keycode keys[12] = {[4]=SDLK_UP,[5]=SDLK_DOWN,[6]=SDLK_LEFT,[7]=SDLK_RIGHT,[8]=SDLK_x};
@@ -63,10 +92,18 @@ static bool PlayRoute(void) {
 
 int SDL_PollEvent(SDL_Event *e) {
   static int (*real)(SDL_Event *); if (!real) real=dlsym(RTLD_NEXT,"SDL_PollEvent");
+  if (!quit && getenv("AST_TEST_PAUSE")) PauseRoute();
   if (!quit && scheduled != frames) {
     scheduled = frames;
     bool finish = getenv("AST_TEST_ROUTE") ? PlayRoute() : frames >= 32;
     if (finish) {
+      if (getenv("AST_TEST_PAUSE")) {
+        assert(pause_state == 3);
+        printf("PAUSE_ROUTE paused_ms=%u first_to_ninth_ms=%u\n", resumed_at - pause_at, resume_span);
+        fflush(stdout);
+        // Eight 60 Hz frame intervals should take ~133 ms, not a catch-up burst.
+        assert(resume_span >= 100);
+      }
       assert(!g_zenv.ast_reference_seeded && g_zenv.sram_size==0x4000);
       const char *path=getenv("AST_TEST_SRAM"); assert(path);
       FILE *f=fopen(path,"wb"); assert(f && fwrite(g_zenv.sram,1,g_zenv.sram_size,f)==g_zenv.sram_size && !fclose(f));
@@ -87,6 +124,13 @@ int SDL_PollEvent(SDL_Event *e) {
 void SDL_RenderPresent(SDL_Renderer *r) {
   static void (*real)(SDL_Renderer *); if (!real) real=dlsym(RTLD_NEXT,"SDL_RenderPresent");
   ++frames; real(r);
+  if (pause_state == 2) {
+    if (frames == pause_frame + 1) first_present = SDL_GetTicks();
+    if (frames == pause_frame + 9) {
+      resume_span = SDL_GetTicks() - first_present;
+      pause_state = 3;
+    }
+  }
 }
 
 // Forward the real device callback and observe, rather than synthesize, PCM.
