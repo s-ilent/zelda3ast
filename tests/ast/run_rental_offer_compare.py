@@ -83,11 +83,12 @@ def main():
                 'init': f'week={week} init_cases=3840 child_offers=1248 instructions=805592',
                 'active': f'week={week} cases=65536 accepted=4352 dialogues=12256 instructions=331524608',
                 'choice': f'week={week} choice_cases=3072 changed=24 confirmed=720 instructions=182172',
+                'prompt': f'week={week} prompts=8 frames=896 instructions=4002416',
             }[mode]
             assert r.stdout.strip() == expected and not r.stderr, (r.stdout, r.stderr)
             return r.stdout.strip()
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            for line in pool.map(run_case, ((w, m) for w in range(1,5) for m in ('prep','init','active','choice'))):
+            for line in pool.map(run_case, ((w, m) for w in range(1,5) for m in ('prep','init','active','choice','prompt'))):
                 print(line, flush=True)
 
 

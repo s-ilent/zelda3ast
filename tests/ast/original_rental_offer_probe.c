@@ -142,11 +142,45 @@ static int Test_choice(int argc,char **argv) {
   printf("week=%u choice_cases=%u changed=%u confirmed=%u instructions=%llu\n",week,cases,changed,confirmed,instructions);snes_free(sn);return 0;
 }
 
+static unsigned Run(Snes *sn, unsigned pc, unsigned *low) {
+  Cpu*c=sn->cpu;c->k=c->db=0x8e;c->pc=pc;c->dp=0;c->e=false;c->sp=0x1fd;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+  sn->ram[0x1fe]=0xff;sn->ram[0x1ff]=0x7f;unsigned n=0;
+  while(c->k!=0x8e||c->pc!=0x8000||c->sp!=0x1ff){assert(++n<1000000);cpu_runOpcode(c);if(c->sp<*low)*low=c->sp;while(sn->dma->dmaBusy)dma_doDma(sn->dma);}return n;
+}
+static int Test_prompt(int argc,char **argv) {
+  assert(argc==4);unsigned week=atoi(argv[3]);size_t rs,as;uint8 *rom=ReadWholeFile(argv[1],&rs),*assets=ReadWholeFile(argv[2],&as);
+  assert(ZeldaInstallAssetPack(assets,as));ZeldaInitializeAst();ZeldaSetLanguage(NULL);assert(ZeldaConfigureAstCampaign(rom,rs,week));
+  uint8 ref[0x20000];Snes *sn=snes_init(ref);cart_load(sn->cart,1,rom,rs,0x4000);sn->astReference=true;
+  unsigned cases=0,frames=0;unsigned long long instructions=0;
+  for(unsigned msgidx=0;msgidx<4;msgidx++)for(unsigned choice=0;choice<2;choice++) {
+    snes_reset(sn,true);ppu_reset(g_zenv.ppu);memset(g_ram,0,sizeof ref);
+    ZeldaAstBuildMessagePointers();ZeldaAstBuildGlyphIndex();dialogue_message_index=(unsigned[]){0x2a,0x30,0xec,0xed}[msgidx];ZeldaAstLoadDialogueBuffer();dialogue_msg_read_pos=dialogue_msg_src_offs=0;text_next_position=0;text_render_state=3;dialogue_text_color=0x20;dialogue_scroll_speed=1;vwf_line_speed=vwf_line_speed_cur=1;
+    memcpy(ref,g_ram,sizeof ref);unsigned low=0x1ff,inputs=0;
+    for(unsigned f=0;text_render_state!=4;f++) {
+      assert(f<2000);unsigned cmd=g_ram[0x11200+dialogue_msg_read_pos]&0x7f;unsigned rc=ref[0x11200+WORD(ref[0x1cd9])]&0x7f;assert(cmd==rc);
+      uint8 h=0,l=0;
+      if(cmd==0x7e && !text_wait_countdown2) l=0x80;
+      if(cmd==0x68 && !text_wait_countdown2) {if(choice_in_multiselect_box!=choice)h=4;else l=0x80;inputs++;}
+      filtered_joypad_H=ref[0xf4]=h;filtered_joypad_L=ref[0xf6]=l;
+      instructions+=Run(sn,0x9c9b,&low);ZeldaAstDrawDialogueCharacter();
+      unsigned diff=0;for(unsigned a=16;a<sizeof ref;a++)if(!(a>low&&a<=0x1ff)&&g_ram[a]!=ref[a]){if(diff++<20)fprintf(stderr,"%05x native=%02x ref=%02x\n",a,g_ram[a],ref[a]);}
+      if(diff){fprintf(stderr,"week=%u message=%u choice=%u frame=%u cmd=%x diff=%u\n",week,msgidx,choice,f,cmd,diff);return 1;}assert(!memcmp(g_zenv.sram,sn->cart->ram,0x4000));
+      assert(!memcmp(g_zenv.ppu->vram,sn->ppu->vram,sizeof(sn->ppu->vram)));
+      assert(!memcmp(g_zenv.ppu->cgram,sn->ppu->cgram,sizeof(sn->ppu->cgram)));
+      assert(!memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam)));
+      frames++;
+    }
+    assert(choice_in_multiselect_box==choice && inputs==1+choice);cases++;
+  }
+  printf("week=%u prompts=%u frames=%u instructions=%llu\n",week,cases,frames,instructions);snes_free(sn);return 0;
+}
+
 int main(int argc, char **argv) {
   assert(argc == 5);
   if (!strcmp(argv[4], "prep")) return Test_prep(4,argv);
   if (!strcmp(argv[4], "init")) return Test_init(4,argv);
   if (!strcmp(argv[4], "active")) return Test_active(4,argv);
   if (!strcmp(argv[4], "choice")) return Test_choice(4,argv);
+  if (!strcmp(argv[4], "prompt")) return Test_prompt(4,argv);
   return 2;
 }
