@@ -524,6 +524,9 @@ int main(int argc, char** argv) {
 
     if (g_paused != audiopaused) {
       audiopaused = g_paused;
+      // An AST pause freezes the native clock and the programme together.
+      // Do not repay the elapsed pause as a burst of logical frames.
+      if (g_ast_preview) lastTick = SDL_GetTicks();
       if (device)
         SDL_PauseAudioDevice(device, audiopaused);
     }
