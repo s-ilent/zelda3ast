@@ -252,6 +252,8 @@ void TileDetection_Execute(uint16 x, uint16 y, uint16 bits) {  // 87d9d8
     if (cheatWalkThroughWalls)
       tile = 0;
     link_tile_below = tile;
+    // Original indoor tile dispatcher stores the 16-bit attribute-table index at $BD.
+    if (ZeldaAstOriginalCampaign()) hud_tmp1 = offs;
   } else {
     tile = Overworld_GetTileAttributeAtLocation(x, y);
   }

@@ -1,0 +1,176 @@
+#include "ast_host.h"
+#include "ast_boot.h"
+#include "ast_rom.h"
+#include "ast_save.h"
+#include "assets.h"
+#include "zelda_rtl.h"
+#include "variables.h"
+#include <stdio.h>
+#include <string.h>
+
+bool AstHostRequested(int argc, char **argv) {
+  for (int i = 0; i < argc; i++)
+    if (!strcmp(argv[i], "--campaign") || !strcmp(argv[i], "--boot-check") ||
+        !strcmp(argv[i], "--opening-preview")) return true;
+  return false;
+}
+
+static int Usage(void) {
+  fputs("AST startup is diagnostic only; no playable launch is available yet.\n"
+        "Usage: zelda3 --campaign ast --boot-check --episode 1..4 --rom ORIGINAL\n"
+        "  --supplement DATA --assets zelda3_assets.dat --identity 1..7 --avatar 0..1\n"
+        "  --modem idle|unavailable|offline (--fresh | --sram FILE)\n"
+        "Experimental desktop opening: replace --boot-check with\n"
+        "  --opening-preview and use --modem offline.\n"
+        "Paths are relative to the invocation directory. No saves are written.\n", stderr);
+  return 2;
+}
+
+static bool ParseDigit(const char *s, unsigned low, unsigned high, unsigned *out) {
+  if (!s || s[0] < '0' + (int)low || s[0] > '0' + (int)high || s[1]) return false;
+  *out = (unsigned)(s[0] - '0');
+  return true;
+}
+
+// Bound allocations and reject trailing bytes, not just short reads.
+static uint8 *ReadExact(const char *path, size_t size) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return NULL;
+  uint8 *p = malloc(size);
+  bool ok = p && fread(p, 1, size, f) == size && fgetc(f) == EOF && !ferror(f);
+  if (fclose(f)) ok = false;
+  if (!ok) { free(p); return NULL; }
+  return p;
+}
+
+static int InputError(const char *message) {
+  fprintf(stderr, "AST boot check: %s\n", message);
+  return 1;
+}
+
+static bool Expect(AstBootResult actual, AstBootResult expected, const char *stage) {
+  if (actual == expected) return true;
+  fprintf(stderr, "AST boot check: %s failed (result %d, expected %d).\n", stage, actual, expected);
+  return false;
+}
+
+int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
+  if (opening_preview) *opening_preview = false;
+  const char *campaign = NULL, *rom = NULL, *supplement = NULL, *assets = NULL;
+  const char *sram = NULL, *modem = NULL, *episode = NULL, *identity = NULL, *avatar = NULL;
+  bool check = false, preview = false, fresh = false;
+  for (int i = 0; i < argc; i++) {
+    const char *key = argv[i];
+    if (!strcmp(key, "--boot-check")) { if (check) return Usage(); check = true; continue; }
+    if (!strcmp(key, "--opening-preview")) { if (preview) return Usage(); preview = true; continue; }
+    if (!strcmp(key, "--fresh")) { if (fresh) return Usage(); fresh = true; continue; }
+    const char **slot = NULL;
+    if (!strcmp(key, "--campaign")) slot = &campaign;
+    else if (!strcmp(key, "--rom")) slot = &rom;
+    else if (!strcmp(key, "--supplement")) slot = &supplement;
+    else if (!strcmp(key, "--assets")) slot = &assets;
+    else if (!strcmp(key, "--sram")) slot = &sram;
+    else if (!strcmp(key, "--modem")) slot = &modem;
+    else if (!strcmp(key, "--episode")) slot = &episode;
+    else if (!strcmp(key, "--identity")) slot = &identity;
+    else if (!strcmp(key, "--avatar")) slot = &avatar;
+    if (!slot || *slot || ++i == argc || !*argv[i] || !strncmp(argv[i], "--", 2)) return Usage();
+    *slot = argv[i];
+  }
+  unsigned w, id, av;
+  bool offline = modem && !strcmp(modem, "offline");
+  if (!campaign || strcmp(campaign, "ast") || check == preview || !rom || !supplement || !assets ||
+      (preview && (!opening_preview || !offline)) || fresh == (sram != NULL) ||
+      !modem || (!offline && strcmp(modem, "idle") && strcmp(modem, "unavailable")) ||
+      !ParseDigit(episode, 1, 4, &w) || !ParseDigit(identity, 1, 7, &id) || !ParseDigit(avatar, 0, 1, &av))
+    return Usage();
+  if (g_zenv.ram) return InputError("runtime already initialized");
+  uint8 save[kAstSaveSize];
+  if (sram) {
+    AstSaveResult result = AstSaveRead(sram, save);
+    if (result != kAstSaveOk) return InputError(result == kAstSaveMissing ? "SRAM file missing; use --fresh explicitly" :
+                                               result == kAstSaveInvalid ? "invalid AST SRAM" : "cannot read SRAM");
+    // Don't silently change the identity/avatar of a supplied save. Actual
+    // slot management and cross-identity policy are not implemented yet.
+    if (save[0x2416] != id || save[0x1c] != av) return InputError("SRAM identity/avatar mismatch");
+  }
+  uint8 *o = ReadExact(rom, 0x100000), *s = ReadExact(supplement, 0x200000);
+  uint8 *a = ReadExact(assets, kAstBaseAssetSize);
+  const char *error = NULL;
+  if (!o) error = "original ROM unreadable or wrong size";
+  else if (!s) error = "supplemental ROM unreadable or wrong size";
+  else if (!a) error = "base asset pack unreadable or wrong size";
+  else if (!AstAuthenticateBaseAssets(a, kAstBaseAssetSize)) error = "base asset pack revision mismatch";
+  else {
+    AstRomResult auth = AstAuthenticateRoms(o, 0x100000, s, 0x200000, w);
+    if (auth == kAstRomOriginalMismatch) error = "original ROM revision/episode mismatch";
+    else if (auth == kAstRomSupplementMismatch) error = "supplemental ROM revision/episode mismatch";
+    else if (auth != kAstRomOk) error = "invalid ROM input";
+    else if (!ZeldaInstallAssetPack(a, kAstBaseAssetSize)) error = "invalid base asset pack structure";
+  }
+  if (error) { free(o); free(s); free(a); return InputError(error); }
+  // Asset and ROM buffers remain alive for this process, including the preview.
+  // No normal config features, translation overrides, MSU or save/autosave.
+#define STEP(expr, expected) if (!Expect((expr), (expected), #expr)) return 1
+  STEP(ZeldaAstBeginOriginalBoot(o, 0x100000, s, 0x200000, w), kAstBootNeedsBsxDetection);
+  STEP(ZeldaAstBootSetPersistentInput(sram ? save : NULL, sram ? sizeof(save) : 0, id, av), kAstBootNeedsBsxDetection);
+  STEP(ZeldaAstContinueOriginalBoot(offline ? kAstBootModemOffline :
+       !strcmp(modem, "idle") ? kAstBootModemIdle : kAstBootModemUnavailable), kAstBootNeedsFirstNmi);
+#undef STEP
+  // The host does not know the sequence of intro routines. The boot machine
+  // owns it; stop on the explicit pending platform operation, or any error.
+  for (unsigned budget = 64; ZeldaAstBootGetPhase() != kAstBootNeedsWorldAudio; ) {
+    AstBootResult before = ZeldaAstBootGetPhase();
+    if (!budget--) return InputError("startup step budget exhausted");
+    AstBootResult after = ZeldaAstBootAdvance(before, 0);
+    if (after == kAstBootInvalidPhase || after != ZeldaAstBootGetPhase() || after == before)
+      return InputError("startup phase failed");
+  }
+  if (g_zenv.ast_reference_seeded || g_zenv.ast_intro_save_pending || g_zenv.ast_intro_presentation_pending ||
+      main_module_index != 3 || submodule_index != 15 || subsubmodule_index ||
+      AstSaveValidate(g_zenv.sram, g_zenv.sram_size) != kAstSaveOk)
+    return InputError("unexpected world boundary");
+  if (offline) {
+    if (!Expect(ZeldaAstBootAdvance(kAstBootNeedsWorldAudio, 0), kAstBootNeedsLandingNmi, "indoor SPC transfer") ||
+        ZeldaAstBootGetPhase() != kAstBootNeedsLandingNmi || g_zenv.ast_reference_seeded || nmi_boolean ||
+        AstSaveValidate(g_zenv.sram, g_zenv.sram_size) != kAstSaveOk)
+      return InputError("unexpected offline landing boundary");
+    if (opening_preview) *opening_preview = preview;
+    printf("AST offline boot check: episode %u, room $%04X, indoor SPC transferred.\n"
+           "%s No save written.\n", w, (unsigned)dungeon_room_index,
+           preview ? "Starting experimental opening preview." : "Stopped at first landing NMI; not a playable build.");
+    return 0;
+  }
+  printf("AST boot check: episode %u, room $%04X, module 03/0F/00.\n"
+         "Stopped before required indoor SPC upload; not playable. No save written.\n", w, (unsigned)dungeon_room_index);
+  return 0;
+}
+
+int AstHostRun(int argc, char **argv) {
+  return AstHostPrepare(argc, argv, NULL);
+}
+
+bool AstHostAdvanceOpeningFrame(uint16 input) {
+  // The original independent boot machine owns ordering. Do not route this
+  // through the reference-seeded/ALTTP state recorder or reset machinery.
+  if (ZeldaAstBootGetPhase() != kAstBootNeedsLandingNmi || g_zenv.ast_reference_seeded)
+    return false;
+  if ((input & 0x30) == 0x30) input ^= 0x30;
+  if ((input & 0xc0) == 0xc0) input ^= 0xc0;
+  return ZeldaAstBootAdvance(kAstBootNeedsLandingNmi, input) == kAstBootNeedsOpeningMain &&
+         ZeldaAstBootAdvance(kAstBootNeedsOpeningMain, 0) == kAstBootNeedsLandingNmi;
+}
+
+// Nominal NTSC dot rate (21.477272 MHz / 4) and 341 dots per line.
+// This is a free-running offline host model, not cycle-exact SNES timing.
+enum { kAstDotRate = 5369318, kAstDotsPerLine = 341 };
+bool AstHostCounterFrequencySupported(uint64 frequency) {
+  return frequency != 0 && frequency <= UINT64_MAX / kAstDotRate;
+}
+uint8 AstHostHorizontalCounter(uint64 ticks, uint64 frequency) {
+  assert(AstHostCounterFrequencySupported(frequency));
+  // Reduce whole seconds before multiplication to avoid overflow on long runs.
+  uint64 whole = (ticks / frequency % kAstDotsPerLine) * kAstDotRate;
+  uint64 partial = (ticks % frequency) * kAstDotRate / frequency;
+  return (uint8)((whole + partial) % kAstDotsPerLine);
+}
