@@ -80,7 +80,8 @@ def main():
             expected = '\n'.join((
                 f'week={week} cases=8192 receipts=2048 instructions=27825280',
                 f'week={week} transactions=8192 claims=2048 completed_hearts=2048 instructions=126977536',
-                f'week={week} chains=512 frames=82688 settled_frames=9472 instructions=177867104'))
+                f'week={week} chains=512 frames=82688 settled_frames=9472 instructions=177867104',
+                f'week={week} prep=4096 instructions=499360'))
             assert r.stdout.strip() == expected and not r.stderr, (r.stdout, r.stderr)
             return r.stdout.strip()
         with ThreadPoolExecutor(max_workers=min(args.jobs, 4)) as pool:

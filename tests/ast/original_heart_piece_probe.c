@@ -143,5 +143,26 @@ int main(int argc,char **argv) {
     }
     chains++;
   }
-  printf("week=%u chains=%u frames=%u settled_frames=%u instructions=%u\n",week,chains,frames,landings,instructions);snes_free(sn);return 0;
+  printf("week=%u chains=%u frames=%u settled_frames=%u instructions=%u\n",week,chains,frames,landings,instructions);fflush(stdout);
+  unsigned prep=0,prep_instructions=0;
+  // Exercise original preparation through the ordinary sprite initializer.
+  for(unsigned k=0;k<16;k++)for(unsigned f=0;f<256;f++) {
+    memset(g_ram,0,sizeof ref);
+    sprite_type[k]=0xeb;sprite_state[k]=8;player_is_indoors=(f>>3)&1;
+    dungeon_room_index=dungeon_room_index2=(f&1)?0x6b:0x54;
+    overworld_screen_index=(uint8[]){0x0f,0x3b,0x20,0x6b}[f&3];
+    WORD(g_ram[0x2b2])=(f>>6)*2;
+    g_ram[0x1e0a]=(f>>5)&1;
+    g_ram[0xf280+BYTE(overworld_screen_index)]=(f&4?0x20:0)|(f&16?0x40:0);
+    dung_savegame_state_bits=f&4?0x2000:0;dung_savegame_state_bits|=f&16?0x4000:0;
+    Sprite_SetX(k,0x1200+((f&32)?0x100:0));
+    g_ram[0x1fe]=0xff;g_ram[0x1ff]=0x7f;memcpy(ref,g_ram,sizeof ref);
+    Cpu *c=sn->cpu;c->k=c->db=0x86;c->pc=0x8667;c->dp=0;c->e=false;c->sp=0x1fd;cpu_setFlags(c,0x34);c->a=c->y=0;c->x=k;
+    unsigned n=0,low=c->sp;
+    while(c->k!=0x86||c->pc!=0x8000||c->sp!=0x1ff){assert(++n<10000);cpu_runOpcode(c);if(c->sp<low)low=c->sp;}
+    assert(Sprite_TryInitializeAst(k));
+    for(unsigned a=16;a<sizeof ref;a++)if(!(a>low&&a<=0x1ff)&&g_ram[a]!=ref[a]){fprintf(stderr,"prep slot=%u f=%u WRAM %05x native=%02x ref=%02x\n",k,f,a,g_ram[a],ref[a]);return 1;}
+    prep++;prep_instructions+=n;
+  }
+  printf("week=%u prep=%u instructions=%u\n",week,prep,prep_instructions);snes_free(sn);return 0;
 }
