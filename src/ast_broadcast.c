@@ -101,6 +101,140 @@ void AstBroadcast_TickTemporaryPowers(void) {
   }
 }
 
+// Rental records are indexed by the original room/treasure selector, not
+// ALTTP's digging-game state. All four rooms share this original mechanic.
+static struct {
+  bool ready;
+  uint8_t shop_room[4], shop_mask[4], screen[16], screen_mask[16];
+} ast_rental;
+
+static const uint8_t *RentalBank(const uint8_t *rom, unsigned address, unsigned size) {
+  if (address < 0x8000 || address > 0x10000 - size) return NULL;
+  return rom + 31 * 32768u + address - 0x8000;
+}
+
+bool AstRental_Configure(const uint8_t *rom, size_t size, unsigned week) {
+  ast_rental.ready = false;
+  if (!rom || size != 0x100000 || week < 1 || week > 4) return false;
+  static const unsigned check[] = {0xc311, 0xc8bf, 0xd003, 0xcab7};
+  const uint8_t *p = RentalBank(rom, check[week - 1], 0x6f);
+  const uint8_t *claim = RentalBank(rom, check[week - 1] - 0x51, 0x4d);
+  if (!p || !claim || memcmp(p, "\x8b\x4b\xab\x9e\x90\x0d\xa0\x00\xa5\xa0\xd9", 11) ||
+      memcmp(p + 0x16, "\xaf\xd5\xf2\x7e\x39", 5) ||
+      memcmp(claim, "\x8b\x4b\xab\xa0\x1e\xad\x8a\x00\xd9", 9) ||
+      memcmp(claim + 0x1c, "\x19", 1) || claim[0x1f] != 0x9f ||
+      claim[0x2a] != 0xb9 || ReadWord(claim + 0x2b) != ReadWord(p + 0x1b)) return false;
+  const uint8_t *rooms = RentalBank(rom, ReadWord(p + 11), 4);
+  const uint8_t *masks = RentalBank(rom, ReadWord(p + 0x1b), 4);
+  const uint8_t *screens = RentalBank(rom, ReadWord(claim + 9), 32);
+  const uint8_t *screen_masks = RentalBank(rom, ReadWord(claim + 0x1d), 32);
+  if (!rooms || !masks || !screens || !screen_masks) return false;
+  for (unsigned i = 0; i < 4; i++) {
+    if (!masks[i] || (masks[i] & (masks[i] - 1))) return false;
+    ast_rental.shop_room[i] = rooms[i];
+    ast_rental.shop_mask[i] = masks[i];
+  }
+  for (unsigned i = 0; i < 16; i++) {
+    if (screens[2*i+1] || screen_masks[2*i+1]) return false;
+    ast_rental.screen[i] = screens[2*i];
+    ast_rental.screen_mask[i] = screen_masks[2*i];
+  }
+  ast_rental.ready = true;
+  return true;
+}
+
+// Original W1 $9F:C311. Carry is eligibility, and the selected shop number
+// is also written to the sprite's A field. The purchase caller owns fees.
+bool AstRental_CheckShovelShop(unsigned k) {
+  assert(ZeldaAstOriginalCampaign() && ast_rental.ready && k < 16);
+  sprite_A[k] = 0;
+  for (unsigned i = 0; i < 4; i++) {
+    if (BYTE(dungeon_room_index) != ast_rental.shop_room[i]) continue;
+    if (g_ram[0xf2d5] & ast_rental.shop_mask[i]) return false;
+    sprite_A[k] = i + 1;
+    return true;
+  }
+  return false;
+}
+
+// Original W1 $9F:C33B: reserve one of four locations for the selected
+// shop. The item's receipt and rental timer are set by the purchase caller.
+void AstRental_ReserveShovelTreasure(unsigned k, bool carry) {
+  assert(ZeldaAstOriginalCampaign() && ast_rental.ready && k < 16 &&
+         sprite_A[k] >= 1 && sprite_A[k] <= 4 && Sprite_AstHasCounterSource());
+  g_ram[0xf404] |= 1;
+  unsigned choice = Sprite_AstRandom(&carry) & 3;
+  g_ram[0] = choice;
+  unsigned index = (sprite_A[k] - 1) * 4 + choice;
+  g_ram[0x2b9] = index;
+  g_ram[0x1e70] = index + 1;
+  sprite_A[k] = 1;
+}
+
+// Original W1 $9F:C368. Preserve the old sword before the normal item
+// receipt changes it. This does not charge rupees or grant the new sword.
+void AstRental_BeginSword(void) {
+  assert(ZeldaAstOriginalCampaign());
+  WriteWord(g_ram + 0x1e74, 36000);
+  WriteWord(g_ram + 0x1e88, 1);
+  g_ram[0xf422] = g_ram[0xf359];
+}
+
+// Original $86:F233. The high *byte* determines whether the 16-bit
+// low word is sufficient; debit carries/borrows through the full high word.
+// Reusable by every original shop, not the ALTTP 16-bit rupee helper.
+bool AstRental_TryPay(uint16_t price) {
+  assert(ZeldaAstOriginalCampaign());
+  WriteWord(g_ram, price);
+  unsigned low = ReadWord(g_ram + 0xf360);
+  if (!g_ram[0xf362] && low < price) return false;
+  WriteWord(g_ram + 0x2b4, price);
+  WriteWord(g_ram + 0xf360, low - price);
+  WriteWord(g_ram + 0xf362, ReadWord(g_ram + 0xf362) - (low < price));
+  return true;
+}
+
+// Accepted offers only: the rental NPC owns offer availability, dialogue
+// and rejected-offer feedback. Execute the original purchase transaction
+// and the existing item receipt, rather than changing equipment directly.
+AstRentalPurchaseResult AstRental_Purchase(unsigned k, unsigned item) {
+  assert(ZeldaAstOriginalCampaign() && ast_rental.ready && k < 16 &&
+         ((item >= 1 && item <= 3) || item == 0x13));
+  if (item == 0x13 && g_ram[0xf349] == 1) return kAstRentalAlreadyOwned;
+  if (!AstRental_TryPay(100)) return kAstRentalInsufficient;
+  if (item == 0x13) AstRental_CheckShovelShop(k);
+  else AstRental_BeginSword();
+  item_receipt_method = 0;
+  ZeldaAstReceiveItem(item, 0);
+  if (item == 0x13) {
+    // Original receive-item returns with CLC; the following LDA leaves
+    // carry untouched before the reservation's RNG reads it.
+    if (sprite_A[k]) AstRental_ReserveShovelTreasure(k, false);
+    WriteWord(g_ram + 0x1e72, 36000);
+  }
+  sprite_state[k] = 0;
+  return kAstRentalPurchased;
+}
+
+// Original W1 $9F:C2C0. Invoked when a buried prize is actually collected;
+// the caller owns that collision/award check. Search backwards as on ROM.
+bool AstRental_ClaimShovelTreasure(void) {
+  assert(ZeldaAstOriginalCampaign() && ast_rental.ready);
+  unsigned screen = BYTE(overworld_screen_index);
+  for (int i = 15; i >= 0; i--) {
+    if (screen != ast_rental.screen[i]) continue;
+    unsigned selected = g_ram[0x1e70];
+    if (!selected || selected > 16) Die("Invalid AST rental treasure selector");
+    g_ram[0xf2c0 + screen] |= ast_rental.screen_mask[i];
+    g_ram[0] = ast_rental.shop_mask[(selected - 1) / 4];
+    g_ram[0xf2d5] |= g_ram[0];
+    g_ram[0xf404] &= ~1;
+    g_ram[0x2b9] = g_ram[0x1e70] = 0;
+    return true;
+  }
+  return false;
+}
+
 static unsigned EventSlot(unsigned bit) {
   return 2 * (15 - bit);
 }

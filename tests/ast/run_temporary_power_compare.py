@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify original rental expiry and full countdowns against authenticated private ROMs."""
+"""Verify original rental purchase, bookkeeping and expiry against authenticated private ROMs."""
 import hashlib
 import json
 import shutil
