@@ -20958,7 +20958,8 @@ void Sprite_Zazak_Main(int k) {  // 9e919f
       }
       sprite_delay_main[k] = 32;
     }
-    bool carry = true;
+    // Original wall branch reaches the RNG with C clear; timeout sets C.
+    bool carry = !sprite_wallcoll[k];
     sprite_head_dir[k] = kZazak_Dir2[sprite_D[k] * 2 + ((ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 1)];
     sprite_ai_state[k] = 0;
     if (++sprite_C[k] == 4) {
