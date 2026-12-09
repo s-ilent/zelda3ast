@@ -333,6 +333,7 @@ static bool AstDungeonOperationSupported(void) {
   case 2: return subsubmodule_index < 16;
   case 8: case 15: case 16: return subsubmodule_index < 2;
   case 14: return subsubmodule_index < 20;
+  case 23: return subsubmodule_index > 0 && subsubmodule_index <= 32;
   default: return false;
   }
 }
