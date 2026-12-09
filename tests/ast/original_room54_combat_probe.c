@@ -29,12 +29,12 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 // read by the native callback. The fixture is not physical PPU timing.
 static uint8 samples[2];
 static unsigned native_samples, reference_samples;
-static bool patrol, moving_attack, progression;
+static bool patrol, moving_attack, progression, broadcast;
 static unsigned patrol_seed;
 static uint8 PatrolSample(unsigned index) { return (uint8)(index * 73 + patrol_seed); }
 static uint8 SampleCounter(void *unused) {
   if (patrol) return PatrolSample(native_samples++);
-  if (progression && native_samples >= 2) return (uint8)(native_samples++ * 73 + 29);
+  if ((progression || broadcast) && native_samples >= 2) return (uint8)(native_samples++ * 73 + 29);
   assert(native_samples < 2);
   return samples[native_samples++];
 }
@@ -43,7 +43,7 @@ uint8_t __wrap_ppu_read(Ppu *p, uint8_t adr) {
   if (adr == 0x3c && patrol) return PatrolSample(reference_samples++);
   if (adr == 0x3c && reference_samples < 2)
     return samples[reference_samples++];
-  if (adr == 0x3c && progression) return (uint8)(reference_samples++ * 73 + 29);
+  if (adr == 0x3c && (progression || broadcast)) return (uint8)(reference_samples++ * 73 + 29);
   return __real_ppu_read(p, adr);
 }
 static unsigned ScoreGoal(void) {
@@ -54,6 +54,8 @@ static unsigned DisplayedScore(void) {
 }
 int main(int argc, char **argv) {
   assert(argc==6 || argc==7);
+  bool ether = !strcmp(argv[5], "broadcast-ether");
+  broadcast = ether || !strcmp(argv[5], "broadcast-bombos");
   bool potion = !strncmp(argv[5], "potion-", 7);
   unsigned potion_kind = potion ? atoi(argv[5]+7) : 0;
   assert(!potion || potion_kind==3 || potion_kind==4 || potion_kind==5);
@@ -68,7 +70,7 @@ int main(int argc, char **argv) {
   bool contact = patrol || !strcmp(argv[5], "contact");
   bool no_source = !strcmp(argv[5], "no-source");
   unsigned expected_drop_mask = 0, expected_score = 0;
-  if (potion || progression || !strcmp(argv[5], "sword")) {
+  if (broadcast || potion || progression || !strcmp(argv[5], "sword")) {
     samples[0] = samples[1] = 255; expected_drop_mask = 3; expected_score = 6;
   } else if (!strcmp(argv[5], "right-only")) {
     samples[0] = 0; samples[1] = 1; expected_drop_mask = 2; expected_score = 5;
@@ -174,6 +176,11 @@ int main(int argc, char **argv) {
     bg_tile_animation_countdown=WORD(ref_ram[0xc00d])=1;
     word_7EC013=WORD(ref_ram[0xc013])=1;
     WORD(g_ram[0x1fffa])=WORD(ref_ram[0x1fffa])=3600;
+    // Start before the real minute-28 event; ordinary NMI advances the clock.
+    if (broadcast) {
+      g_ram[0x1ffff]=ref_ram[0x1ffff]=27;
+      WORD(g_ram[0x1fffa])=WORD(ref_ram[0x1fffa])=ether?481:480;
+    }
     unsigned m=g_ram[0x1ffff];
     WORD(g_ram[0x4d5])=WORD(ref_ram[0x4d5])=(m/10)*16+m%10;
     g_ram[0x12]=ref_ram[0x12]=1;
@@ -187,7 +194,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=potion ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
+    unsigned last_frame=broadcast ? (ether?810:1010) : potion ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -200,6 +207,7 @@ int main(int argc, char **argv) {
     unsigned arrived_frame=0, return_started=0, returned_frame=0;
     unsigned chest_frame=0, message_frame=0, dismiss_frame=0, finish_frame=0, sword_frame=0, walk_frame=0;
     unsigned chest_score=0, potion_frame=0, potion_return=0, potion_walk=0;
+    unsigned spell_start=0, spell_end=0, spell_walk=0, spell_affected=0;
     uint8 initial_keys=g_ram[0xf371];
     uint8 initial_health=g_ram[0xf36f];
     uint16 initial_damage=WORD(g_ram[0xf3ed]);
@@ -236,6 +244,7 @@ int main(int argc, char **argv) {
           frame==2842 ? 1 : 0;
       if (frame==2611) chest_score=WORD(g_ram[0xf3f5]) | ((unsigned)g_ram[0xf3f7]<<16);
     }
+    if (broadcast && frame>=470) input = (ether ? frame>=650 && frame<675 : frame>=845 && frame<860) ? 0x20 : 0;
     uint16 reversed=0,bits=input;
     for(unsigned i=0;i<16;i++,bits>>=1)reversed=(reversed<<1)|(bits&1);
     sn->portAutoRead[0]=reversed;
@@ -330,6 +339,13 @@ int main(int argc, char **argv) {
       if(potion_frame && !potion_return && main_module_index==3)potion_return=frame;
       if(potion_return && !potion_walk && link_y_coord!=prev_y)potion_walk=frame;
     }
+    if (broadcast) {
+      unsigned spell_state=ether?kPlayerState_Ether:kPlayerState_Bombos;
+      if (!spell_start && link_player_handler_state==spell_state) spell_start=frame;
+      if (spell_start && !spell_end && link_player_handler_state==kPlayerState_Ground) spell_end=frame;
+      if (spell_end && !spell_walk && (link_x_coord!=prev_x || link_y_coord!=prev_y)) spell_walk=frame;
+      for(int k=0;k<16;k++) if(sprite_type[k]==0x4f && sprite_state[k]==(ether?11:7)) spell_affected|=1u<<k;
+    }
     assert(native_samples==reference_samples);
     scroll |= submodule_index==1;
     shutter |= submodule_index==5;
@@ -354,7 +370,13 @@ int main(int argc, char **argv) {
     printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam || (acquisition && extra)) return 1;
     }
     assert(lifted && thrown && broken && scroll && shutter);
-    if (potion) {
+    if (broadcast) {
+      assert(spell_start==(ether?482:481) && spell_end==(ether?640:840));
+      assert(spell_walk>spell_end && spell_affected==3 && main_module_index==3 && !submodule_index);
+      assert(link_player_handler_state==kPlayerState_Ground && !flag_custom_spell_anim_active);
+      if (!ether) assert(sprite_type[0]!=0x4f && sprite_state[1]==0);
+      fprintf(stderr,"BROADCAST_FINAL,%s,%u,%u,%u,%u,%u,%u\n",argv[5],last_frame,spell_start,spell_end,spell_walk,spell_affected,native_samples);
+    } else if (potion) {
       fprintf(stderr,"POTION_FINAL,%u,%u,%u,%u,%u,%u,%u\n",potion_kind,potion_frame,potion_return,potion_walk,g_ram[0xf36f],g_ram[0xf370],WORD(g_ram[0x2b6]));
       assert(potion_frame && potion_return && potion_walk && potion_frame<potion_return && potion_return<potion_walk);
       assert(main_module_index==3 && !submodule_index && link_bottle_info[0]==2);

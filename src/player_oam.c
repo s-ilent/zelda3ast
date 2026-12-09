@@ -746,9 +746,9 @@ static const uint8 kShadow_oam_indexes_0[12] = {40, 40, 40, 40, 40, 40, 40, 40, 
 static const uint16 kLinkShadows_Chardata[22] = {0x286c, 0x686c, 0x2828, 0x6828, 0x2838, 0xffff, 0x286e, 0x686e, 0x287e, 0x687e, 0x24d8, 0x64d8, 0x24d9, 0x64d9, 0x24da, 0x64da, 0x22c8, 0x62c8, 0x22c9, 0x62c9, 0x22ca, 0x62ca};
 static const uint8 kPlayerOam_DrawOam_2X[3] = {0, 0, 4};
 bool PlayerOam_WantInvokeSword() {
-  if (link_player_handler_state != kPlayerState_Ether &&
+  if ((ZeldaAstOriginalCampaign() || (link_player_handler_state != kPlayerState_Ether &&
       link_player_handler_state != kPlayerState_Bombos &&
-      link_player_handler_state != kPlayerState_Quake &&
+      link_player_handler_state != kPlayerState_Quake)) &&
       link_player_handler_state != kPlayerState_SpinAttacking &&
       link_player_handler_state != kPlayerState_SpinAttackMotion &&
       !link_state_bits && !link_force_hold_sword_up && !link_electrocute_on_touch) {
@@ -930,7 +930,7 @@ link_state_is_empty:
     goto continue_after_set;
   }
 
-  if (link_player_handler_state == kPlayerState_Quake || link_player_handler_state == kPlayerState_Ether || link_player_handler_state == kPlayerState_Bombos) {
+  if (!ZeldaAstOriginalCampaign() && (link_player_handler_state == kPlayerState_Quake || link_player_handler_state == kPlayerState_Ether || link_player_handler_state == kPlayerState_Bombos)) {
     yt = 0x15, rt = state_for_spin_attack;
     goto continue_after_set;
   } else if (link_player_handler_state == kPlayerState_SpinAttackMotion || link_player_handler_state == kPlayerState_SpinAttacking) {

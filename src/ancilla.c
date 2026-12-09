@@ -103,6 +103,8 @@ static const uint8 kEther_BlitzOrb_Flags[8] = {0x3c, 0x7c, 0x3c, 0x7c, 0x3c, 0x7
 static const uint8 kEther_BlitzSegment_Char[4] = {0x40, 0x42, 0x44, 0x46};
 #define bombos_arr1 ((uint8*)(g_ram+0x15800))
 #define bombos_arr2 ((uint8*)(g_ram+0x15810))
+static uint8 ast_bombos_blasts[67];
+static bool ast_bombos_ready;
 static const uint8 kBombosBlasts_Tab[72] = {
   0xb6, 0x5d, 0xa1, 0x30, 0x69, 0xb5, 0xa3, 0x24, 0x96, 0xac, 0x73, 0x5f, 0x92, 0x48, 0x52, 0x81,
   0x39, 0x95, 0x7f, 0x20, 0x88, 0x5d, 0x34, 0x98, 0xbc, 0xd2, 0x51, 0x77, 0xa2, 0x47, 0x94, 0xb2,
@@ -799,7 +801,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     if (player_is_indoors && ZeldaGetMainModule() == 7) {
       switch (type) {
       case 5: case 6: case 7: case 9: case 10: case 0x0d: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
-      case 0x16: case 0x17: case 0x1b: case 0x20: case 0x21: case 0x26: case 0x2a: case 0x2b: case 0x2f: case 0x41: break;
+      case 0x16: case 0x17: case 0x18: case 0x19: case 0x1b: case 0x20: case 0x21: case 0x26: case 0x2a: case 0x2b: case 0x2f: case 0x41: break;
       default: Die("Unsupported original AST auxiliary object handler");
       }
     }
@@ -2574,12 +2576,13 @@ void Ancilla18_EtherSpell(int k) {  // 88aaa0
 }
 
 void EtherSpell_HandleLightningStroke(int k) {  // 88ab63
+  uint8 *count = ZeldaAstOriginalCampaign() ? &g_ram[0x3c2+k] : &ancilla_arr25[k];
   Ancilla_MoveY(k);
   uint16 y = Ancilla_GetY(k);
 
   if (BYTE(ether_y_adjusted) != (y & 0xf0)) {
     BYTE(ether_y_adjusted) = y & 0xf0;
-    ancilla_arr25[k]++;
+    ++*count;
   }
   if (y < 0xe000 && ether_y2 < 0xe000 && ether_y2 <= y) {
     ancilla_step[k] = 1;
@@ -2588,13 +2591,14 @@ void EtherSpell_HandleLightningStroke(int k) {  // 88ab63
 }
 
 void EtherSpell_HandleOrbPulse(int k) {  // 88aba7
-  if (!sign8(ancilla_arr25[k])) {
+  uint8 *count = ZeldaAstOriginalCampaign() ? &g_ram[0x3c2+k] : &ancilla_arr25[k];
+  if (!sign8(*count)) {
     if (!sign8(--ancilla_arr3[k])) {
       AncillaDraw_EtherBlitz(k);
       return;
     }
     ancilla_arr3[k] = 3;
-    if (!sign8(--ancilla_arr25[k])) {
+    if (!sign8(--*count)) {
       AncillaDraw_EtherBlitz(k);
       return;
     }
@@ -2631,6 +2635,7 @@ void EtherSpell_HandleRadialSpin(int k) {  // 88abef
 
   uint8 sb = ancilla_step[k];
   uint8 sa = ancilla_item_to_link[k];
+  if (ZeldaAstOriginalCampaign()) { g_ram[0x72] = sb; g_ram[0x73] = sa; }
   OamEnt *oam = GetOamCurPtr();
   for (int i = 7; i >= 0; i--) {
     if (sb != 2 && sb != 5) {
@@ -2664,7 +2669,7 @@ void EtherSpell_HandleRadialSpin(int k) {  // 88abef
   }
 
   if (link_player_handler_state != kPlayerState_ReceivingEther) {
-    link_player_handler_state = kPlayerState_Ground;
+    link_player_handler_state = ZeldaAstOriginalCampaign() ? g_ram[0x1e85] : kPlayerState_Ground;
     link_delay_timer_spin_attack = 0;
     button_mask_b_y = button_b_frames ? (joypad1H_last & 0x80) : 0;
   }
@@ -2711,7 +2716,7 @@ void AncillaDraw_EtherBlitz(int k) {  // 88ae87
   Ancilla_PrepOamCoord(k, &info);
   OamEnt *oam = GetOamCurPtr();
   int t = ancilla_item_to_link[k];
-  int i = ancilla_arr25[k];
+  int i = ZeldaAstOriginalCampaign() ? g_ram[0x3c2+k] : ancilla_arr25[k];
   int m = 0;
   do {
     Ancilla_SetOam(oam, info.x, info.y,
@@ -2826,6 +2831,8 @@ void Ancilla19_BombosSpell(int k) {  // 88b0ce
 void BombosSpell_ControlFireColumns(int k) {  // 88b10a
   uint8 sa = ancilla_item_to_link[k];
   uint8 sb = ancilla_step[k];
+  bool original = ZeldaAstOriginalCampaign();
+  if (original) { g_ram[0x72] = sb; g_ram[0x73] = sa; }
 
   int j, i = sb;
   do {
@@ -2857,6 +2864,7 @@ exit_loop:
         AncillaRadialProjection arp = Ancilla_GetRadialProjection(bombos_arr7[0] & 0x3f, bombos_var1);
         int x = (arp.r6 ? -arp.r4 : arp.r4) + bombos_x_coord2[0];
         int y = (arp.r2 ? -arp.r0 : arp.r0) + bombos_y_coord2[0];
+        if (original) { g_ram[0x72] = sb; g_ram[0x74] = j - 16; }
         bombos_x_lo[j] = (uint8)x;
         bombos_x_hi[j] = x >> 8;
         bombos_y_lo[j] = (uint8)y;
@@ -2890,6 +2898,7 @@ void BombosSpell_FinishFireColumns(int kk) {  // 88b236
       return;
   }
   bombos_var4 = 2;
+  if (ZeldaAstOriginalCampaign()) g_ram[0x72] = 0;
   Medallion_CheckSpriteDamage(kk);
   ancilla_step[kk] = 0;
 }
@@ -2916,6 +2925,7 @@ void AncillaDraw_BombosFireColumn(int kk) {  // 88b373
     0xff, 0x6a, 0xff, 0xff, 0x4e, 0xff, 0xff,
   };
   Ancilla_AllocateOamFromRegion_A_or_D_or_F(kk, 0x10);
+  if (ZeldaAstOriginalCampaign()) g_ram[0x75] = kk - 16;
   OamEnt *oam = GetOamCurPtr();
   for (int i = 0; i < 1; i++) {
     int k = bombos_arr2[kk];
@@ -2940,6 +2950,8 @@ void AncillaDraw_BombosFireColumn(int kk) {  // 88b373
 
 void BombosSpell_ControlBlasting(int kk) {  // 88b40d
   int k = ancilla_step[kk], sb = k;
+  bool original = ZeldaAstOriginalCampaign();
+  if (original) g_ram[0x72] = sb;
   for (; k >= 0; k--) {
     if (bombos_arr3[k] != 8 && sign8(--bombos_arr4[k])) {
       bombos_arr4[k] = 3;
@@ -2953,8 +2965,11 @@ void BombosSpell_ControlBlasting(int kk) {  // 88b40d
         bombos_arr3[j] = 0;
         bombos_arr4[j] = 3;
 
-        uint16 y = kBombosBlasts_Tab[frame_counter & 0x3f];
-        uint16 x = kBombosBlasts_Tab[(frame_counter & 0x3f) + 3];
+        if (original && !ast_bombos_ready) Die("Missing original AST Bombos blast table");
+        const uint8 *table = original ? ast_bombos_blasts : kBombosBlasts_Tab;
+        if (original) g_ram[0x72] = sb;
+        uint16 y = table[frame_counter & 0x3f];
+        uint16 x = table[(frame_counter & 0x3f) + 3];
         bombos_y_coord[j] = y + BG2VOFS_copy2;
         bombos_x_coord[j] = x + BG2HOFS_copy2;
 
@@ -2978,7 +2993,7 @@ void BombosSpell_ControlBlasting(int kk) {  // 88b40d
   link_cant_change_direction = 0;
   flag_unk1 = 0;
   if (link_player_handler_state != kPlayerState_ReceivingBombos) {
-    link_player_handler_state = kPlayerState_Ground;
+    link_player_handler_state = original ? g_ram[0x1e85] : kPlayerState_Ground;
     link_delay_timer_spin_attack = 0;
     button_mask_b_y = button_b_frames ? (joypad1H_last & 0x80) : 0;
   }
@@ -3008,6 +3023,7 @@ void AncillaDraw_BombosBlast(int k) {  // 88b5e1
   };
   uint16 x = bombos_x_coord[k];
   uint16 y = bombos_y_coord[k];
+  if (ZeldaAstOriginalCampaign()) g_ram[0xc] = 3;
   if (bombos_arr3[k] == 8)
     return;
 
@@ -3015,6 +3031,7 @@ void AncillaDraw_BombosBlast(int k) {  // 88b5e1
   OamEnt *oam = GetOamCurPtr();
 
   int t = bombos_arr3[k] * 4 + 3;
+  if (ZeldaAstOriginalCampaign()) g_ram[0x73] = t;
   for (int j = 0; j < 4; j++, t--) {
     if (kBombosSpell_DrawBlast_Char[t] != 0xff) {
       Ancilla_SetOam(oam,
@@ -7580,7 +7597,14 @@ static bool ConfigureAstSpinEffect(const uint8 *rom) {
 
 bool ZeldaConfigureAstSwordCharge(const uint8 *rom, size_t size) {
   ast_charge_ready = false;
+  ast_bombos_ready = false;
   if (!rom || size != 0x100000) return false;
+  const uint8 *blast = rom + 8 * 0x8000 + 0x357f;
+  if (blast[0] != 0xbf || blast[3] != 0x9d || blast[8] != 0xbf || blast[11] != 0x9d) return false;
+  unsigned blast_y = WORD(blast[1]), blast_x = WORD(blast[9]);
+  if (blast_y < 0x8000 || blast_y > 0x10000 - sizeof(ast_bombos_blasts) || blast_x != blast_y + 3) return false;
+  memcpy(ast_bombos_blasts, rom + 0x1d * 0x8000 + blast_y - 0x8000, sizeof(ast_bombos_blasts));
+  ast_bombos_ready = true;
   const uint8 *dispatch = rom + 8 * 0x8000 + 0x37f;
   if (memcmp(dispatch, "\x8b\x83\x85\x00\xb9\x8c\x83\x85\x01\x6c\x00\x00", 12)) return false;
   const uint8 *table = dispatch + 12;
