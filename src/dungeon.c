@@ -5522,11 +5522,11 @@ void Dungeon_ProcessTorchesAndDoors() {  // 81ce70
       } else if (door_type == kDoorType_1E) {
         door_animation_step_indicator = 0;
         dung_cur_door_pos = pos;
-        if (link_bigkey & kUpperBitmasks[cur_palace_index_x2 >> 1])
+        if ((ZeldaAstOriginalCampaign() ? WORD(g_ram[0xf368]) : link_bigkey) & kUpperBitmasks[cur_palace_index_x2 >> 1])
           goto has_key_for_door;
         if (!big_key_door_message_triggered) {
           big_key_door_message_triggered = 1;
-          dialogue_message_index = 0x7a;
+          dialogue_message_index = ZeldaAstOriginalCampaign() ? 0x74 : 0x7a;
           Main_ShowTextMessage();
         }
       } else if (door_type >= kDoorType_SmallKeyDoor && door_type < 0x2c && door_type != 0x2a && (ZeldaAstOriginalCampaign() ? g_ram[0xf371] : link_num_keys) != 0) {
@@ -7355,7 +7355,9 @@ void Module07_03_OverlayChange() {  // 828c05
 void Module07_04_UnlockDoor() {  // 828c0a
   if (ZeldaAstOriginalCampaign()) {
     unsigned slot = dung_which_key_x2 >> 1;
-    if (slot >= 16 || (door_type_and_slot[slot] & 0xfe) != kDoorType_SmallKeyDoor)
+    if (slot >= 16) Die("Invalid original AST locked-door slot");
+    unsigned type = door_type_and_slot[slot] & 0xfe;
+    if (type < kDoorType_SmallKeyDoor || type > kDoorType_StairMaskLocked3)
       Die("Unsupported original AST locked-door type");
   }
   Dungeon_OpeningLockedDoor_Combined(false);
