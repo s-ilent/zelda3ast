@@ -121,3 +121,48 @@ AstSaveResult AstSaveWrite(const char *path, const uint8 *data, size_t size) {
   free(tmp);
   return status;
 }
+
+static bool SaveIdentityMatches(const uint8 *data, unsigned identity, unsigned avatar) {
+  return Read16(data + 0x2416) == identity && data[0x1c] == avatar;
+}
+
+AstSaveResult AstSaveSessionBegin(AstSaveSession *session, const char *path,
+                                  const uint8 *expected, unsigned week,
+                                  unsigned identity, unsigned avatar) {
+  if (!session || session->path || !path || !*path || week < 1 || week > 4 ||
+      identity < 1 || identity > 7 || avatar > 1 ||
+      (expected && (AstSaveValidate(expected, kAstSaveSize) != kAstSaveOk ||
+                    !SaveIdentityMatches(expected, identity, avatar))))
+    return kAstSaveInvalid;
+  uint8 actual[kAstSaveSize];
+  AstSaveResult status = AstSaveRead(path, actual);
+  if (status != kAstSaveOk && status != kAstSaveMissing) return status;
+  if (expected ? status != kAstSaveOk || memcmp(actual, expected, sizeof(actual)) : status != kAstSaveMissing)
+    return kAstSaveConflict;
+  session->path = path;
+  session->exists = expected != NULL;
+  session->week = week;
+  session->identity = identity;
+  session->avatar = avatar;
+  if (expected) memcpy(session->last, expected, sizeof(session->last));
+  return kAstSaveOk;
+}
+
+AstSaveResult AstSaveSessionCheckpoint(AstSaveSession *session, const uint8 *data, size_t size) {
+  if (!session || !session->path || AstSaveValidate(data, size) != kAstSaveOk ||
+      Read16(data + 0x240e) != 2 * (session->week - 1) ||
+      !SaveIdentityMatches(data, session->identity, session->avatar))
+    return kAstSaveInvalid;
+  if (session->exists && !memcmp(session->last, data, size)) return kAstSaveOk;
+  uint8 actual[kAstSaveSize];
+  AstSaveResult status = AstSaveRead(session->path, actual);
+  if (status != kAstSaveOk && status != kAstSaveMissing) return status;
+  if (session->exists ? status != kAstSaveOk || memcmp(actual, session->last, size) : status != kAstSaveMissing)
+    return kAstSaveConflict;
+  status = AstSaveWrite(session->path, data, size);
+  if (status == kAstSaveOk || status == kAstSaveDurabilityUncertain) {
+    memcpy(session->last, data, size);
+    session->exists = true;
+  }
+  return status;
+}

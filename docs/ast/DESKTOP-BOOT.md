@@ -130,3 +130,43 @@ policy. The complete SDK-independent verification route, private kit names,
 commands and measured SDL video/input/audio results are documented in
 [SDL runtime verification](SDL-RUNTIME-VERIFICATION.md). The native
 original differential and current combined gates remain mandatory.
+
+## D32: explicit cartridge SRAM persistence (PR #93 reconciliation)
+
+On the integrated native desktop boot from #103, `--opening-preview --modem offline`
+remains read-only unless the caller explicitly supplies `--save-out FILE`.
+Use `--fresh --save-out NEWFILE` for a fresh session, or
+`--sram INPUT --save-out INPUT` to explicitly update the exact loaded path.
+A different output must not already exist; `--sram INPUT --save-out NEWFILE`
+can preserve the previous episode image when carrying forward. The boot check
+never writes. No implicit save naming, save directory, ALTTP save-state
+operations, new UI or broadcast policy. The host persists only valid cartridge
+SRAM produced by native game routines, never repairs a checksum or copies
+working WRAM. Atomic replacement uses the existing storage implementation;
+sequential conflicting modifications are rejected on changed checkpoints.
+Single-writer contract, not concurrent-writer locking.
+
+Linux desktop persistence test (run from repository root, using real SDL2):
+```sh
+cc -std=gnu11 -O2 -shared -fPIC -I. $(sdl2-config --cflags) \
+  tests/ast/desktop_save_probe.c -ldl -o /tmp/ast-save-observer.so
+python3 tests/ast/run_desktop_save.py /path/to/zelda3 \
+  /tmp/ast-save-observer.so PRIVATE_CORPUS PRIVATE_ASSET_PACK
+```
+Use a desktop linked with `-rdynamic` so the observer can read native SRAM.
+The observer forwards real SDL calls and queues SDL_QUIT after 32 presented
+frames. It only reads native memory; no reference state is injected. The
+runner uses separate temporary saves and validates authenticated original and
+supplemental ROM revisions. The runtime-only verification kit documented
+above also builds the observer against the installed SDL runtime.
+
+Reconciliation tested with SDL2 2.32.4, software/dummy video: 56 fresh,
+56 same-path reload, 56 read-only reload, 56 existing-output rejection,
+56 boot-check-output rejection and 42 next-episode carry runs (322 process
+executions). The 154 writing runs matched the native cartridge image exactly;
+the 56 read-only reloads preserved the input and carry preserved the source.
+No temporary files remained. These tests cover initialization and disk I/O,
+not unrestricted gameplay or terminal in-game save triggers. Windows and
+physical display/audio are untested here. The exact pre-change master
+1c0f610 passed its verified-export full private gate (98 executions).
+The full candidate gate remains required before merging this PR.

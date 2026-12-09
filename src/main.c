@@ -526,6 +526,11 @@ int main(int argc, char** argv) {
       break;
     }
 
+    if (g_ast_preview && !AstHostFlushSave(false)) {
+      exit_status = 1;
+      break;
+    }
+
     frameCtr++;
 
     if ((g_turbo ^ (is_replay & g_replay_turbo)) && (frameCtr & (g_turbo ? 0xf : 0x7f)) != 0) {
@@ -560,6 +565,7 @@ int main(int argc, char** argv) {
       }
     }
   }
+  if (g_ast_preview && !exit_status && !AstHostFlushSave(true)) exit_status = 1;
   if (g_config.autosave)
     HandleCommand(kKeys_Save + 0, true);
 
@@ -637,8 +643,8 @@ static void HandleCommand(uint32 j, bool pressed) {
     return;
   }
 
-  // The opening preview is read-only. Do not dispatch legacy save/load,
-  // cheats, reset, turbo or replay commands into the AST boot runtime.
+  // Do not dispatch legacy save/load into the opening preview, even with SRAM output enabled.
+  // Also reject cheats, reset, turbo and replay commands in the AST boot runtime.
   if (g_ast_preview && j != kKeys_Fullscreen && j != kKeys_Pause &&
       j != kKeys_WindowBigger && j != kKeys_WindowSmaller &&
       j != kKeys_DisplayPerf && j != kKeys_ToggleRenderer) return;
