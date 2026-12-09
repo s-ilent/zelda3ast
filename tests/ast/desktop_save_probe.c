@@ -29,14 +29,17 @@ static void TogglePause(void) {
 }
 
 // Pause via ordinary SDL key events, not a host or game-state write.
-static void PauseRoute(void) {
-  if (!pause_state && outdoor_frames == 4) {
+static void PauseRoute(bool ast) {
+  if (!pause_state && (ast ? outdoor_frames == 4 : frames == 40)) {
     pause_state = 1; pause_frame = frames; pause_at = SDL_GetTicks();
-    paused_minute = g_ram[0x1ffff]; paused_countdown = WORD(g_ram[0x1fffa]);
+    if (ast) {
+      paused_minute = g_ram[0x1ffff]; paused_countdown = WORD(g_ram[0x1fffa]);
+    }
     TogglePause();
   } else if (pause_state == 1) {
-    assert(frames == pause_frame && g_ram[0x1ffff] == paused_minute &&
-           WORD(g_ram[0x1fffa]) == paused_countdown);
+    assert(frames == pause_frame);
+    if (ast) assert(g_ram[0x1ffff] == paused_minute &&
+                    WORD(g_ram[0x1fffa]) == paused_countdown);
     if (SDL_GetTicks() - pause_at >= 350) {
       pause_state = 2; resumed_at = SDL_GetTicks(); TogglePause();
     }
@@ -155,23 +158,24 @@ static bool PlayRoute(void) {
 
 int SDL_PollEvent(SDL_Event *e) {
   static int (*real)(SDL_Event *); if (!real) real=dlsym(RTLD_NEXT,"SDL_PollEvent");
-  if (!quit && getenv("AST_TEST_PAUSE")) PauseRoute();
+  if (!quit && getenv("AST_TEST_PAUSE")) PauseRoute(true);
+  if (!quit && getenv("ALTTP_TEST_PAUSE")) PauseRoute(false);
   if (!quit && scheduled != frames) {
     scheduled = frames;
     bool alttp_input = getenv("ALTTP_TEST_INPUT") != NULL;
     bool finish = alttp_input ? (frames >= 300 && InputRoute()) :
         getenv("AST_TEST_ROUTE") ? PlayRoute() : frames >= 32;
-    if (finish && alttp_input) {
-      SDL_Event q = {.type = SDL_QUIT}; assert(SDL_PushEvent(&q) == 1); quit = true;
-      return real(e);
-    }
     if (finish) {
-      if (getenv("AST_TEST_PAUSE")) {
+      if (getenv("AST_TEST_PAUSE") || getenv("ALTTP_TEST_PAUSE")) {
         assert(pause_state == 3);
         printf("PAUSE_ROUTE paused_ms=%u first_to_ninth_ms=%u\n", resumed_at - pause_at, resume_span);
         fflush(stdout);
         // Eight 60 Hz frame intervals should take ~133 ms, not a catch-up burst.
         assert(resume_span >= 100);
+      }
+      if (alttp_input) {
+        SDL_Event q = {.type = SDL_QUIT}; assert(SDL_PushEvent(&q) == 1); quit = true;
+        return real(e);
       }
       assert(!g_zenv.ast_reference_seeded && g_zenv.sram_size==0x4000);
       const char *path=getenv("AST_TEST_SRAM"); assert(path);
