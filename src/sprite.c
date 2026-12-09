@@ -1464,7 +1464,8 @@ void Sprite_HandleAbsorptionByPlayer(int k) {  // 86d13c
     break;
   case 11:
     SpriteSfx_QueueSfx2WithPan(k, 0x31);
-    link_hearts_filler += 56;
+    if (ZeldaAstOriginalCampaign()) g_ram[0xf374] += 56;
+    else link_hearts_filler += 56;
     break;
   case 12:
     link_num_keys += 1;
@@ -3286,6 +3287,23 @@ static bool AstWitchRollback(void) {
     Link_CancelDash(); g_ram[0x32c] = high;
   }
   return carry;
+}
+
+// Original $9E:F1A9: the gift clerk's non-damaging point barrier,
+// followed by the original rectangular solicitation for message $51.
+// The reward transaction is deliberately not entered until it is ported.
+bool Sprite_AstGiftClerkIdle(int k) {
+  if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || !sign8(sprite_flags2[k])) return false;
+  if (link_is_on_lower_level == sprite_floor[k]) {
+    WORD(g_ram[0xc]) = sprite_z[k];
+    if (Sprite_SetupHitBox00(k)) AstWitchRollback();
+  }
+  dialogue_message_index = 0x51;
+  bool contact;
+  if (!AstCurrentActorContact(k, true, &contact)) return false;
+  if (!contact || Sprite_CheckIfLinkIsBusy() || !(filtered_joypad_L & 0x80) ||
+      sprite_delay_aux4[k] || link_auxiliary_state == 2) return true;
+  return link_direction_facing != ast_sprites.witch_facing[Sprite_DirectionToFaceLink(k, NULL)];
 }
 
 // Original current-position, non-damaging rectangular solicitation.

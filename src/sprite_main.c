@@ -8738,6 +8738,14 @@ bool Sprite_AstRunZeldaOpening(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xe3) {
+    Sprite_E3_Fairy(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xbb && sprite_subtype2[k] == 2) {
+    Sprite_BB_Shopkeeper(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xea) {
     Sprite_HeartContainer(k);
     return;
@@ -12405,10 +12413,12 @@ void Sprite_E3_Fairy(int k) {  // 86cf94
   switch (sprite_ai_state[k]) {
   case 0: // normal
     if (!sprite_delay_aux4[k]) {
+      if (ZeldaAstOriginalCampaign()) sprite_floor[k] = link_is_on_lower_level;
       if (Sprite_CheckDamageToLink(k)) {
         Sprite_HandleAbsorptionByPlayer(k);
       } else if (Sprite_CheckDamageFromLink(k) & kCheckDamageFromPlayer_Ne) {
         sprite_ai_state[k]++;
+        if (ZeldaAstOriginalCampaign()) Die("AST fairy capture dialogue not ported");
         Sprite_ShowMessageUnconditional(0xc9);
         return;
       }
@@ -12422,6 +12432,7 @@ void Sprite_E3_Fairy(int k) {  // 86cf94
     Faerie_HandleMovement(k);
     break;
   case 1: // capture
+    if (ZeldaAstOriginalCampaign()) Die("AST fairy capture not ported");
     if (choice_in_multiselect_box == 0) {
       int j = Sprite_Find_EmptyBottle();
       if (j >= 0) {
@@ -12439,7 +12450,8 @@ void Sprite_E3_Fairy(int k) {  // 86cf94
 }
 
 void Fairy_CheckIfTouchable(int k) {  // 86d011
-  if (submodule_index == 2 && (dialogue_message_index == 0xc9 || dialogue_message_index == 0xca))
+  uint16 msg = dialogue_message_index;
+  if (submodule_index == 2 && (ZeldaAstOriginalCampaign() ? msg == 0x48 || msg == 0x50 : msg == 0xc9 || msg == 0xca))
     sprite_delay_aux4[k] = 40;
 }
 
@@ -25670,11 +25682,17 @@ void NiceThiefWithGift(int k) {  // 9ef038
   NiceThief_Animate(k);
   if (Sprite_ReturnIfInactive(k))
     return;
+  if (ZeldaAstOriginalCampaign()) {
+    if (sprite_ai_state[k] != 0) Die("AST gift clerk reward not ported");
+    if (!Sprite_AstGiftClerkIdle(k)) Die("AST gift clerk dialogue or contact not ported");
+    return;
+  }
   Sprite_BehaveAsBarrier(k);
   switch (sprite_ai_state[k]) {
   case 0:
-    if (Sprite_ShowSolicitedMessage(k, 0x176) & 0x100)
+    if (Sprite_ShowSolicitedMessage(k, 0x176) & 0x100) {
       sprite_ai_state[k] = 1;
+    }
     break;
   case 1:
     if (!(dung_savegame_state_bits & 0x4000)) {
@@ -26467,10 +26485,26 @@ void Faerie_HandleMovement(int k) {  // 9efd1c
     else
       sprite_oam_flags[k] |= 0x40;
   }
+  bool ast = ZeldaAstOriginalCampaign();
+  if (ast && !Sprite_AstHasCounterSource()) Die("AST fairy counter source unavailable");
+  bool carry = false;
+  if (ast) {
+    // Original $9E:FBE2/FBEE: the last nonzero component returns
+    // carry from its 24-bit signed fixed-point addition. The X entry
+    // clears carry before adding the slot offset, even for zero speed.
+    if (sprite_x_vel[k]) {
+      uint32 pos = (uint32)Sprite_GetX(k) << 8 | sprite_x_subpixel[k];
+      carry = pos + (((uint32)((int8)sprite_x_vel[k] * 16)) & 0xffffff) > 0xffffff;
+    }
+    if (sprite_y_vel[k]) {
+      uint32 pos = (uint32)Sprite_GetY(k) << 8 | sprite_y_subpixel[k];
+      carry = pos + (((uint32)((int8)sprite_y_vel[k] * 16)) & 0xffffff) > 0xffffff;
+    }
+  }
   Sprite_MoveXY(k);
   if (!(frame_counter & 63)) {
-    uint16 x = (link_x_coord & ~0xff) + GetRandomNumber();
-    uint16 y = (link_y_coord & ~0xff) + GetRandomNumber();
+    uint16 x = (link_x_coord & ~0xff) + (ast ? Sprite_AstRandom(&carry) : GetRandomNumber());
+    uint16 y = (link_y_coord & ~0xff) + (ast ? Sprite_AstRandom(&carry) : GetRandomNumber());
     ProjectSpeedRet pt = Sprite_ProjectSpeedTowardsLocation(k, x, y, 16);
     sprite_A[k] = pt.y;
     sprite_D[k] = pt.x;
@@ -26479,8 +26513,13 @@ void Faerie_HandleMovement(int k) {  // 9efd1c
     sprite_y_vel[k] = ((int8)sprite_A[k] + (int8)sprite_y_vel[k]) >> 1;
     sprite_x_vel[k] = ((int8)sprite_D[k] + (int8)sprite_x_vel[k]) >> 1;
   }
+  if (ast) {
+    // Original $9E:FC1C: final ADC into the height byte supplies RNG carry.
+    uint32 pos = (uint16)sprite_z[k] << 8 | sprite_z_subpos[k];
+    carry = pos + (uint16)((int8)sprite_z_vel[k] * 16) > 0xffff;
+  }
   Sprite_MoveZ(k);
-  sprite_z_vel[k] += (GetRandomNumber() & 1) ? -1 : 1;
+  sprite_z_vel[k] += ((ast ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 1) ? -1 : 1;
   if (sprite_z[k] < 8) {
     sprite_z[k] = 8;
     sprite_z_vel[k] = 5;
