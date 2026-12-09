@@ -59,8 +59,15 @@ read-only offline `--boot-check`. No change to boot by default. Source kind
 and record count are printed on attachment. The source is immutable and
 lives for the process session. The game thread alone advances the provider;
 no audio callback writes game state. The selected replay must match the
-ROM episode, and `--save-out` is deliberately rejected with replay until the
-broadcast session/save contract has been designed. Reset and campaign
+ROM episode, and `--save-out` may explicitly select native cartridge SRAM output for an offline desktop preview.
+Replay remains read-only by default; boot checks cannot write. Both declared
+source kinds are permitted with explicit output, including deliberately synthetic
+fixtures. The ordinary save session checks identity, avatar, episode, checksum,
+and existing destination contents; it only persists native committed SRAM.
+A reload starts the original episode boot and replay poll ordinal at zero,
+not a snapshot of the receiver, clock, or live WRAM. No packet data or source
+provenance are added to the original cartridge save format. Keep replay manifests
+and experimental save outputs separate from archival originals. Reset and campaign
 reconfiguration detach the provider. No in-process seek, pause policy,
 recording playback, receiver boot-readback or BIOS menu is implemented here.
 Radio-control byte `$2197` is exposed by the receiver but no production audio

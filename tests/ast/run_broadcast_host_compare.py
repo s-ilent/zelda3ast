@@ -98,9 +98,29 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus/'AST-PC-Corpus
                 result = subprocess.run(common+['--broadcast-packets',str(path)], capture_output=True, text=True, timeout=30)
                 assert result.returncode == 1 and 'invalid or wrong-episode broadcast replay' in result.stderr
             output = t/'must-not-exist.srm'
-            result = subprocess.run(common+['--broadcast-packets',str(replay),'--save-out',str(output)], capture_output=True, timeout=30)
+            check = common.copy(); check[check.index('--opening-preview')] = '--boot-check'
+            result = subprocess.run(check+['--broadcast-packets',str(replay),'--save-out',str(output)], capture_output=True, timeout=30)
             assert result.returncode == 2 and not output.exists()
+            for source_kind in ('synthetic', 'reconstruction'):
+                replay.write_bytes(packer.pack(dict(manifest, kind=source_kind)))
+                output = t/f'save-{week}-{avatar}-{source_kind}.srm'
+                args = common+['--broadcast-packets',str(replay),'--save-out',str(output)]
+                subprocess.run(args, check=True, timeout=30)
+                assert output.stat().st_size == 0x4000
+                before = output.read_bytes()
+                reload = [arg for arg in args if arg != '--fresh']+['--sram',str(output)]
+                subprocess.run(reload, check=True, timeout=30)
+                result = subprocess.run(args, capture_output=True, timeout=30)
+                assert result.returncode == 1
+                readonly = [arg for arg in common if arg != '--fresh']+['--broadcast-packets',str(replay),'--sram',str(output)]
+                after = output.read_bytes()
+                subprocess.run(readonly, check=True, timeout=30)
+                assert output.read_bytes() == after
+                for path in (bad,wrong):
+                    invalid_output = t/'must-not-exist.srm'
+                    result = subprocess.run(common+['--broadcast-packets',str(path),'--save-out',str(invalid_output)], capture_output=True, timeout=30)
+                    assert result.returncode == 1 and not invalid_output.exists()
             idle = common.copy(); idle[idle.index('offline')] = 'idle'
             result = subprocess.run(idle+['--broadcast-packets',str(replay)], capture_output=True, timeout=30)
             assert result.returncode == 2
-    print('host: 16 successful boots, 1024 real native main/NMI calls, 32 invalid input rejections')
+    print('host: 16 baseline boots, 48 replay save/reload/read-only boots, 4096 native main/NMI calls, 80 invalid input rejections')
