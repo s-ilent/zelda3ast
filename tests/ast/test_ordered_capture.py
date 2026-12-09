@@ -59,10 +59,25 @@ class OrderedCaptureTests(unittest.TestCase):
         self.assertEqual(self.recorded, ['a', 'b'])
 
     def test_timeout_retains_partial_output(self):
-        execution = execute_probe([sys.executable, '-c', 'import time; print("prefix", flush=True); time.sleep(5)'], capture_output=True, timeout=1)
+        # Simulate the actual subprocess exception: process startup latency
+        # must not decide whether this wrapper preserves the returned bytes.
+        command = [sys.executable, '-c', 'print("prefix")']
+        exc = subprocess.TimeoutExpired(command, 1, output=b'prefix\n', stderr=b'diagnostic\n')
+        with patch('verification_integrity.subprocess.run', side_effect=exc) as run:
+            with patch('verification_integrity.time.monotonic', side_effect=[10, 10.25]):
+                execution = execute_probe(command, capture_output=True, timeout=1)
+        run.assert_called_once_with(command, check=False, capture_output=True, timeout=1)
         with self.assertRaises(subprocess.TimeoutExpired) as caught:
             execution.result()
+        self.assertIs(caught.exception, exc)
         self.assertEqual(caught.exception.stdout, b'prefix\n')
+        self.assertEqual(caught.exception.stderr, b'diagnostic\n')
+        self.assertEqual(execution.seconds, 0.25)
+
+    def test_real_subprocess_timeout(self):
+        execution = execute_probe([sys.executable, '-c', 'import time; time.sleep(30)'], capture_output=True, timeout=1)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            execution.result()
         self.assertGreater(execution.seconds, 0)
 
     def test_invalid_plan_or_consumption(self):
