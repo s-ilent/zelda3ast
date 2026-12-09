@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Original AST big-key locks, bombable walls and complete door debris chains."""
 import argparse
+import csv
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -37,7 +38,7 @@ def main():
         if args.manifest:
             manifest = json.loads(args.manifest.read_text())
             copy_verified(source, src, t / 'gate-tests', manifest, {})
-            for name in ('original_dungeon_lock_probe.c', 'run_dungeon_lock_compare.py', 'compare_probe.c'):
+            for name in ('original_dungeon_lock_probe.c', 'run_dungeon_lock_compare.py', 'compare_probe.c', 'original_room54_combat_probe.c'):
                 assert git_hash('blob', (here / name).read_bytes()) == manifest['files']['tests/ast/' + name]
         else:
             for name in subprocess.check_output(['git', 'ls-files', '-z'], cwd=source).decode().split('\0'):
@@ -90,6 +91,17 @@ def main():
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             for line in pool.map(run_case, range(1, 5)):
                 print(line, flush=True)
+        route = t / 'bomb-route'
+        subprocess.run(common + ['-I' + str(here), str(here / 'original_room54_combat_probe.c')] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(route)], cwd=src, check=True)
+        r = subprocess.run([str(route), str(t / 'original1.bs'), str(src / 'zelda3_assets.dat'), '1', str(t / 'supplement1.sfc'), 'bomb-route'], capture_output=True, text=True, timeout=480)
+        (out / 'bomb-route.stdout').write_text(r.stdout)
+        (out / 'bomb-route.stderr').write_text(r.stderr)
+        r.check_returncode()
+        rows = list(csv.DictReader(r.stdout.splitlines()))
+        assert len(rows) == 3070
+        assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
+        assert r.stderr.splitlines() == ['BOMB_ROUTE_FINAL,2486,2610,2800,2819,2851,2916,0044,08c8,0978,03', 'REWARD_FINAL,bomb-route,3,3,6,24,0,0', 'ROOM54_FINAL,bomb-route,3070,6,1,1,1,1,1,3,3,8,1']
+        print('bomb-route: PASS, 3070 logical frames', flush=True)
 
 
 if __name__ == '__main__':
