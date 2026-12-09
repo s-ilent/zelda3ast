@@ -73,11 +73,12 @@ def main():
     p.add_argument('results', type=Path)
     p.add_argument('--pristine-upstream', type=Path, required=True)
     p.add_argument('--jobs', type=int, default=2)
+    p.add_argument('--probe-jobs', type=int, default=2, help='parallel independent world probe processes (1 = serial)')
     p.add_argument('--extended', action='store_true', help='also run historical, reference, restoration, audit and both replay suites')
     p.add_argument('--complete-chapters', action='store_true', help='match all recorded frames instead of 600 per chapter')
     a = p.parse_args()
-    if not __debug__ or a.jobs < 1:
-        p.error('Assertions enabled and positive --jobs required')
+    if not __debug__ or a.jobs < 1 or a.probe_jobs < 1:
+        p.error('Assertions enabled and positive --jobs and --probe-jobs required')
     here = Path(__file__).resolve().parent
     out = a.results.resolve()
     if out.is_relative_to(here.parents[1]):
@@ -98,6 +99,8 @@ def main():
     for entry, (name, suite, options) in zip(report['stages'], plan, strict=True):
         entry['status'] = 'RUNNING'; save()
         cmd = [sys.executable, str(here/'run_overworld_compare.py'), str(a.corpus.resolve()), str(out/name), '--suite', suite, '--jobs', str(a.jobs), *options]
+        if suite == 'full':
+            cmd += ['--probe-jobs', str(a.probe_jobs)]
         if suite in ('full', 'matching', 'reference'):
             cmd += ['--pristine-upstream', str(a.pristine_upstream.resolve())]
         print('Release verification:', name, flush=True)
