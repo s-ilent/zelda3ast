@@ -79,6 +79,7 @@ bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week)
 bool ZeldaAstFinalizeInitialState(void);
 bool ZeldaAstOriginalCampaign(void);
 // At the original item award boundary only, after eligibility checks.
+bool ZeldaAstAddEpisodeScore(uint16 award);
 bool ZeldaAstAwardItemScore(unsigned item);
 unsigned ZeldaAstRestoredCampaignWeek(void);
 // Native code uses upstream module identities. Original AST keeps its wire

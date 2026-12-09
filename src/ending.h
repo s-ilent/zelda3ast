@@ -97,6 +97,8 @@ typedef struct AstEndingSceneMessages {
   uint16 message[4];
 } AstEndingSceneMessages;
 bool ZeldaAstEndingSceneBegin(void);
+struct AstEndingTables;
+bool ZeldaAstEndingSceneLoadPrefix(const struct AstEndingTables *tables);
 bool ZeldaAstExtractEndingSceneMessages(const uint8 *rom, size_t size, AstEndingSceneMessages *out);
 bool ZeldaAstEndingSceneFinishGraphics(const AstEndingSceneMessages *messages);
 bool ZeldaAstEndingSceneFinishMapStage(void);
@@ -109,7 +111,6 @@ bool ZeldaAstExtractEndingPoseTables(const uint8 *rom, size_t size, AstEndingPos
 // Isolated original $9C:CC62/$CC86 bodies; caller owns actor/OAM postamble.
 bool ZeldaAstEndingPoseStep(const AstEndingPoseTables *tables);
 
-struct AstEndingTables;
 struct AstBroadcastIo;
 // Original timed body including real dialogue/actor consumer; no postamble.
 bool ZeldaAstEndingRunTimedBody(const struct AstEndingTables *tables, const struct AstBroadcastIo *io);

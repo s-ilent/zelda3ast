@@ -1,4 +1,5 @@
 #include "misc.h"
+#include "ast_item_receipt.h"
 #include "audio.h"
 
 static void AstLoadDungeonRoomAndActors(void);
@@ -382,7 +383,7 @@ void Module_MainRouting() {  // 8080b5
     return;
   }
   // Shared dialogue module, with unsupported text commands guarded by its consumer.
-  if (ZeldaAstOriginalCampaign() && module == 14 && submodule_index == 2 && player_is_indoors) {
+  if (ZeldaAstOriginalCampaign() && module == 14 && (submodule_index == 1 || submodule_index == 2) && player_is_indoors) {
     Module0E_Interface();
     return;
   }
@@ -1060,11 +1061,168 @@ void AncillaAdd_ItemReceipt(uint8 ain, uint8 yin, int chest_pos) {  // 8985e8
   Ancilla_SetXY(ancilla, x, y);
 }
 
+static uint8 ast_receipt_bottles[8], ast_receipt_potions[7];
+static bool ast_receipt_ready;
+static AstReceiptTables ast_receipt_tables;
+
+bool ZeldaConfigureAstItemReceipt(const uint8 *rom, size_t size) {
+  ast_receipt_ready = false;
+  if (!AstReceiptTables_Init(&ast_receipt_tables, rom, size)) return false;
+  const uint8 *bank = rom + 9*0x8000;
+  // Original receipt scans these lists backwards; retain sentinel entries
+  // and their indices rather than normalizing the item/content mapping.
+  const uint8 *b = bank + 0x948, *p = bank + 0x976;
+  if (b[0]!=0xa2 || b[1]!=countof(ast_receipt_bottles)-1 || b[2]!=0xbd ||
+      p[0]!=0xa2 || p[1]!=countof(ast_receipt_potions)-1 || p[2]!=0xbd) return false;
+  unsigned ba=b[3]|b[4]<<8, pa=p[3]|p[4]<<8;
+  if (ba<0x8000 || ba>0x10000-sizeof(ast_receipt_bottles) ||
+      pa<0x8000 || pa>0x10000-sizeof(ast_receipt_potions)) return false;
+  memcpy(ast_receipt_bottles,bank+ba-0x8000,sizeof(ast_receipt_bottles));
+  memcpy(ast_receipt_potions,bank+pa-0x8000,sizeof(ast_receipt_potions));
+  ast_receipt_ready=true;
+  return true;
+}
+
+// Available for the original receipt caller once its preceding score, item
+// effects and graphics operations are connected and verified.
+bool ZeldaAstInitItemReceiptVisual(unsigned slot, uint16 chest) {
+  return ZeldaAstOriginalCampaign() && ast_receipt_ready &&
+         AstReceiptInitVisual(&ast_receipt_tables, g_ram, slot, chest);
+}
+
+// Original $89:868A (or $8690 for the original score-exempt equipment
+// rooms) through $87A5. The initial ownership store and scoring precede it.
+// The caller must preserve the original long inventory pointer at $00-$02.
+bool ZeldaAstApplyReceiptEffects(uint8 item) {
+  if (!ZeldaAstOriginalCampaign() || !ast_receipt_ready || item >= kAstReceiptItems ||
+      WORD(g_ram[0]) != ast_receipt_tables.address[item] || g_ram[2] != 0x7e) return false;
+  uint8 *p = g_ram + ast_receipt_tables.address[item];
+  unsigned palace = BYTE(cur_palace_index_x2);
+  unsigned episode = WORD(g_ram[0x2b2]);
+  if (item == 0x37 && (palace / 2 >= countof(ast_receipt_tables.tablet_mask) || episode > 6 || (episode & 1))) return false;
+  if ((item == 0x25 || item == 0x32 || item == 0x33) && (palace & 1 || palace / 2 >= countof(ast_receipt_tables.dungeon_mask))) return false;
+  if (item == 0x1f) link_is_bunny = 0;
+  if (item == 0x4b || item == 0x1e) g_ram[0xf37b] |= item == 0x4b ? 4 : 2;
+  if (item == 0x1b || item == 0x1c) {
+    Palette_UpdateGlovesColor();
+    return true;
+  }
+  if (item == 0x37) {
+    *p |= ast_receipt_tables.tablet_mask[palace / 2];
+    overworld_map_state++;
+    // Original $89:89CA writes these five words before updating progress.
+    const uint16 *t = ast_receipt_tables.tablet_progress[episode / 2];
+    for (unsigned i = 0; i < 5; ++i) WORD(g_ram[0x1e62 + i * 2]) = t[i];
+    if (WORD(g_ram[0xf37c]) & t[3]) {
+      WORD(g_ram[0xf404]) = (WORD(g_ram[0xf404]) & t[1]) | t[0];
+      if (WORD(g_ram[0xf37c]) & t[4]) WORD(g_ram[0xf404]) &= t[2];
+    }
+  }
+  if (item == 0x22) {
+    if (!*p) *p = 1;
+    return true;
+  }
+  if (item == 0x25 || item == 0x32 || item == 0x33) {
+    WORD(*p) |= ast_receipt_tables.dungeon_mask[palace / 2];
+    return true;
+  }
+  if (item == 0x3e && (link_state_bits & 0x80)) link_picking_throw_state = 2;
+  if (item == 0x20) {
+    overworld_map_state++;
+    for (int i = 4; i >= 0; --i) {
+      if (ancilla_type[i] == 7 || ancilla_type[i] == 0x2c) {
+        ancilla_type[i] = 0;
+        link_state_bits = link_picking_throw_state = 0;
+      }
+    }
+    if (link_cape_mode) {
+      link_bunny_transform_timer = 32;
+      link_disable_sprite_damage = link_cape_mode = 0;
+      AncillaAdd_CapePoof(0x23, 4);
+      sound_effect_1 = 0x15 | Link_CalculateSfxPan();
+      return true;
+    }
+  }
+  if (item == 0x29 && g_ram[0xf347] != 2) {
+    *p = 1;
+    Hud_RefreshIcon();
+    return true;
+  }
+  unsigned amount = item == 0x24 ? 1 : item_receipt_method != 2 ?
+      item == 0x27 ? 1 : item == 0x28 ? 3 : item == 0x31 ? 10 : 0 : 0;
+  if (amount) {
+    *p += amount;
+    if (*p > 99) *p = 99;
+    Hud_RefreshIcon();
+    return true;
+  }
+  if (item == 0x17) {
+    *p = (*p + 1) & 3;
+    sound_effect_2 = 0x2d | Link_CalculateSfxPan();
+  }
+  ItemReceipt_GiveBottledItem(item);
+  return true;
+}
+
+// Original $89:87A5 through $87F2. The actual graphics and palette
+// loaders are shared; only selection and original event scratch differ.
+bool ZeldaAstPrepareReceiptGraphics(void) {
+  unsigned item = link_receiveitem_index;
+  if (!ZeldaAstOriginalCampaign() || !ast_receipt_ready || item >= kAstReceiptItems) return false;
+  uint8 gfx = ast_receipt_tables.graphics[item];
+  bool shield = gfx == 0x20 || gfx == 0x2d || gfx == 0x2e;
+  bool sword = item && (gfx == 6 || gfx == 0x18);
+  if ((shield && link_shield_type > 3) || (sword && link_sword_type > 4)) return false;
+  BYTE(scratch_0) = gfx;
+  if (shield) {
+    DecompressShieldGraphics();
+    Palette_Load_Shield();
+  }
+  DecodeAnimatedSpriteTile_variable(gfx == 0xff ? 0 : gfx);
+  if (sword) {
+    DecompressSwordGraphics();
+    Palette_Load_Sword();
+    if (BYTE(dungeon_room_index) < 0x60) WORD(g_ram[0x1e74]) = 0;
+  }
+  return true;
+}
+
+// Compose the original receipt stages with the configured episode score API.
+// Score-exempt rooms are original executable rules, not fixture eligibility.
+void ZeldaAstAddItemReceipt(uint16 chest) {
+  unsigned item = link_receiveitem_index;
+  if (!ZeldaAstOriginalCampaign() || !ast_receipt_ready ||
+      item >= kAstReceiptItems || item_receipt_method > 3) Die("Invalid original AST receipt context");
+  // Original $9D:EF30/$89:9F66 uses the common allocator and publishes
+  // the original argument/count and resulting slot property at $0E/$0F.
+  BYTE(R14) = 5;
+  HIBYTE(R14) = 4;
+  int k = Ancilla_AddAncilla(0x22, 4);
+  if (k < 0) return;
+  BYTE(R14) = ancilla_numspr[k];
+  flag_is_link_immobilized = item == 0x20 ? 2 : 1;
+  if (!AstReceiptWriteBase(&ast_receipt_tables, g_ram, item)) Die("Invalid original AST item store");
+  unsigned room = BYTE(dungeon_room_index);
+  bool exempt = (item == 2 || item == 3 || item == 5) &&
+      (room == 0x64 || room == 0x74 || room == 0x7d || room == 0x7f || room == 0x6e);
+  if (!exempt && !ZeldaAstAwardItemScore(item)) Die("Original AST receipt scoring failed");
+  if (!ZeldaAstApplyReceiptEffects(item) || !ZeldaAstPrepareReceiptGraphics() ||
+      !ZeldaAstInitItemReceiptVisual(k, chest)) Die("Unsupported original AST receipt operation");
+}
+
+bool ZeldaAstResolveChestItem(uint8 item, uint8 *resolved) {
+  return ZeldaAstOriginalCampaign() && ast_receipt_ready &&
+         AstReceiptResolveChest(&ast_receipt_tables, g_ram, item, resolved);
+}
+
 void ItemReceipt_GiveBottledItem(uint8 item) {  // 89893e
   static const uint8 kBottleList[7] = { 0x16, 0x2b, 0x2c, 0x2d, 0x3d, 0x3c, 0x48 };
   static const uint8 kPotionList[5] = { 0x2e, 0x2f, 0x30, 0xff, 0xe };
+  bool original = ZeldaAstOriginalCampaign();
+  if (original && !ast_receipt_ready) Die("Original AST receipt not configured");
   int j;
-  if ((j = FindInByteArray(kBottleList, item, 7)) >= 0) {
+  if ((j = FindInByteArray(original ? ast_receipt_bottles : kBottleList, item,
+                           original ? countof(ast_receipt_bottles) : countof(kBottleList))) >= 0) {
     for (int i = 0; i != 4; i++) {
       if (link_bottle_info[i] < 2) {
         link_bottle_info[i] = j + 2;
@@ -1072,7 +1230,8 @@ void ItemReceipt_GiveBottledItem(uint8 item) {  // 89893e
       }
     }
   }
-  if ((j = FindInByteArray(kPotionList, item, 5)) >= 0) {
+  if ((j = FindInByteArray(original ? ast_receipt_potions : kPotionList, item,
+                           original ? countof(ast_receipt_potions) : countof(kPotionList))) >= 0) {
     for (int i = 0; i != 4; i++) {
       if (link_bottle_info[i] == 2) {
         link_bottle_info[i] = j + 3;

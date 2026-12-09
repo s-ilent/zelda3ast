@@ -2457,7 +2457,7 @@ void Guard_ParrySwordAttacks(int k) {  // 86eb5e
 
 void Sprite_AttemptZapDamage(int k) {  // 86ec02
   uint8 a = sprite_type[k];
-  if ((a == 0x7a || a == 0xd && (a = link_sword_type) < 4 || (a == 0x24 || a == 0x23) && sprite_delay_main[k] != 0) && sprite_state[k] == 9) {
+  if ((a == 0x7a || a == 0xd && ((ZeldaAstOriginalCampaign() && (link_item_in_hand & 10)) || (a = link_sword_type) < 4) || (a == 0x24 || a == 0x23) && sprite_delay_main[k] != 0) && sprite_state[k] == 9) {
     if (!countdown_for_blink) {
       sprite_delay_aux1[k] = 64;
       link_electrocute_on_touch = 64;
@@ -3446,7 +3446,8 @@ bool Sprite_ReturnIfRecoiling(int k) {  // 86ff78
 
   int i = sprite_F[k];
   uint8 t;
-  if (!sign8(i) && !(frame_counter & kSprite2_ReturnIfRecoiling_Masks[i>>2])) {
+  const uint8 *masks = ZeldaAstOriginalCampaign() ? ast_sprites.recoil_masks : kSprite2_ReturnIfRecoiling_Masks;
+  if (!sign8(i) && !(frame_counter & masks[i>>2])) {
     sprite_y_vel[k] = sprite_y_recoil[k];
     sprite_x_vel[k] = sprite_x_recoil[k];
     if (!sign8(sprite_bump_damage[k]) && (t = (Sprite_CheckTileCollision(k) & 0xf))) {
@@ -4269,6 +4270,16 @@ bool Sprite_IsAstConfigured(void) { return ast_sprites.enabled; }
 const uint8 *Sprite_GetAstBuzzblobChars(void) {
   if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign()) Die("AST Buzzblob tile data unavailable");
   return ast_sprites.buzzblob_chars;
+}
+
+void Sprite_AstBuzzblobSelectNewDirection(int k) {
+  if (!Sprite_AstHasCounterSource()) Die("AST Buzzblob counter source unavailable");
+  // CMP sprite_state,#9 in the original active guard leaves carry set.
+  bool carry = true;
+  unsigned j = Sprite_AstRandom(&carry) & 7;
+  sprite_x_vel[k] = ast_sprites.buzzblob_walk[0][j];
+  sprite_y_vel[k] = ast_sprites.buzzblob_walk[1][j];
+  sprite_delay_main[k] = ast_sprites.buzzblob_walk[2][j];
 }
 
 // Original $11 location event. The wire module and episode selector are

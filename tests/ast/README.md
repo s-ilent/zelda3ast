@@ -1066,7 +1066,7 @@ and now uses the same validator.
 
 ## Parallel mandatory world probes
 
-The full checkout and authenticated-export gates execute the 36 independent
+The full checkout and authenticated-export gates execute the 40 independent
 Track A world-route probe processes with a bounded worker pool (default 2).
 All per-process ROM and asset inputs are unchanged and read-only. Each
 process has its own native/reference state and private working directory.
@@ -1092,3 +1092,13 @@ unchanged; this is not a reduced or cached merge gate. Reports retain
 `probe_jobs` and actual process wall times (which can overlap; do not sum
 them as elapsed time). Run ROM-free scheduler controls with
 `python3 -m unittest discover -s tests/ast -p test_ordered_capture.py`.
+
+## Active Buzzblob differential gate (#119)
+
+The full gate includes four additional original-ROM probe processes for the
+active Buzzblob dispatcher: 65,536 active movement cases, 16,384 hit-timer
+cases, 262,144 combat cases and 131,072 recoil cases. All four original
+weeks, every sprite slot and every recoil timer byte are required, with
+ordered fixture identity and existing memory comparisons retained. These
+bring the parallel world batch to 40 processes. Base ALTTP and the separate
+starting-room sword gate retain all prior coverage.
