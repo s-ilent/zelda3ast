@@ -3358,21 +3358,50 @@ static bool AstWitchRollback(void) {
   return carry;
 }
 
-// Original $9E:F1A9: the gift clerk's non-damaging point barrier,
-// followed by the original rectangular solicitation for message $51.
-// The reward transaction is deliberately not entered until it is ported.
+// Original gift clerk $9E:EC84 after drawing, including the point
+// barrier at $F1A9 and the three-state reward transaction.
+static void AstRentalMessage(uint16 msg);
+static bool AstRentalStandardContact(int k);
 bool Sprite_AstGiftClerkIdle(int k) {
   if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || !sign8(sprite_flags2[k])) return false;
   if (link_is_on_lower_level == sprite_floor[k]) {
     WORD(g_ram[0xc]) = sprite_z[k];
     if (Sprite_SetupHitBox00(k)) AstWitchRollback();
   }
-  dialogue_message_index = 0x51;
-  bool contact;
-  if (!AstCurrentActorContact(k, true, &contact)) return false;
-  if (!contact || Sprite_CheckIfLinkIsBusy() || !(filtered_joypad_L & 0x80) ||
-      sprite_delay_aux4[k] || link_auxiliary_state == 2) return true;
-  return link_direction_facing != ast_sprites.witch_facing[Sprite_DirectionToFaceLink(k, NULL)];
+  switch (sprite_ai_state[k]) {
+  case 0: {
+    dialogue_message_index = 0x51;
+    if (AstRentalStandardContact(k) && !Sprite_CheckIfLinkIsBusy() && (filtered_joypad_L & 0x80) &&
+        !sprite_delay_aux4[k] && link_auxiliary_state != 2 &&
+        link_direction_facing == ast_sprites.witch_facing[Sprite_DirectionToFaceLink(k, NULL)]) {
+      AstRentalMessage(0x51);
+      sprite_delay_aux4[k] = 64;
+      sprite_ai_state[k]++;
+    }
+    return true;
+  }
+  case 1: {
+    // The original room $78 always uses the first flag. Other rooms
+    // select between two gifts by the clerk's X page parity.
+    uint16 mask = BYTE(dungeon_room_index) == 0x78 || !(sprite_x_hi[k] & 1) ? 0x4000 : 0x2000;
+    if (dung_savegame_state_bits & mask) {
+      sprite_ai_state[k] = 0;
+      return true;
+    }
+    dung_savegame_state_bits |= mask;
+    sprite_ai_state[k]++;
+    item_receipt_method = 0;
+    ZeldaAstReceiveItem(0x46, 0);
+    AstRentalMessage(0x80);
+    ShopKeeper_RapidTerminateReceiveItem();
+    return true;
+  }
+  case 2:
+    sprite_ai_state[k] = 0;
+    return true;
+  default:
+    return false;
+  }
 }
 
 // Original current-position, non-damaging rectangular solicitation.

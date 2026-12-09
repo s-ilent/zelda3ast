@@ -25799,8 +25799,7 @@ void NiceThiefWithGift(int k) {  // 9ef038
   if (Sprite_ReturnIfInactive(k))
     return;
   if (ZeldaAstOriginalCampaign()) {
-    if (sprite_ai_state[k] != 0) Die("AST gift clerk reward not ported");
-    if (!Sprite_AstGiftClerkIdle(k)) Die("AST gift clerk dialogue or contact not ported");
+    if (!Sprite_AstGiftClerkIdle(k)) Die("Unsupported original AST gift clerk operation");
     return;
   }
   Sprite_BehaveAsBarrier(k);
