@@ -62,6 +62,8 @@ int main(int argc, char **argv) {
     unsigned before = renames;
     assert(AstSaveSessionCheckpoint(&session, a, sizeof(a)) == kAstSaveOk);
     assert(renames == before);
+    assert(AstSaveSessionFinish(&session, a, sizeof(a)) == kAstSaveOk);
+    assert(renames == before);
     assert(AstSaveSessionCheckpoint(&session, b, sizeof(b)) == kAstSaveOk);
     assert(renames == before + 1);
     CheckDisk(path, b);
@@ -83,7 +85,12 @@ int main(int argc, char **argv) {
     assert(AstSaveSessionCheckpoint(&other, c, sizeof(c)) == kAstSaveOk);
     assert(AstSaveSessionCheckpoint(&session, a, sizeof(a)) == kAstSaveConflict);
     CheckDisk(path, c);
+    before = renames;
+    assert(AstSaveSessionFinish(&session, b, sizeof(b)) == kAstSaveConflict);
+    assert(renames == before);
     assert(!unlink(path));
+    assert(AstSaveSessionFinish(&other, c, sizeof(c)) == kAstSaveConflict);
+    assert(renames == before);
     assert(AstSaveSessionCheckpoint(&other, a, sizeof(a)) == kAstSaveConflict);
     assert(AstSaveRead(path, a) == kAstSaveMissing);
   }
@@ -112,6 +119,19 @@ int main(int argc, char **argv) {
   assert(AstSaveSessionBegin(&invalid, path, NULL, 2, 7, 1) == kAstSaveInvalid);
   assert(!invalid.path);
   char bytes[8] = {0};
+  bad = fopen(path, "rb");
+  assert(bad && fread(bytes, 1, sizeof(bytes), bad) == 7 && !fclose(bad));
+  assert(!strcmp(bytes, "invalid") && !unlink(path));
+  // A corrupt replacement must never be mistaken for our committed image.
+  AstSaveSession corrupt = {0};
+  assert(AstSaveSessionBegin(&corrupt, path, NULL, 2, 7, 1) == kAstSaveOk);
+  assert(AstSaveSessionCheckpoint(&corrupt, b, sizeof(b)) == kAstSaveOk);
+  bad = fopen(path, "wb");
+  assert(bad && fputs("invalid", bad) >= 0 && !fclose(bad));
+  unsigned before = renames;
+  assert(AstSaveSessionFinish(&corrupt, b, sizeof(b)) == kAstSaveConflict);
+  assert(renames == before);
+  memset(bytes, 0, sizeof(bytes));
   bad = fopen(path, "rb");
   assert(bad && fread(bytes, 1, sizeof(bytes), bad) == 7 && !fclose(bad));
   assert(!strcmp(bytes, "invalid") && !unlink(path));

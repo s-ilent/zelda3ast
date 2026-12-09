@@ -40,4 +40,7 @@ AstSaveResult AstSaveSessionBegin(AstSaveSession *session, const char *path,
 // A durability-uncertain replacement advances the baseline (the new file
 // exists), but the caller must report the error rather than retry blindly.
 AstSaveResult AstSaveSessionCheckpoint(AstSaveSession *session, const uint8 *data, size_t size);
+// Final clean-exit checkpoint also verifies the on-disk image when unchanged.
+// Never rewrites an unchanged image or recreates a deleted output.
+AstSaveResult AstSaveSessionFinish(AstSaveSession *session, const uint8 *data, size_t size);
 #endif
