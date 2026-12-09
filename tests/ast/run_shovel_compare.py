@@ -58,6 +58,11 @@ def main():
                 assert hashlib.sha256(data).hexdigest() == hashes[f'original_w{week}' if week else 'us']
                 path = t / f'original{week}.bs' if week else src / 'zelda3.sfc'
                 path.write_bytes(data)
+                if week:
+                    name = next(n for n in z.namelist() if f'(Week {week})' in n and n.endswith('.sfc'))
+                    data = z.read(name)
+                    assert hashlib.sha256(data).hexdigest() == hashes[f'supplement_w{week}']
+                    (t / f'supplement{week}.sfc').write_bytes(data)
         subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, check=True, stdout=subprocess.DEVNULL)
         common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
         units = [str(p.relative_to(src)) for p in sorted((src / 'src').glob('*.c')) if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')]
