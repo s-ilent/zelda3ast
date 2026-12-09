@@ -26,7 +26,10 @@ def main():
     parser.add_argument('assets', type=Path)
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--routes', action='store_true', help='drive normal room exit, outdoor movement and re-entry before clean exit')
+    parser.add_argument('--audio-samples', type=int, choices=(512, 2048), help='paced startup audio and reload subset')
     args = parser.parse_args()
+    if args.audio_samples and not args.routes:
+        parser.error('--audio-samples requires --routes')
     if args.jobs < 1:
         parser.error('--jobs must be positive')
     exe, observer, assets = (p.resolve(strict=True) for p in (args.desktop, args.observer, args.assets))
@@ -46,6 +49,9 @@ def main():
             snapshot = case / 'snapshot.sram'
             snapshot.unlink(missing_ok=True)
             env = dict(os.environ, SDL_VIDEODRIVER='dummy', LD_PRELOAD=str(observer), AST_TEST_SRAM=str(snapshot))
+            if args.audio_samples:
+                env['AST_TEST_STARTUP_AUDIO'] = '1'
+                env['SDL_AUDIODRIVER'] = 'dummy'
             if args.routes:
                 env['AST_TEST_ROUTE'] = '1'
                 if (i + a) % 2:
@@ -57,11 +63,16 @@ def main():
             command += ['--sram', str(source)] if source else ['--fresh']
             if output:
                 command += ['--save-out', str(output)]
-            result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=30)
+            result = subprocess.run(command, cwd=case if args.audio_samples else root, env=env, capture_output=True, text=True, timeout=75)
             assert result.returncode == expect, (w, i, a, mode, result.returncode, result.stdout, result.stderr)
             if (expect == 0 or conflict) and mode == '--opening-preview':
                 if args.routes:
                     assert 'SAVE_ROUTE ' in result.stdout, result.stdout
+                if args.audio_samples:
+                    line = next(line for line in result.stdout.splitlines() if line.startswith('STARTUP_AUDIO '))
+                    values = dict(field.split('=') for field in line.split()[1:])
+                    assert int(values['startup_nonzero']) > 100
+                    print(f'week={w} avatar={a} reload={source is not None} {line}', flush=True)
                 data = snapshot.read_bytes()
                 assert len(data) == 16384
                 checksum = int.from_bytes(data[4:6], 'little')
@@ -86,8 +97,15 @@ def main():
             case = root / f'case-{w}-{i}-{a}'
             case.mkdir()
             dest, carry = case / 'save.sram', case / 'carry.sram'
+            if args.audio_samples:
+                config = (root / 'zelda3.ini').read_text()
+                rate = 32000 if args.audio_samples == 512 else 44100
+                config += f'[Sound]\nEnableAudio=1\nAudioFreq={rate}\nAudioChannels=2\nAudioSamples={args.audio_samples}\n'
+                (case / 'zelda3.ini').write_text(config)
             run(w, i, a, case, output=dest)
             run(w, i, a, case, source=dest, output=dest)
+            if args.audio_samples:
+                return
             before = dest.read_bytes()
             run(w, i, a, case, source=dest)
             assert dest.read_bytes() == before
@@ -105,10 +123,13 @@ def main():
             assert not list(case.glob('*.tmp.*'))
 
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            cases = itertools.product(range(1, 5), range(1, 8), range(2))
+            cases = itertools.product(range(1, 5), [1] if args.audio_samples else range(1, 8), range(2))
             for n, _ in enumerate(pool.map(test, cases), 1):
                 if n % 14 == 0:
                     print(f'{n}/56 passed', flush=True)
+    if args.audio_samples:
+        print('PASS: 8 fresh and 8 reload paced startup audio routes')
+        return
     print('PASS: 56 fresh, reload, read-only, existing-destination rejection and boot-check rejection cases; 42 carry cases; 8 final output removal/replacement rejections')
 
 

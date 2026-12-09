@@ -297,7 +297,7 @@ int main(int argc, char** argv) {
     // Use the shared audio lock for startup and the desktop frame loop.
     g_audio_mutex = SDL_CreateMutex();
     if (!g_audio_mutex) Die("No mutex");
-    int status = AstHostPrepare(argc, argv, &g_ast_preview);
+    int status = AstHostPrepareDesktop(argc, argv, &g_ast_preview);
     if (status || !g_ast_preview) {
       SDL_DestroyMutex(g_audio_mutex);
       return status;
@@ -514,7 +514,7 @@ int main(int argc, char** argv) {
     bool is_replay = false;
     bool frame_ok = true;
     if (g_ast_preview) {
-      frame_ok = AstHostAdvanceOpeningFrame(inputs);
+      frame_ok = AstHostAdvanceDesktopFrame(inputs);
       if (frame_ok && device) ZeldaPushApuState();
     } else {
       is_replay = ZeldaRunFrame(inputs);

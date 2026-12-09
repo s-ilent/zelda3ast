@@ -57,7 +57,7 @@ static bool Expect(AstBootResult actual, AstBootResult expected, const char *sta
   return false;
 }
 
-int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
+static int Prepare(int argc, char **argv, bool *opening_preview, bool desktop) {
   if (opening_preview) *opening_preview = false;
   const char *campaign = NULL, *rom = NULL, *supplement = NULL, *assets = NULL;
   const char *sram = NULL, *modem = NULL, *episode = NULL, *identity = NULL, *avatar = NULL;
@@ -130,6 +130,13 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
   STEP(ZeldaAstContinueOriginalBoot(offline ? kAstBootModemOffline :
        !strcmp(modem, "idle") ? kAstBootModemIdle : kAstBootModemUnavailable), kAstBootNeedsFirstNmi);
 #undef STEP
+  // The desktop owns the clock, renderer and audio queue. Start those before
+  // the first logical boot frame, not after the indoor bank has discarded the
+  // original startup sound command. Diagnostics still run synchronously.
+  if (preview && desktop) {
+    *opening_preview = true;
+    return 0;
+  }
   // The host does not know the sequence of intro routines. The boot machine
   // owns it; stop on the explicit pending platform operation, or any error.
   for (unsigned budget = 64; ZeldaAstBootGetPhase() != kAstBootNeedsWorldAudio; ) {
@@ -160,6 +167,14 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
   return 0;
 }
 
+int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
+  return Prepare(argc, argv, opening_preview, false);
+}
+
+int AstHostPrepareDesktop(int argc, char **argv, bool *opening_preview) {
+  return Prepare(argc, argv, opening_preview, true);
+}
+
 int AstHostRun(int argc, char **argv) {
   return AstHostPrepare(argc, argv, NULL);
 }
@@ -173,6 +188,36 @@ bool AstHostAdvanceOpeningFrame(uint16 input) {
   if ((input & 0xc0) == 0xc0) input ^= 0xc0;
   return ZeldaAstBootAdvance(kAstBootNeedsLandingNmi, input) == kAstBootNeedsOpeningMain &&
          ZeldaAstBootAdvance(kAstBootNeedsOpeningMain, 0) == kAstBootNeedsLandingNmi;
+}
+
+// Advance the reset phases at the same frame boundary as ordinary gameplay.
+// Do not expose a partial main-loop operation or consume startup joypad input
+// where the existing independent boot path uses zero.
+bool AstHostAdvanceDesktopFrame(uint16 input) {
+  AstBootResult before = ZeldaAstBootGetPhase();
+  if (before == kAstBootNeedsLandingNmi)
+    return AstHostAdvanceOpeningFrame(input);
+  if (g_zenv.ast_reference_seeded || nmi_boolean) return false;
+  switch (before) {
+    case kAstBootNeedsFirstNmi: case kAstBootNeedsSecondNmi:
+    case kAstBootNeedsThirdNmi: case kAstBootNeedsFourthNmi:
+    case kAstBootNeedsGraphicsNmi: case kAstBootNeedsSaveNmi:
+    case kAstBootNeedsWorldNmi: break;
+    default: return false;
+  }
+  AstBootResult middle = ZeldaAstBootAdvance(before, 0);
+  if (middle == kAstBootInvalidPhase || !nmi_boolean) return false;
+  AstBootResult after = ZeldaAstBootAdvance(middle, 0);
+  if (after == kAstBootInvalidPhase || after == middle) return false;
+  if (after == kAstBootNeedsWorldAudio) {
+    if (g_zenv.ast_intro_save_pending || g_zenv.ast_intro_presentation_pending ||
+        main_module_index != 3 || submodule_index != 15 || subsubmodule_index ||
+        AstSaveValidate(g_zenv.sram, g_zenv.sram_size) != kAstSaveOk)
+      return false;
+    return ZeldaAstBootAdvance(after, 0) == kAstBootNeedsLandingNmi && !nmi_boolean &&
+        AstSaveValidate(g_zenv.sram, g_zenv.sram_size) == kAstSaveOk;
+  }
+  return !nmi_boolean;
 }
 
 // Nominal NTSC dot rate (21.477272 MHz / 4) and 341 dots per line.
@@ -192,6 +237,9 @@ uint8 AstHostHorizontalCounter(uint64 ticks, uint64 frequency) {
 
 bool AstHostFlushSave(bool final) {
   if (!output_session.path) return true;
+  // Before native startup commits the current episode, do not write a fresh
+  // or carried input. A normal early quit leaves the selected file untouched.
+  if (ZeldaAstBootGetPhase() != kAstBootNeedsLandingNmi) return true;
   // The native game owns commits. An intermediate checksum mismatch is not
   // a save point, and the host must never repair or commit the working WRAM.
   if (AstSaveValidate(g_zenv.sram, g_zenv.sram_size) != kAstSaveOk) {

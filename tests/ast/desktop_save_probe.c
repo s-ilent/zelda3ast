@@ -6,9 +6,11 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <stdatomic.h>
 #include "src/zelda_rtl.h"
 #include "src/variables.h"
-static unsigned frames, scheduled = ~0u, outdoor_frames, outdoor_moves, indoor_frames, indoor_moves;
+static _Atomic unsigned frames;
+static unsigned scheduled = ~0u, outdoor_frames, outdoor_moves, indoor_frames, indoor_moves;
 static bool quit, outside;
 static uint16_t held, x, y;
 
@@ -85,4 +87,43 @@ int SDL_PollEvent(SDL_Event *e) {
 void SDL_RenderPresent(SDL_Renderer *r) {
   static void (*real)(SDL_Renderer *); if (!real) real=dlsym(RTLD_NEXT,"SDL_RenderPresent");
   ++frames; real(r);
+}
+
+// Forward the real device callback and observe, rather than synthesize, PCM.
+// The first 32 presented frames include the original pre-landing sound $06.
+static void (*game_callback)(void *, Uint8 *, int);
+static void *game_userdata;
+static _Atomic unsigned startup_nonzero, pcm_nonzero, callbacks;
+static void ObserveAudio(void *unused, Uint8 *stream, int len) {
+  (void)unused;
+  game_callback(game_userdata, stream, len);
+  const int16_t *pcm = (const int16_t *)stream;
+  unsigned nonzero = 0;
+  for (int i = 0; i < len / 2; i++) nonzero += pcm[i] != 0;
+  atomic_fetch_add(&callbacks, 1);
+  atomic_fetch_add(&pcm_nonzero, nonzero);
+  if (atomic_load(&frames) < 32) atomic_fetch_add(&startup_nonzero, nonzero);
+}
+
+SDL_AudioDeviceID SDL_OpenAudioDevice(const char *device, int capture,
+    const SDL_AudioSpec *desired, SDL_AudioSpec *obtained, int changes) {
+  SDL_AudioDeviceID (*real)(const char *, int, const SDL_AudioSpec *, SDL_AudioSpec *, int) = dlsym(RTLD_NEXT, "SDL_OpenAudioDevice");
+  assert(real);
+  if (!getenv("AST_TEST_STARTUP_AUDIO")) return real(device, capture, desired, obtained, changes);
+  assert(!capture && desired->callback && desired->format == AUDIO_S16);
+  SDL_AudioSpec spec = *desired;
+  game_callback = spec.callback; game_userdata = spec.userdata;
+  spec.callback = ObserveAudio;
+  return real(device, capture, &spec, obtained, changes);
+}
+
+void SDL_CloseAudioDevice(SDL_AudioDeviceID id) {
+  void (*real)(SDL_AudioDeviceID) = dlsym(RTLD_NEXT, "SDL_CloseAudioDevice");
+  assert(real); real(id);
+  if (getenv("AST_TEST_STARTUP_AUDIO")) {
+    printf("STARTUP_AUDIO callbacks=%u startup_nonzero=%u total_nonzero=%u\n",
+        atomic_load(&callbacks), atomic_load(&startup_nonzero), atomic_load(&pcm_nonzero));
+    fflush(stdout);
+    assert(atomic_load(&callbacks) && atomic_load(&startup_nonzero) > 100);
+  }
 }
