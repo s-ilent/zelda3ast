@@ -20,7 +20,7 @@ import zipfile
 # The export allowlist must be known before importing authenticated modules.
 A_PROBES = ('original_overworld_loading_reconcile_probe', 'original_overworld_transition_probe',
             'original_overworld_scroll_transition_probe', 'original_overworld_entrance_probe',
-            'original_overworld_reentry_reconcile_probe', 'original_overworld_actor_probe', 'original_custom_actor_probe', 'original_buzzblob_active_probe')
+            'original_overworld_reentry_reconcile_probe', 'original_overworld_actor_probe', 'original_custom_actor_probe', 'original_buzzblob_active_probe', 'original_weather_route_chain_probe', 'original_witch_idle_probe', 'original_ledge_hop_probe')
 A_WRAPPED = ('original_overworld_loading_reconcile_probe', 'original_overworld_reentry_reconcile_probe')
 
 SOURCE_DIRS = ('assets', 'other', 'snes', 'src', 'third_party')

@@ -54,7 +54,8 @@ static unsigned DisplayedScore(void) {
 }
 int main(int argc, char **argv) {
   assert(argc==6 || argc==7);
-  progression = !strcmp(argv[5], "progression");
+  bool acquisition = !strcmp(argv[5], "acquisition");
+  progression = acquisition || !strcmp(argv[5], "progression");
   moving_attack = !strcmp(argv[5], "moving-attack");
   patrol = moving_attack || !strncmp(argv[5], "patrol-", 7);
   if (patrol) {
@@ -188,11 +189,13 @@ int main(int argc, char **argv) {
     unsigned switch_frame=0, shutter_open_frame=0, return_frame=0, east_frame=0, key_frame=0, unlock_frame=0;
     unsigned active_east_mask=0, east_moved_mask=0;
     unsigned arrived_frame=0, return_started=0, returned_frame=0;
+    unsigned chest_frame=0, message_frame=0, dismiss_frame=0, finish_frame=0, sword_frame=0, walk_frame=0;
+    unsigned chest_score=0;
     uint8 initial_keys=g_ram[0xf371];
     uint8 initial_health=g_ram[0xf36f];
     uint16 initial_damage=WORD(g_ram[0xf3ed]);
     for(unsigned frame=1;frame<=last_frame+boundary_test;frame++) {
-    assert(g_ram[0x10]==3);
+    assert(g_ram[0x10]==3 || (acquisition && g_ram[0x10]==0xa));
     uint16 input=frame<19 ? 0 : frame<60 ? 0x10 : frame<145 ? 0x40 :
         frame<195 ? 0x10 : frame==195 ? 0x100 : frame<230 ? 0 :
         frame==230 ? 0x100 : frame<260 ? 0 : frame<265 ? 0x40 :
@@ -212,6 +215,15 @@ int main(int argc, char **argv) {
         frame<1651 ? 0x10 : frame==1651 || frame==1686 ? 0x100 : frame<1720 ? 0 :
         frame<1737 ? 0x80 : frame<1951 ? 0x10 : frame==1951 || frame==1986 ? 0x100 :
         frame<2020 ? 0 : frame<2038 ? 0x10 : frame<2049 ? 0x40 : frame<2600 ? 0x10 : 0x20;
+    }
+    if (acquisition && frame>=2486) {
+      // Same naturally navigated dungeon route, then approach the real
+      // eastern chest in room $44. A opens it and later dismisses the
+      // actual dialogue. Walk away and swing the newly acquired sword.
+      input=frame<2500 ? 0x10 : frame<2541 ? 0x40 : frame<2610 ? 0x10 :
+          frame==2611 || frame==2800 ? 0x100 : frame>=2810 && frame<2840 ? 0x20 :
+          frame==2842 ? 1 : 0;
+      if (frame==2611) chest_score=WORD(g_ram[0xf3f5]) | ((unsigned)g_ram[0xf3f7]<<16);
     }
     uint16 reversed=0,bits=input;
     for(unsigned i=0;i<16;i++,bits>>=1)reversed=(reversed<<1)|(bits&1);
@@ -277,6 +289,31 @@ int main(int argc, char **argv) {
         if (sprite_hit_timer[k] && prev_ai[k]==2) moving_hit_mask |= 1u<<k;
       }
     }
+    if (acquisition && frame>=2611) {
+      if (!chest_frame && item_receipt_method==1) {
+        chest_frame=frame;
+        assert(dungeon_room_index==0x44 && link_sword_type==1 && link_receiveitem_index==0);
+        assert(dung_savegame_state_bits&0x200);
+        const uint8 *award=orig+9*0x8000+0x67d;
+        unsigned addr=award[0]|award[1]<<8;
+        unsigned item_award=WORD(orig[10*0x8000+addr-0x8000]);
+        assert((WORD(g_ram[0xf3f5]) | ((unsigned)g_ram[0xf3f7]<<16))==chest_score+50+item_award);
+      }
+      if (chest_frame && !message_frame && main_module_index==0xa) {
+        message_frame=frame;assert(dialogue_message_index==0x42);
+      }
+      if (message_frame && !dismiss_frame && main_module_index==3) dismiss_frame=frame;
+      if (dismiss_frame && !finish_frame && !flag_is_link_immobilized) {
+        finish_frame=frame;assert(!item_receipt_method && s[0x2359]==1);
+        assert((WORD(s[0x23f5]) | ((unsigned)s[0x23f7]<<16))== (WORD(g_ram[0xf3f5]) | ((unsigned)g_ram[0xf3f7]<<16)));
+        assert((WORD(s[2])^WORD(s[4]))==0xffff);
+        for(int k=0;k<5;k++)assert(ancilla_type[k]!=0x22);
+      }
+      if (finish_frame && !walk_frame && link_y_coord!=prev_y) walk_frame=frame;
+      if (finish_frame && !sword_frame && button_b_frames>0 && button_b_frames<9) {
+        sword_frame=frame;assert(link_sword_type==1);
+      }
+    }
     assert(native_samples==reference_samples);
     scroll |= submodule_index==1;
     shutter |= submodule_index==5;
@@ -298,10 +335,17 @@ int main(int argc, char **argv) {
     if(vram){unsigned n=0;for(unsigned i=0;i<0x8000;i++)if(g_zenv.ppu->vram[i]!=sn->ppu->vram[i]){if(n++<30)fprintf(stderr,"VRAM %04x %04x %04x\n",i,g_zenv.ppu->vram[i],sn->ppu->vram[i]);}fprintf(stderr,"VRAM diff words %u\n",n);}
     unsigned cgram=memcmp(g_zenv.ppu->cgram,sn->ppu->cgram,sizeof(sn->ppu->cgram))!=0;
     unsigned oam=memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam))!=0;
-    printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam) return 1;
+    printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam || (acquisition && extra)) return 1;
     }
     assert(lifted && thrown && broken && scroll && shutter);
-    if (progression) {
+    if (acquisition) {
+      fprintf(stderr,"ACQUISITION_FINAL,%u,%u,%u,%u,%u,%u,%u,%04x,%04x,%u,%u\n",chest_frame,message_frame,dismiss_frame,finish_frame,walk_frame,sword_frame,link_sword_type,link_x_coord,link_y_coord,chest_score,WORD(g_ram[0xf3f5])|((unsigned)g_ram[0xf3f7]<<16));
+      assert(chest_frame && message_frame && dismiss_frame && finish_frame && walk_frame && sword_frame);
+      assert(chest_frame < message_frame && message_frame < dismiss_frame && dismiss_frame < finish_frame && finish_frame < walk_frame && walk_frame < sword_frame);
+      assert(dungeon_room_index==0x44 && main_module_index==3 && !submodule_index && link_sword_type==1 && !flag_is_link_immobilized);
+      assert(initial_keys==g_ram[0xf371]+1 && hit_mask==3 && dead_mask==3 && collected_mask==3);
+      assert(ScoreGoal()==initial_score+6 && DisplayedScore()==ScoreGoal());
+    } else if (progression) {
       fprintf(stderr,"DESTINATION_FINAL,%04x,%u,%u,%u,%u,%u,%04x,%04x\n",dungeon_room_index2,submodule_index,subsubmodule_index,overworld_map_state,incremental_counter_for_vram,dung_cur_quadrant_upload,link_x_coord,link_y_coord);
       assert(dungeon_room_index2==0x54 && incremental_counter_for_vram==16 && dung_cur_quadrant_upload==16);
       fprintf(stderr,"RETURN_FINAL,%u,%u,%u,%04x,%04x,%04x,%02x\n",arrived_frame,return_started,returned_frame,dung_door_opened,save_dung_info[0x54],sprite_where_in_room[0x54],g_ram[0xf371]);

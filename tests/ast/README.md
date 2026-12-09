@@ -1066,7 +1066,7 @@ and now uses the same validator.
 
 ## Parallel mandatory world probes
 
-The full checkout and authenticated-export gates execute the 40 independent
+The full checkout and authenticated-export gates execute the 54 independent
 Track A world-route probe processes with a bounded worker pool (default 2).
 All per-process ROM and asset inputs are unchanged and read-only. Each
 process has its own native/reference state and private working directory.
@@ -1100,5 +1100,9 @@ active Buzzblob dispatcher: 65,536 active movement cases, 16,384 hit-timer
 cases, 262,144 combat cases and 131,072 recoil cases. All four original
 weeks, every sprite slot and every recoil timer byte are required, with
 ordered fixture identity and existing memory comparisons retained. These
-bring the parallel world batch to 40 processes. Base ALTTP and the separate
+bring the parallel world batch to 40 processes before AST108. Base ALTTP and the separate
 starting-room sword gate retain all prior coverage.
+
+## AST108 integrated weather and ledge routes
+
+Mandatory world verification adds the continuous weather routes, full north-edge crossing, original witch idle and boundary fixtures, and diagonal ledge hop/landing plus the extended crossing. The shared runner retains all prior counts and the sword gate. The world batch now has 54 processes; full gate has 98 processes. All original references remain independent. See #124 and #126 for fixture boundaries and restrictions.

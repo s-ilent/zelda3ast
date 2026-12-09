@@ -46,6 +46,9 @@ with tempfile.TemporaryDirectory() as tmp:
     units += [str(p.relative_to(src)) for p in sorted((src / 'snes').glob('*.c'))]
     units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
     exe = t / 'ending_sprite_pass_probe'
-    subprocess.run(['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT', str(here / (probe + '.c')), *units, '-Wl,--gc-sections,--wrap=cart_read', '-lm', '-o', str(exe)], cwd=src, check=True)
+    wraps = ['-Wl,--gc-sections,--wrap=cart_read']
+    if probe == 'original_ending_scene_position_probe':
+        wraps.append('-Wl,--wrap=cart_write')
+    subprocess.run(['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT', str(here / (probe + '.c')), *units, *wraps, '-lm', '-o', str(exe)], cwd=src, check=True)
     for w in range(1, 5):
         subprocess.run([str(exe), str(t / f'original{w}.bs'), str(src / 'zelda3_assets.dat'), str(w)], check=True, timeout=120)

@@ -1044,7 +1044,7 @@ continue_after_set:
   }
 
   //SwordStuff_fail
-  if (link_shield_type && sram_progress_indicator && !LinkOam_SetEquipmentVRAMOffsets(r2, &sr)) {
+  if (link_shield_type && (ZeldaAstOriginalCampaign() || sram_progress_indicator) && !LinkOam_SetEquipmentVRAMOffsets(r2, &sr)) {
     uint8 zcoord = ((int16)link_z_coord >= 0 || BYTE(link_z_coord) < 0xf0) ? BYTE(link_z_coord) : 0;
     uint8 oam_y = kShieldStuff_y[r2] + ycoord - 1 - zcoord;
     uint8 oam_x = kShieldStuff_x[r2] + xcoord;
