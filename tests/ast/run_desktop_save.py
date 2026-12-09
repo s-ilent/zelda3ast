@@ -38,6 +38,7 @@ def main():
     parser.add_argument('--programme-map', action='store_true', help='use a measured-style map with a deliberate gap and cut')
     parser.add_argument('--pause-route', action='store_true', help='pause outside and verify paced resumption')
     parser.add_argument('--input-route', action='store_true', help='test modifier release, overlapping digital inputs, analog restoration and focus loss after natural room exit')
+    parser.add_argument('--explicit-config', action='store_true', help='exercise the shared leading --config option with a conflicting default')
     args = parser.parse_args()
     if args.input_route and (not args.routes or args.pause_route):
         parser.error('--input-route requires --routes and is separate from --pause-route')
@@ -86,7 +87,12 @@ def main():
                                  dict(anchors=[anchor(362000, rate * 4), anchor(394000, rate * 36)])])
                     (root / f'programme{week}.map').write_bytes(align.pack_map(m, actual))
         # Test-only fast, muted software renderer. Never read a user's config.
-        (root / 'zelda3.ini').write_text('[Graphics]\nOutputMethod=SDL-Software\nWindowScale=1\nNewRenderer=1\n[General]\nDisableFrameDelay=1\n')
+        config_name = 'session.ini' if args.explicit_config else 'zelda3.ini'
+        (root / config_name).write_text('[Graphics]\nOutputMethod=SDL-Software\nWindowScale=1\nNewRenderer=1\n[General]\nDisableFrameDelay=1\n')
+        if args.explicit_config:
+            # The dummy driver cannot open an OpenGL window. Falling back to
+            # the default instead of honoring --config must fail the test.
+            (root / 'zelda3.ini').write_text('[Graphics]\nOutputMethod=OpenGL\n[Sound]\nEnableAudio=0\n')
 
         def run(w, i, a, case, source=None, output=None, mode='--opening-preview', expect=0, conflict=None):
             snapshot = case / 'snapshot.sram'
@@ -109,6 +115,8 @@ def main():
                 assert output
                 env['AST_TEST_' + conflict.upper() + '_OUTPUT'] = str(output)
             command = [str(exe), '--campaign', 'ast', mode, '--episode', str(w), '--rom', str(root / f'original{w}.rom'), '--supplement', str(root / f'supplement{w}.rom'), '--assets', str(assets), '--identity', str(i), '--avatar', str(a), '--modem', 'offline']
+            if args.explicit_config:
+                command[1:1] = ['--config', config_name]
             command += ['--sram', str(source)] if source else ['--fresh']
             if output:
                 command += ['--save-out', str(output)]
@@ -157,10 +165,12 @@ def main():
             case.mkdir()
             dest, carry = case / 'save.sram', case / 'carry.sram'
             if args.audio_samples:
-                config = (root / 'zelda3.ini').read_text()
+                config = (root / config_name).read_text()
                 rate = 32000 if args.audio_samples == 512 else 44100
                 config += f'[Sound]\nEnableAudio=1\nAudioFreq={rate}\nAudioChannels=2\nAudioSamples={args.audio_samples}\n'
-                (case / 'zelda3.ini').write_text(config)
+                (case / config_name).write_text(config)
+                if args.explicit_config:
+                    (case / 'zelda3.ini').write_bytes((root / 'zelda3.ini').read_bytes())
             run(w, i, a, case, output=dest)
             run(w, i, a, case, source=dest, output=dest)
             if args.audio_samples:
