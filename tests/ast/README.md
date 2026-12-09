@@ -1166,3 +1166,19 @@ observations. It is a consistency and transport check for private evidence.
 ```sh
 python3 -m unittest discover -s tests/ast -p test_replay_gate_evidence.py
 ```
+
+
+### Complete original four-quadrant map directory coverage
+
+The mandatory map probe covers all valid linear directory origins for the
+four entries at offsets 0, 1, 8 and 9 (origins 0–54). The six previously
+excluded east-edge origins add 300 stage comparisons per original episode,
+for 8,382 per episode and 33,528 total. All 32,328 earlier fixture identities
+remain required. The validator checks exact ordered identities, zero
+differences in the existing memory regions and positive reference step
+counts. No comparison exclusions change.
+
+The focused rental roundtrip runner now links the same permanent map
+probe directly; it no longer rewrites map-probe source to exercise these
+origins. The report verifier requires the expanded map count. To verify
+historical evidence, use the verifier from the exact historical candidate.

@@ -14,7 +14,8 @@ import tempfile
 import zipfile
 
 from run_export_gate import copy_verified, git_hash
-from rental_roundtrip_route import east_map_source, rental_roundtrip_source, validate_rental_roundtrip
+from rental_roundtrip_route import rental_roundtrip_source, validate_rental_roundtrip
+from full_gate_cases import validate_map_rows
 
 
 def main():
@@ -82,8 +83,7 @@ def main():
             subprocess.run(common + ['-I'+str(here),str(path)] + objs + flags + ['-lm','-o',str(exe)], cwd=src,check=True)
             return exe
         dash=link('dash',here/'original_dash_start_probe.c')
-        map_source=t/'east-map.c';map_source.write_text(east_map_source((here/'original_overworld_map_probe.c').read_text()))
-        east=link('east',map_source)
+        east=link('east',here/'original_overworld_map_probe.c')
         route_source=t/'rental-route.c';route_source.write_text(rental_roundtrip_source((here/'original_overworld_loading_reconcile_probe.c').read_text()))
         route=link('route',route_source,True)
         def run_case(case):
@@ -101,6 +101,7 @@ def main():
             if mode=='east':
                 from collections import Counter
                 rows=list(csv.DictReader(r.stdout.splitlines()))
+                validate_map_rows(rows, week, f'east-map-w{week}')
                 assert not r.stderr and len(rows)==8382
                 assert all(int(x['week'])==week and int(x['steps'])>0 and all(int(x[k])==0 for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in rows)
                 stages=Counter(x['stage'] for x in rows)

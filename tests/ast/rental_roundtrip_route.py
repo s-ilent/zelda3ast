@@ -45,12 +45,6 @@ uint8_t __wrap_ppu_read(Ppu *p, uint8_t adr) { if (adr==0x3c) return Sample(refe
     return source
 
 
-def east_map_source(source):
-    assert source.count('if (all && (sc % 8 == 7 || sc >= 56)) continue;') == 1
-    assert source.count('if (sc % 8 == 7 || sc >= 56) continue;') == 2
-    return source.replace('if (all && (sc % 8 == 7 || sc >= 56)) continue;', 'if (all && sc > 54) continue;').replace('if (sc % 8 == 7 || sc >= 56) continue;', 'if (sc > 54) continue;')
-
-
 def validate_rental_roundtrip(stderr):
     assert [x for x in stderr.splitlines() if x.startswith('ROOM_EXIT_PASS ')] == [f'ROOM_EXIT_PASS 1 {i}' for i in range(1,8)]
     fields='id frame module submodule x y message shovel reservation index rental funds timer item hud native_samples reference_samples screen'.split()

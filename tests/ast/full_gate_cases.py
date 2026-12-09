@@ -84,6 +84,26 @@ def execute_sword(t, assets, out, capture):
     return dict(sword_fixtures=len(summaries), sword_frames=len(rows))
 
 
+MAP_CASES_PER_WEEK = 8382
+
+
+def map_fixture_sequence(w):
+    # All four linear directory entries (sc, sc+1, sc+8, sc+9) must exist.
+    expected = [(w,sc,f,stage) for all_ in (0,1) for sc in range(64) if not all_ or sc+9<64 for f in (0,1) for stage in (('four','tilemap','upload') if all_ else ('one',))]
+    expected += [(w,sc,f,'event') for sc in range(64) for f in range(2)]
+    expected += [(w,sc,f,stage) for sc in range(64) if sc+9<64 for f in range(16) for stage in ('screen','screen_upload')]
+    expected += [(w,sc,f,stage) for sc in range(64) for f in range(6) for stage in (('overlay','overlay_upload','chain_screen','chain_upload') if sc+9<64 else ('overlay','overlay_upload'))]
+    expected += [(w,sc,f*18+step,'spotlight') for sc in range(64) for f in range(4) for step in range(18)]
+    assert len(expected) == MAP_CASES_PER_WEEK
+    return expected
+
+
+def validate_map_rows(rows, week, label):
+    require_rows(rows, MAP_CASES_PER_WEEK, ('wram_outside_scratch','sram','vram','cgram','oam'), label)
+    assert [(int(x['week']),int(x['screen']),int(x['fixture']),x['stage']) for x in rows] == map_fixture_sequence(week), (label, 'fixture sequence')
+    assert all(int(x['steps']) > 0 for x in rows), (label, 'nonpositive reference steps')
+
+
 def execute_full(args,t,src,assets,out,hashes,report,capture,save_report,here,corpus,base=None,base_assets=None):
     rooms=[];routine=[];prefix=[];maps=[];collision=[];scroll=[]
     prefix_keys='week identity steps wram_raw wram_outside_scratch player_oam_scratch sram vram cgram oam screen x y scroll_x scroll_y'.split()
@@ -111,13 +131,7 @@ def execute_full(args,t,src,assets,out,hashes,report,capture,save_report,here,co
             label=f'overworld-map-w{w}'
             r=take(label)
             mr=read_csv(r.stdout)
-            require_rows(mr,8082,('wram_outside_scratch','sram','vram','cgram','oam'),label)
-            expected=[(w,sc,f,stage) for all_ in (0,1) for sc in range(64) if not all_ or (sc<56 and sc%8!=7) for f in (0,1) for stage in (('four','tilemap','upload') if all_ else ('one',))]
-            expected += [(w,sc,f,'event') for sc in range(64) for f in range(2)]
-            expected += [(w,sc,f,stage) for sc in range(64) if sc<56 and sc%8!=7 for f in range(16) for stage in ('screen','screen_upload')]
-            expected += [(w,sc,f,stage) for sc in range(64) for f in range(6) for stage in (('overlay','overlay_upload','chain_screen','chain_upload') if sc<56 and sc%8!=7 else ('overlay','overlay_upload'))]
-            expected += [(w,sc,f*18+step,'spotlight') for sc in range(64) for f in range(4) for step in range(18)]
-            assert [(int(x['week']),int(x['screen']),int(x['fixture']),x['stage']) for x in mr]==expected,(label,'fixture sequence')
+            validate_map_rows(mr, w, label)
             maps.extend(mr)
             r=take(f'overworld-properties-w{w}')
             rows=read_csv(r.stdout)
