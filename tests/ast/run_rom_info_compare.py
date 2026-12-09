@@ -20,11 +20,12 @@ def main():
     parser.add_argument('observer', type=Path)
     parser.add_argument('corpus', type=Path)
     parser.add_argument('assets', type=Path)
+    parser.add_argument('--dialogue-probe', type=Path, help='optional headless original_dialogue_stream_probe executable')
     args = parser.parse_args()
     assert __debug__
     exe, observer, corpus, assets = (p.resolve() for p in (args.desktop, args.observer, args.corpus, args.assets))
     launcher = Path(__file__).resolve().parents[2] / 'tools/ast/play.py'
-    recognized = rejected = sessions = 0
+    recognized = rejected = sessions = dialogue_cases = 0
     with tempfile.TemporaryDirectory(prefix='ast rom info ') as tmp, zipfile.ZipFile(corpus/'AST-PC-Corpus.zip') as z:
         root = Path(tmp)
         config = root/'session.ini'
@@ -38,8 +39,8 @@ def main():
             result = subprocess.run(command, cwd=root, env=kwargs.pop('env', env), capture_output=True, text=True, timeout=90, **kwargs)
             assert result.returncode == expect, (command, result.returncode, result.stdout, result.stderr)
             return result.stdout
-        def info(data, kind, week):
-            nonlocal recognized, rejected
+        def info(data, kind, week, original_path):
+            nonlocal recognized, rejected, dialogue_cases
             path = root/'arbitrary.bin'
             for prefix in (b'', bytes(512)):
                 path.write_bytes(prefix + data)
@@ -50,19 +51,25 @@ def main():
             path.write_bytes(altered)
             assert not run([str(exe), '--rom-info', str(path)], expect=1)
             rejected += 1
+            if args.dialogue_probe:
+                path.write_bytes(data)
+                print(run([str(args.dialogue_probe.resolve()), str(path), str(assets), str(original_path)]).strip())
+                dialogue_cases += 1
             path.unlink()
         for week in range(1, 5):
             original = z.read(next(n for n in z.namelist() if f'Dai-{week}-wa' in n and n.endswith('.bs')))
             supplement = z.read(next(n for n in z.namelist() if f'(Week {week})' in n and n.endswith('.sfc')))
-            info(original, 'original', week)
-            info(supplement, 'reconstruction', week)
+            ref = root/'reference-original.bs'
+            ref.write_bytes(original)
+            info(original, 'original', week, ref)
+            info(supplement, 'reconstruction', week, ref)
             restored = z.read(f'English Restored ROMs/bszelda_ast{week}.smc')
             assert len(restored) == 0x400200
-            info(restored[512:], 'restoration', week)
+            info(restored[512:], 'restoration', week, ref)
             with zipfile.ZipFile(corpus/f'ast{week}.zip') as restored_zip:
                 restored = restored_zip.read(restored_zip.namelist()[0])
             assert len(restored) == 0x400200
-            info(restored[512:], 'restoration', week)
+            info(restored[512:], 'restoration', week, ref)
             # No corpus naming convention or other episode inputs in this case.
             case = root/f'case-{week}'
             case.mkdir()
@@ -97,7 +104,7 @@ def main():
         run([str(exe), '--rom-info', str(unknown)], expect=1); rejected += 1
         unknown.write_bytes(b'not a rom')
         run([str(exe), '--rom-info', str(unknown)], expect=1); rejected += 1
-    print(f'ROM_INFO recognized={recognized} rejected={rejected} launcher_sessions={sessions} wrong_episode_or_source=8')
+    print(f'ROM_INFO recognized={recognized} rejected={rejected} launcher_sessions={sessions} wrong_episode_or_source=8 dialogue_cases={dialogue_cases}')
 
 
 if __name__ == '__main__':

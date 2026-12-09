@@ -2127,61 +2127,92 @@ void CopySaveToWRAM() {  // 8ccfbb
   hud_palette = 0;
 }
 
-// Original Japanese dialogue: bank $9C:8000..C072, $FB terminators.
-// This is distinct from the sparse graphics directory at $7F:5B00.
+// Original and restored message streams use the same command-length table
+// in bank $9C, but the restored pointer builder and buffer loader read the
+// expanded stream from $BC. Extract actual operands, not a dormant copy of
+// the original stream. This is data compatibility, not restored boot support.
 static struct {
-  uint8 stream[0x4073];
+  uint8 stream[0x8000];
   uint16 pointers[366], choice_message[2];
-  bool ready;
+  unsigned message_count;
+  uint8 digit_base;
+  bool digit_shifted_store, ready;
 } ast_dialogue;
 
 bool ZeldaConfigureAstDialogue(const uint8 *rom, size_t size) {
   ast_dialogue.ready = false;
-  if (!rom || size != 0x100000) return false;
-  const uint8 *bank = rom + 0xe0000;
+  if (!rom || (size != 0x100000 && size != 0x200000 && size != 0x400000)) return false;
+  bool original = size == 0x100000;
+  const uint8 *commands = rom + 0xe0000;
+  const uint8 *builder = commands + 0x4097;
+  const uint8 *text = rom + 14 * 0x8000;
+  const uint8 *loader = text + 0x192a;
+  if (memcmp(builder, "\x8b\x4b\xab\xc2\x30\xa9\x00\x80\x8f\xc0\x71\x7f\x85\x08\xa9", 15) ||
+      builder[16] != 0 || memcmp(builder + 17, "\x85\x0a", 2) ||
+      commands[0x40f1] != 0xc9 || memcmp(commands + 0x40f4, "\xd0\xb6\xe2\x30\xab\x6b", 6) ||
+      memcmp(loader, "\xc2\x30\xad\xf0\x1c\x0a\xaa\xbf\xc0\x71\x7f\x85\x04\xa9", 14) ||
+      loader[14] != builder[15] || loader[15] || memcmp(loader + 16, "\x85\x06", 2)) return false;
+  unsigned bank = builder[15], end = WORD(commands[0x40f2]);
+  if (bank != (original ? 0x9c : 0xbc) || end != (original ? 0xc073 : 0xfe5f)) return false;
+  size_t stream_offset = (bank & 0x7f) * 0x8000u, stream_size = end - 0x8000;
+  if (stream_offset + stream_size > size || stream_size > sizeof(ast_dialogue.stream)) return false;
+  const uint8 *stream = rom + stream_offset;
   static const uint8 lengths[] = {1,1,1,1,1,1,1,2,2,2,1};
-  if (memcmp(bank + 0x4073, lengths, sizeof(lengths))) return false;
+  if (memcmp(commands + 0x4073, lengths, sizeof(lengths))) return false;
   unsigned pos = 0, count = 1;
   ast_dialogue.pointers[0] = 0x8000;
-  while (pos < sizeof(ast_dialogue.stream)) {
-    unsigned cmd = bank[pos], n = lengths[cmd < 0xf6 ? 0 : cmd - 0xf5];
+  while (pos < stream_size) {
+    unsigned cmd = stream[pos], n = lengths[cmd < 0xf6 ? 0 : cmd - 0xf5];
     if (cmd == 0xfe) {
-      if (pos + 1 >= sizeof(ast_dialogue.stream)) return false;
-      unsigned ext = bank[pos + 1];
+      if (pos + 1 >= stream_size) return false;
+      unsigned ext = stream[pos + 1];
       if (ext < 0x67 || ext > 0x7f) return false;
-      n += bank[0x4016 + ext] >> 7;
+      n += commands[0x4016 + ext] >> 7;
     }
-    if (n > sizeof(ast_dialogue.stream) - pos) return false;
+    if (n > stream_size - pos) return false;
     pos += n;
     if (cmd == 0xfb) {
-      if (count >= 366) return false;
+      if (count >= countof(ast_dialogue.pointers)) return false;
       ast_dialogue.pointers[count++] = 0x8000 + pos;
     }
   }
-  if (count != 366 || ast_dialogue.pointers[365] != 0xc073) return false;
+  // The authenticated families have different message counts. Preserve the
+  // original count exactly; do not manufacture a missing restored message.
+  if (count != (original ? 366 : 365) || ast_dialogue.pointers[count - 1] != end) return false;
+  // Number glyphs are another actual relocated operand, not a text translation.
+  const uint8 *digits = text + 0x1b6f;
+  if (original) {
+    if (memcmp(digits, "\x09\xa0\x00\xeb\x9f\x00\x12\x7f", 8)) return false;
+    ast_dialogue.digit_base = digits[1];
+    ast_dialogue.digit_shifted_store = false;
+  } else {
+    if (memcmp(digits, "\x18\x69\x34\x00\xe8\x9f\x00\x12\x7f", 9)) return false;
+    ast_dialogue.digit_base = digits[2];
+    ast_dialogue.digit_shifted_store = true;
+  }
   // Original two-choice command: dispatch and indexed message operands.
-  const uint8 *text = rom + 14 * 0x8000;
   if (WORD(text[0x1d1c]) != 0xa1fc || text[0x2243] != 0xbd || text[0x2249] != 0xbd ||
       WORD(text[0x2244]) != 0xa1f8 || WORD(text[0x224a]) != 0xa1f9) return false;
   for (unsigned i = 0; i < 2; i++) {
     ast_dialogue.choice_message[i] = WORD(text[0x21f8 + 2*i]);
-    if (ast_dialogue.choice_message[i] >= 365) return false;
+    if (ast_dialogue.choice_message[i] >= count - 1) return false;
   }
-  memcpy(ast_dialogue.stream, bank, sizeof(ast_dialogue.stream));
+  memcpy(ast_dialogue.stream, stream, stream_size);
+  ast_dialogue.message_count = count - 1;
   ast_dialogue.ready = true;
   return true;
 }
 
 void ZeldaAstBuildMessagePointers(void) {
   if (!ast_dialogue.ready) Die("AST message directory unavailable");
-  for (unsigned i = 0; i < 366; i++)
+  for (unsigned i = 0; i <= ast_dialogue.message_count; i++)
     WORD(g_ram[0x171c0 + i * 2]) = ast_dialogue.pointers[i];
 }
 
 // Original $8E:992A: preserve its mixed-width command/glyph buffer.
 // The stream cursor remains on the terminating $FB; the output gets $7F7F.
 void ZeldaAstLoadDialogueBuffer(void) {
-  if (!ast_dialogue.ready || dialogue_message_index >= 365) Die("Invalid AST message index");
+  if (!ast_dialogue.ready || dialogue_message_index >= ast_dialogue.message_count) Die("Invalid AST message index");
   unsigned start = WORD(g_ram[0x171c0 + dialogue_message_index * 2]);
   if (start != ast_dialogue.pointers[dialogue_message_index]) Die("AST message directory not initialized");
   const uint8 *src = ast_dialogue.stream + start - 0x8000;
@@ -2225,7 +2256,12 @@ void ZeldaAstLoadDialogueBuffer(void) {
           if (param >= 4) Die("Invalid AST dialogue number");
           unsigned v = dialogue_number[param >> 1];
           if (param & 1) v >>= 4;
-          WORD(dst[x]) = (0xa0 + (v & 15)) << 8; x += 2;
+          unsigned glyph = ast_dialogue.digit_base + (v & 15);
+          // Restored $8E:9B6F uses INX before its 16-bit store,
+          // leaving the preceding byte intact. Keep the actual overlap.
+          if (ast_dialogue.digit_shifted_store) WORD(dst[x+1]) = glyph;
+          else WORD(dst[x]) = glyph << 8;
+          x += 2;
         }
         y += 2;
       } else if (ext == 0x6e || (ext >= 0x77 && ext <= 0x7a)) {
