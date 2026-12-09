@@ -224,6 +224,20 @@
       <AdditionalOptions>/PDBALTPATH:%_PDB% %(AdditionalOptions)</AdditionalOptions>
     </Link>
   </ItemDefinitionGroup>
+  <!-- Explicitly installed SDK: use the same shared project and source list. -->
+  <PropertyGroup Condition="'$(SDL2Dir)' != ''">
+    <SDL2LibArch Condition="'$(Platform)' == 'Win32'">x86</SDL2LibArch>
+    <SDL2LibArch Condition="'$(Platform)' == 'x64'">x64</SDL2LibArch>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(SDL2Dir)' != ''">
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(SDL2Dir)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(SDL2Dir)\lib\$(SDL2LibArch);%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>SDL2.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="src\ancilla.c" />
     <ClCompile Include="src\attract.c" />
@@ -834,14 +848,21 @@
   </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
-    <Import Project="packages\sdl2.redist.2.0.5\build\native\sdl2.redist.targets" Condition="Exists('packages\sdl2.redist.2.0.5\build\native\sdl2.redist.targets')" />
-    <Import Project="packages\sdl2.2.0.5\build\native\sdl2.targets" Condition="Exists('packages\sdl2.2.0.5\build\native\sdl2.targets')" />
+    <Import Project="packages\sdl2.redist.2.0.5\build\native\sdl2.redist.targets" Condition="'$(SDL2Dir)' == '' And Exists('packages\sdl2.redist.2.0.5\build\native\sdl2.redist.targets')" />
+    <Import Project="packages\sdl2.2.0.5\build\native\sdl2.targets" Condition="'$(SDL2Dir)' == '' And Exists('packages\sdl2.2.0.5\build\native\sdl2.targets')" />
   </ImportGroup>
-  <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild">
+  <Target Name="EnsureNuGetPackageBuildImports" BeforeTargets="PrepareForBuild" Condition="'$(SDL2Dir)' == ''">
     <PropertyGroup>
       <ErrorText>This project references NuGet package(s) that are missing on this computer. Use NuGet Package Restore to download them.  For more information, see http://go.microsoft.com/fwlink/?LinkID=322105. The missing file is {0}.</ErrorText>
     </PropertyGroup>
     <Error Condition="!Exists('packages\sdl2.redist.2.0.5\build\native\sdl2.redist.targets')" Text="$([System.String]::Format('$(ErrorText)', 'packages\sdl2.redist.2.0.5\build\native\sdl2.redist.targets'))" />
     <Error Condition="!Exists('packages\sdl2.2.0.5\build\native\sdl2.targets')" Text="$([System.String]::Format('$(ErrorText)', 'packages\sdl2.2.0.5\build\native\sdl2.targets'))" />
+  </Target>
+  <Target Name="EnsureExplicitSDL2" BeforeTargets="PrepareForBuild" Condition="'$(SDL2Dir)' != ''">
+    <Error Condition="'$(SDL2LibArch)' == '' Or !Exists('$(SDL2Dir)\include\SDL.h')" Text="Invalid SDL2 development SDK or unsupported platform: $(SDL2Dir)" />
+    <Error Condition="!Exists('$(SDL2Dir)\lib\$(SDL2LibArch)\SDL2.lib') Or !Exists('$(SDL2Dir)\lib\$(SDL2LibArch)\SDL2.dll')" Text="Missing matching SDL2 library or DLL in $(SDL2Dir)\lib\$(SDL2LibArch)" />
+  </Target>
+  <Target Name="CopyExplicitSDL2Runtime" AfterTargets="Build" Condition="'$(SDL2Dir)' != ''">
+    <Copy SourceFiles="$(SDL2Dir)\lib\$(SDL2LibArch)\SDL2.dll" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
   </Target>
 </Project>

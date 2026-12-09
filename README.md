@@ -21,6 +21,10 @@ I got much assistance from spannerism's Zelda 3 JP disassembly and the other one
 
 A bunch of features have been added that are not supported by the original game. Some of them are: basic widescreen, shaders, 240 vertical res, hi-res mode7 map, MSU-1 audio, item switching, and over 30 bugfixes.
 
+## Ancient Stone Tablets development
+
+This fork also extends the shared native engine to support Ancient Stone Tablets. For the current experimental Windows build, private ROM inputs, episode selection, audio and saves, see [Windows development build and play](docs/ast/WINDOWS-DEVELOPMENT.md). AST is not yet playable end-to-end; the ALTTP instructions below remain applicable.
+
 ## Building
 
 You must self-build for now. Steps for 64-bit Windows:<br>

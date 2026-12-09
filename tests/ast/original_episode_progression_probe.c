@@ -26,15 +26,21 @@ int main(int argc, char **argv) {
   Sprite_SetAstCounterSource(Counter,NULL);
   bool started=false, outside=false;
   const char *route=getenv("AST_PROGRESSION_ROUTE");
-  bool eastern=route && !strcmp(route,"eastern");
+  bool dungeon=route && !strcmp(route,"dungeon");
+  bool eastern=dungeon || (route && !strcmp(route,"eastern"));
   if(!route || (!eastern && strcmp(route,"idle"))) return 2;
   const char *save_out=NULL;
   for(int i=1;i+1<argc;i++) if(!strcmp(argv[i],"--save-out")) save_out=argv[i+1];
   if(!save_out) return 2;
+  unsigned waypoint=0,stuck=0,px=0,py=0;
+  // Controller waypoints derived from the authenticated original entrance
+  // record and loaded collision map. Never mutate coordinates or inventory.
+  static const unsigned path[][2]={{3824,1864},{3824,1880},{3856,1880},{3856,1784},{3920,1784},{3920,1578}};
   unsigned outdoor=0, last_minute=~0u, last_module=~0u, last_sub=~0u;
   for(frame=0;frame<240000;frame++) {
     unsigned module=ZeldaGetMainModule();
     if(ZeldaAstEpisodeCompleted()) {
+      if(dungeon) return 1;
       State("EPISODE_END");
       if (!started || !outside || (eastern && outdoor < 1525) || !AstHostFlushSave(true)) return 1;
       uint8 image[kAstSaveSize];
@@ -63,6 +69,20 @@ int main(int argc, char **argv) {
         input=spans[w][1];
       }
       if(outdoor==163||outdoor==1525) State("EASTERN_ROUTE");
+    }
+    if(dungeon && outside && module==9 && !submodule_index && outdoor>1525){
+      while(waypoint<sizeof(path)/sizeof(*path) && abs((int)link_x_coord-(int)path[waypoint][0])<=1 && abs((int)link_y_coord-(int)path[waypoint][1])<=1){State("WAYPOINT");waypoint++;stuck=0;}
+      if(waypoint==sizeof(path)/sizeof(*path)){State("ENTRANCE_TARGET");return 1;}
+      int dx=(int)path[waypoint][0]-link_x_coord,dy=(int)path[waypoint][1]-link_y_coord;
+      input=abs(dx)>1?(dx<0?0x40:0x80):dy<0?0x10:0x20;
+      if(px==link_x_coord&&py==link_y_coord){if(++stuck>60){State("STUCK");fprintf(stderr,"waypoint=%u\n",waypoint);return 1;}}else stuck=0;
+      px=link_x_coord;py=link_y_coord;
+    }
+    if(dungeon && outside && module==7 && !submodule_index && player_is_indoors && !link_player_handler_state && !flag_is_link_immobilized && !messaging_module){
+      State("DUNGEON_CONTROL");
+      fprintf(stderr,"entrance=%02x sword=%u health=%u\n",which_entrance,link_sword_type,g_ram[0xf36f]);
+      if(which_entrance!=2 || dungeon_room_index!=0x54) return 1;
+      puts("NATURAL_DUNGEON_ENTRY room=54 entrance=02");return 0;
     }
     if(module!=last_module || submodule_index!=last_sub || g_ram[0x1ffff]!=last_minute || frame%600==0) State("PROGRESS");
     last_module=module;last_sub=submodule_index;last_minute=g_ram[0x1ffff];

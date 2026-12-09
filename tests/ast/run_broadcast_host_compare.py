@@ -17,7 +17,7 @@ here = Path(__file__).resolve().parent
 root = here.parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("corpus", type=Path)
-parser.add_argument("--progression", choices=("idle", "eastern"), help="native Week 1 boot-to-terminal smoke; not dungeon or differential acceptance")
+parser.add_argument("--progression", choices=("idle", "eastern", "dungeon"), help="native Week 1 boot-to-terminal or natural first-dungeon entry; not dungeon-clear or differential acceptance")
 args = parser.parse_args()
 corpus = args.corpus.resolve()
 hashes = json.loads((here / 'input-hashes.json').read_text())

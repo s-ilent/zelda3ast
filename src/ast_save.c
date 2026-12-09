@@ -1,14 +1,15 @@
 #ifndef _WIN32
 #define _POSIX_C_SOURCE 200809L
+#else
+// Include Windows first so types.h can undefine its incompatible HIBYTE macro.
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
 #endif
 #include "ast_save.h"
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
-#ifdef _WIN32
-#define WIN32_LEAN_AND_MEAN
-#include <windows.h>
-#else
+#ifndef _WIN32
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>

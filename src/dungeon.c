@@ -2265,6 +2265,8 @@ static uint16 ast_room_headers[kAstRoomCount], ast_room_layouts[kAstRoomCount], 
 static uint16 ast_room_doors[kAstRoomCount][17];
 static DungPalInfo ast_room_palettes[41];
 static uint16 ast_room_chest_masks[6];
+static uint16 ast_harmful_pits[kAstRoomCount];
+static unsigned ast_harmful_pit_count;
 static unsigned ast_chest_directory, ast_chest_bytes;
 static uint8 ast_boss_from[8], ast_boss_to[8], ast_boss_limit[4];
 static uint16 ast_boss_exit_tiles[4];
@@ -2294,6 +2296,20 @@ bool ZeldaConfigureAstDungeonRooms(const uint8 *rom, size_t size) {
   ast_room_ready = false;
   ast_floor_ready = false;
   if (!rom || size != 0x100000) return false;
+  // Original $87:94EB scans an episode-specific list of damaging pits.
+  // The other rooms route to the header's destination, not ALTTP's list.
+  const uint8 *pit = rom + AstRoomOffset(0x8794eb);
+  if (pit[0] != 0xa2 || memcmp(pit + 3, "\xa5\xa0\xdf", 3) ||
+      pit[8] != 0x9f || memcmp(pit + 9, "\xf0\x52\xca\xca\x10\xf6", 6)) return false;
+  unsigned pit_last = AstRoomRead(pit + 1, 2), pit_addr = AstRoomRead(pit + 6, 2);
+  if ((pit_last & 1) || pit_last / 2 >= kAstRoomCount || pit_addr < 0x8000 ||
+      pit_addr + pit_last + 2 > 0x10000) return false;
+  ast_harmful_pit_count = pit_last / 2 + 1;
+  for (unsigned i = 0; i < ast_harmful_pit_count; i++) {
+    unsigned room = AstRoomRead(rom + AstRoomOffset(0x9f0000 | pit_addr) + i * 2, 2);
+    if (room >= kAstRoomCount) return false;
+    ast_harmful_pits[i] = room;
+  }
   // Original $80:E150 selects the exit using the episode's cumulative
   // record count, scanning backwards (including repeated source rooms).
   const uint8 *boss = rom + AstRoomOffset(0x80e165);
@@ -2573,6 +2589,12 @@ uint16 Dungeon_GetTeleMsg(int room) {
 }
 
 bool Dungeon_IsPitThatHurtsPlayer() {
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_room_ready) Die("Original AST pit destinations not configured");
+    for (unsigned i = 0; i < ast_harmful_pit_count; i++)
+      if (ast_harmful_pits[i] == dungeon_room_index) return true;
+    return false;
+  }
   for (int i = kDungeonPitsHurtPlayer_SIZE / 2 - 1; i >= 0; i--) {
     if (kDungeonPitsHurtPlayer[i] == dungeon_room_index)
       return true;
@@ -7410,7 +7432,10 @@ table:
 }
 
 void Module07_0E_01_HandleMusicAndResetProps() {  // 828c78
-  if ((dungeon_room_index == 7 || dungeon_room_index == 23 && !ZeldaIsPlayingMusicTrack(17)) && !(link_which_pendants & 1))
+  bool original = ZeldaAstOriginalCampaign();
+  if ((dungeon_room_index == 7 || dungeon_room_index == 23 &&
+       (original ? music_unk1 != 17 : !ZeldaIsPlayingMusicTrack(17))) &&
+      !((original ? g_ram[0xf376] : link_which_pendants) & 1))
     music_control = 0xf1;
   staircase_var1 = (which_staircase_index & 4) ? 106 : 88;
   overworld_map_state = 0;
@@ -7632,6 +7657,7 @@ void Module07_10_SouthIntraRoomStairs() {  // 828f88
 }
 
 void Module07_10_00_InitStairs() {  // 828fb1
+  if (ZeldaAstOriginalCampaign()) draw_water_ripples_or_grass = 0;
   uint8 v1 = 0x3c, sfx = 25;
   if (link_direction & 4) {
     v1 = 0x38, sfx = 23;
@@ -7646,6 +7672,7 @@ void Module07_10_00_InitStairs() {  // 828fb1
 }
 
 void Module07_10_01_ClimbStairs() {  // 828fe1
+  if (ZeldaAstOriginalCampaign()) draw_water_ripples_or_grass = 0;
   if (staircase_var1)
     return;
   if (link_direction & 8) {
@@ -7806,8 +7833,9 @@ void Module07_0E_02_ApplyFilterIf() {  // 8290a1
 }
 
 void Dungeon_SyncBackgroundsFromSpiralStairs() {  // 8290c7
-  if (follower_indicator == 6 && BYTE(dungeon_room_index) == 100)
-    follower_indicator = 0;
+  uint8 *follower = ZeldaAstOriginalCampaign() ? &g_ram[0xf3ce] : &follower_indicator;
+  if (*follower == 6 && BYTE(dungeon_room_index) == 100)
+    *follower = 0;
   uint8 bak = link_is_on_lower_level;
   link_y_coord += which_staircase_index & 4 ? 48 : -48;
   link_is_on_lower_level = kTeleportPitLevel2[cur_staircase_plane];
@@ -7835,7 +7863,7 @@ void Dungeon_AdvanceThenSetBossMusicUnorthodox() {  // 82915b
   Dungeon_ResetTorchBackgroundAndPlayerInner();
   staircase_var1 = 0x38;
   subsubmodule_index++;
-  Dungeon_SetBossMusicUnorthodox();
+  if (!ZeldaAstOriginalCampaign()) Dungeon_SetBossMusicUnorthodox();
 }
 
 void Dungeon_SetBossMusicUnorthodox() {  // 829165
@@ -9301,7 +9329,7 @@ void HandleLinkOnSpiralStairs() {  // 87f2c1
     return;
 
   RepositionLinkAfterSpiralStairs();
-  if (follower_indicator)
+  if (ZeldaAstOriginalCampaign() ? g_ram[0xf3ce] : follower_indicator)
     Follower_Initialize();
 
   tiledetect_which_y_pos[1] = link_x_coord + ((which_staircase_index & 4) ? -8 : 12);
