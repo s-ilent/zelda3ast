@@ -8624,6 +8624,11 @@ void SpriteActive_Main(int k) {  // 869271
     Sprite_AC_Apple(k);
     return;
   }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x37) {
+    if (sprite_subtype2[k] != 0) Die("Unsupported original AST waterfall actor subtype");
+    Sprite_37_Waterfall(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x58) {
     Sprite_58_Crab(k);
     return;
@@ -13922,9 +13927,10 @@ void Waterfall(int k) {  // 9af5b8
   if (Sprite_ReturnIfInactive(k))
     return;
   if (Sprite_CheckDamageToLink_same_layer(k)) {
-    if (BYTE(overworld_screen_index) == 0x43)
+    if (BYTE(overworld_screen_index) == 0x43) {
+      if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST tower entrance cutscene");
       AncillaAdd_GTCutscene();
-    else
+    } else
       AncillaAdd_WaterfallSplash();
   }
 }

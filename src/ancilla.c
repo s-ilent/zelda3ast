@@ -749,7 +749,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     if (player_is_indoors && ZeldaGetMainModule() == 7) {
       switch (type) {
       case 5: case 6: case 7: case 9: case 10: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
-      case 0x20: case 0x21: case 0x26: case 0x2f: break;
+      case 0x20: case 0x21: case 0x26: case 0x2f: case 0x41: break;
       default: Die("Unsupported original AST auxiliary object handler");
       }
     }
@@ -5306,7 +5306,9 @@ void Ancilla2F_LampFlame(int k) {  // 88ec13
 }
 
 void Ancilla41_WaterfallSplash(int k) {  // 88ecaf
-  if (!Ancilla_CheckForEntranceTrigger(player_is_indoors ? 0 : 1)) {
+  // Original $88:E6D4 selects the fifth trigger on screen $15.
+  int trigger = player_is_indoors ? 0 : (ZeldaAstOriginalCampaign() && overworld_screen_index == 0x15 ? 4 : 1);
+  if (!Ancilla_CheckForEntranceTrigger(trigger)) {
     ancilla_type[k] = 0;
     return;
   }
@@ -5694,11 +5696,40 @@ bool Hookshot_CheckProximityToLink(int x, int y) {  // 88f7dc
          abs16(link_x_coord - BG2HOFS_copy2 +  8 - x - 4) < 12;
 }
 
+// Original $88:F16D has five word-valued entrance trigger records.
+static uint16 ast_entrance_triggers[4][5];
+static bool ast_entrance_triggers_ready;
+
+bool ZeldaConfigureAstEntranceTriggers(const uint8 *rom, size_t size) {
+  ast_entrance_triggers_ready = false;
+  if (!rom || size != 0x100000) return false;
+  const uint8 *bank = rom + 8 * 0x8000, *p = bank + 0x716d;
+  if (memcmp(p, "\x98\x0a\xa8\xc2\x20\xa5\x20\x18\x69\x0c\x00\x38\xf9", 13) ||
+      p[21] != 0xd9 || p[33] != 0xf9 || p[42] != 0xd9 ||
+      memcmp(bank + 0x66d4, "\xa0\x00\xa5\x1b\xd0\x10\xa0\x04\xc2\x20\xad\x8a\x00\xc9\x15\x00", 16)) return false;
+  const unsigned operands[] = {13, 34, 22, 43};
+  for (unsigned i = 0; i < 4; i++) {
+    unsigned a = p[operands[i]] | p[operands[i]+1] << 8;
+    if (a < 0x8000 || a > 0xfff6) return false;
+    for (unsigned j = 0; j < 5; j++) {
+      unsigned o = a - 0x8000 + 2*j;
+      ast_entrance_triggers[i][j] = bank[o] | bank[o+1] << 8;
+    }
+  }
+  ast_entrance_triggers_ready = true;
+  return true;
+}
+
 bool Ancilla_CheckForEntranceTrigger(int what) {  // 88f844
   static const uint16 kEntranceTrigger_BaseY[4] = {0xd40, 0x210, 0xcfc, 0x100};
   static const uint16 kEntranceTrigger_BaseX[4] = {0xd80, 0xe68, 0x130, 0xf10};
   static const uint8 kEntranceTrigger_SizeY[4] = {11, 32, 16, 12};
   static const uint8 kEntranceTrigger_SizeX[4] = {16, 16, 16, 16};
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_entrance_triggers_ready || (unsigned)what >= 5) Die("Invalid original AST entrance trigger");
+    return abs16(link_y_coord + 12 - ast_entrance_triggers[0][what]) < ast_entrance_triggers[2][what] &&
+           abs16(link_x_coord + 8 - ast_entrance_triggers[1][what]) < ast_entrance_triggers[3][what];
+  }
   return
     abs16(link_y_coord + 12 - kEntranceTrigger_BaseY[what]) < kEntranceTrigger_SizeY[what] &&
     abs16(link_x_coord + 8 - kEntranceTrigger_BaseX[what]) < kEntranceTrigger_SizeX[what];

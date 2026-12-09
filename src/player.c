@@ -722,6 +722,8 @@ void Link_HandleRecoilAndTimer(bool jump_into_middle) {  // 878711
           link_delay_timer_spin_attack = 0;
           link_spin_attack_step_counter = 0;
         }
+        if (ZeldaAstOriginalCampaign() && scratch_0 == kPlayerState_RecoilOther && link_is_bunny_mirror)
+          Die("Unsupported original AST vertical hop bunny landing");
         Link_SplashUponLanding();
         if (!link_is_bunny_mirror || !link_is_in_deep_water) {
           if (link_want_make_noise_when_dashed) {
@@ -748,6 +750,7 @@ void Link_HandleRecoilAndTimer(bool jump_into_middle) {  // 878711
             Link_SetToDeepWater();
             Link_ResetSwordAndItemUsage();
             AncillaAdd_Splash(21, 0);
+            if (ZeldaAstOriginalCampaign()) g_ram[0x2b8] = 2; // $87:87ED
           }
 
           // OMG something jumps to here...
@@ -1163,6 +1166,7 @@ void Link_SplashUponLanding() {  // 878f1d
     if (link_player_handler_state != kPlayerState_RecoilOther)
       AncillaAdd_Splash(21, 0);
     Link_ForceUnequipCape_quietly();
+    if (ZeldaAstOriginalCampaign()) g_ram[0x2b8] = 2; // $87:8F73
     link_player_handler_state = kPlayerState_Swimming;
   } else {
     link_player_handler_state = kPlayerState_Ground;
@@ -1677,6 +1681,8 @@ void HandleDungeonLandingFromPit() {  // 879520
 }
 
 void PlayerHandler_04_Swimming() {  // 87963b
+  // Original $87:9676 checks ownership before touching any player state.
+  if (ZeldaAstOriginalCampaign() && !link_item_flippers) return;
   if (link_auxiliary_state) {
     link_player_handler_state = kPlayerState_RecoilWall;
     link_z_coord &= 0xff;
