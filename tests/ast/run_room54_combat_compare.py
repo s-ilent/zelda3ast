@@ -67,6 +67,7 @@ with tempfile.TemporaryDirectory() as tmp:
         ('patrol-255', 1200, '0,0,0,8,1,1'),
         ('moving-attack', 800, '2,2,5,6,1,1'),
         ('progression', 2900, '3,3,6,25,0,0'),
+        ('acquisition', 2900, '3,3,6,18,0,0'),
     ]
     for mode, count, reward in cases:
         args = [str(exe), str(roms[1]), str(src / 'zelda3_assets.dat'), '1', str(supplements[0]), mode]
@@ -90,6 +91,10 @@ with tempfile.TemporaryDirectory() as tmp:
             else:
                 assert min(starts0, starts1, ends0, ends1) >= 2 and hits == 0
             print(patrol[0], flush=True)
+        if mode == 'acquisition':
+            summary = '6,1,1,1,1,1,3,3,8,1'
+            assert all(r['player_oam_scratch'] == '0' for r in frames)
+            assert 'ACQUISITION_FINAL,2612,2667,2802,2803,2811,2844,1,093f,0985,9602424,9602974' in result.stderr.splitlines()
         assert f'ROOM54_FINAL,{mode},{count},{summary}' in result.stderr.splitlines()
         assert f'REWARD_FINAL,{mode},{reward}' in result.stderr.splitlines()
         if mode == 'progression':

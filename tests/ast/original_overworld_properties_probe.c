@@ -26,7 +26,9 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 int main(int argc, char **argv) {
   assert(argc==5 || argc==6);
   unsigned sword_mode = argc==6 ? atoi(argv[5]) : 0;
-  assert(argc==5 || (sword_mode>=1 && sword_mode<=3));
+  bool inventory_mode=sword_mode==4;
+  if(inventory_mode)sword_mode=0;
+  assert(argc==5 || inventory_mode || (sword_mode>=1 && sword_mode<=3));
   size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
   unsigned week=atoi(argv[3]); assert(os==0x100000 && week>=1 && week<=4);
   assert(ZeldaInstallAssetPack(assets,as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
@@ -70,6 +72,13 @@ int main(int argc, char **argv) {
     // the warm-save fuzz fixtures are not valid inventories as a whole.
     for(unsigned i=0;i<20;i++)g_ram[0xf340+i]=ref_ram[0xf340+i]=0;
     g_ram[0xf340]=ref_ram[0xf340]=f%5;g_ram[0xf349]=ref_ram[0xf349]=1;
+    if(inventory_mode) {
+      g_ram[0xf341]=ref_ram[0xf341]=1;g_ram[0xf37b]=ref_ram[0xf37b]=0x40;
+      for(unsigned j=0xf355;j<=0xf358;j++)g_ram[j]=ref_ram[j]=0;
+      for(unsigned j=0xf35c;j<=0xf35f;j++)g_ram[j]=ref_ram[j]=0;
+      for(unsigned j=0xf3f5;j<=0xf400;j++)g_ram[j]=ref_ram[j]=0;
+      g_ram[0xf36d]=ref_ram[0xf36d]=0;g_ram[0xf37c]=ref_ram[0xf37c]=0;
+    }
     g_ram[0xf36e]=ref_ram[0xf36e]=80;g_ram[0xf36f]=ref_ram[0xf36f]=f*8;
     g_ram[0xf370]=ref_ram[0xf370]=f*16;g_ram[0xf379]=ref_ram[0xf379]=f*4;
     g_ram[0xf371]=ref_ram[0xf371]=f&1?255:f;
@@ -77,7 +86,7 @@ int main(int argc, char **argv) {
     for(unsigned j=0xf372;j<=0xf378;j++)g_ram[j]=ref_ram[j]=0;
     g_ram[0xf360]=ref_ram[0xf360]=0x35;g_ram[0xf361]=ref_ram[0xf361]=0x42;g_ram[0xf362]=ref_ram[0xf362]=0;
     g_ram[0xf363]=ref_ram[0xf363]=0x35;g_ram[0xf364]=ref_ram[0xf364]=0x42;g_ram[0xf365]=ref_ram[0xf365]=0;
-    g_ram[0x202]=ref_ram[0x202]=f;g_ram[0x203]=ref_ram[0x203]=0;
+    g_ram[0x202]=ref_ram[0x202]=inventory_mode?1:f;g_ram[0x203]=ref_ram[0x203]=0;
     for(unsigned i=0;i<8;i++)g_ram[0x4cb+i]=ref_ram[0x4cb+i]=i&1?0:2*(i/2);
     g_ram[0xf3cc]=ref_ram[0xf3cc]=f%3!=2;
     g_ram[0x1b]=ref_ram[0x1b]=f%3==1;
@@ -128,7 +137,8 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     bool seen_dialogue=false; unsigned free_frames=0; bool moved=false;
     unsigned swing_starts=0, swing_ends=0, swing_calls=0, sparkle_frames=0;
-    for(unsigned frame=1;frame<=1500 && free_frames<(sword_mode ? 300 : 220) && ((g_ram[0x10]==3 && (g_ram[0x11]==15 || g_ram[0x11]==0)) || g_ram[0x10]==10 || g_ram[0x10]==11);frame++) {
+    bool menu_opened=false,menu_closed=false,boomerang_launched=false,boomerang_returned=false;
+    for(unsigned frame=1;frame<=1500 && free_frames<(inventory_mode ? 400 : sword_mode ? 300 : 220) && ((g_ram[0x10]==3 && (g_ram[0x11]==15 || g_ram[0x11]==0)) || g_ram[0x10]==10 || g_ram[0x10]==11);frame++) {
     fprintf(stderr,"frame %u before: module=%02x sub=%02x subsub=%02x sprites",frame,g_ram[0x10],g_ram[0x11],g_ram[0xb0]);
     for(int k=15;k>=0;k--) if(sprite_state[k]) fprintf(stderr," %d:%02x/%02x/%02x",k,sprite_type[k],sprite_state[k],sprite_ai_state[k]);
     fputc('\n',stderr);
@@ -137,13 +147,15 @@ int main(int argc, char **argv) {
     if (seen_dialogue) input = g_ram[0x10]==10 && frame%4==0 ? 0x0001 : 0;
     // Only start walking after the final observed elder message dismisses.
     static const unsigned final_messages[]={0xa9,0x84,0xf4};
-    if (free_frames || (week==4 && g_ram[0x10]==3 && !g_ram[0x11]) || (week<4 && g_ram[0x10]==3 && dialogue_message_index==final_messages[week-1] && !messaging_module && !flag_is_link_immobilized && !link_pose_for_item && link_player_handler_state==0)) {
-      assert(g_ram[0x10]==11 || (g_ram[0x10]==3 && g_ram[0x11]==0 && !flag_is_link_immobilized && !link_pose_for_item && link_player_handler_state==0));
+    if (free_frames || (week==4 && g_ram[0x10]==3 && !g_ram[0x11]) || (week<4 && g_ram[0x10]==3 && (dialogue_message_index==final_messages[week-1] || (inventory_mode && week==2 && dialogue_message_index==0x83)) && !messaging_module && !flag_is_link_immobilized && !link_pose_for_item && link_player_handler_state==0)) {
+      assert(g_ram[0x10]==11 || (inventory_mode && g_ram[0x10]==10 && g_ram[0x11]==1) || (g_ram[0x10]==3 && g_ram[0x11]==0 && !flag_is_link_immobilized && !link_pose_for_item && link_player_handler_state==0));
       free_frames++;
       static const uint16 exit_x[]={0x278,0x1d78,0x178,0x1cf8};
       uint16 target=exit_x[week-1];
       input=link_x_coord>target+1 ? 0x0040 : link_x_coord+1<target ? 0x0080 : 0x0020;
       // After naturally regained control, press/release B twice before walking out.
+      if (inventory_mode && free_frames<=180)
+        input=(free_frames==1 || free_frames==44)?8:free_frames==40?0x80:free_frames==80?2:0;
       if (sword_mode && free_frames<=48)
         input=(free_frames<=3 || (free_frames>=25 && free_frames<=27)) ? 1 : 0;
     }
@@ -168,6 +180,15 @@ int main(int argc, char **argv) {
     uint16 prev_x=link_x_coord,prev_y=link_y_coord;
     bool was_swinging = (button_mask_b_y & 0x80) != 0;
     ZeldaRunFrameInternal(input,1);
+    if(inventory_mode && free_frames) {
+      if(g_ram[0x10]==10 && submodule_index==1 && overworld_map_state==4)menu_opened=true;
+      if(menu_opened && g_ram[0x10]==3 && !submodule_index)menu_closed=true;
+      if(menu_closed) {
+        bool flying=false;for(unsigned k=0;k<5;k++)flying|=ancilla_type[k]==5;
+        if(flying)boomerang_launched=true;
+        if(boomerang_launched&&!flying)boomerang_returned=true;
+      }
+    }
     if (sword_mode && free_frames) {
       bool swinging = (button_mask_b_y & 0x80) != 0;
       if (swinging && !was_swinging) swing_starts++;
@@ -187,6 +208,11 @@ int main(int argc, char **argv) {
     printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,free_frames);fflush(stdout);if(out || sram || vram || cgram || oam) return 1;
     }
     assert((week==4 || seen_dialogue) && moved && g_ram[0x10]==4 && !g_ram[0x11]);
+    if (inventory_mode) {
+      assert(hud_cur_item==2 && current_item_y==2 && menu_opened && menu_closed && boomerang_launched && boomerang_returned);
+      fprintf(stderr,"MENU_FINAL,%u,%u,%u\n",week,id,free_frames);
+      continue;
+    }
     if (sword_mode) {
       assert(swing_starts==2 && swing_ends==2 && swing_calls);
       assert((sword_mode==1) == (sparkle_frames==0));
