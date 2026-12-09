@@ -57,6 +57,67 @@ static void Key(unsigned bit, bool down) {
   assert(SDL_PushEvent(&e) == 1);
 }
 
+// Exercise the shared host's actual SDL events after an ordinary room exit.
+// Inspect the NMI's last sampled controller byte, never write game state.
+static unsigned input_step, input_errors;
+static void InputKey(SDL_Keycode key, bool down, unsigned mod) {
+  SDL_Event e = {0};
+  e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
+  e.key.keysym.sym = key; e.key.keysym.mod = mod; e.key.state = down;
+  assert(SDL_PushEvent(&e) == 1);
+}
+static void InputPad(bool down) {
+  SDL_Event e = {0};
+  e.type = down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
+  e.cbutton.button = SDL_CONTROLLER_BUTTON_DPAD_DOWN; e.cbutton.state = down;
+  assert(SDL_PushEvent(&e) == 1);
+}
+static void InputAxis(int value) {
+  SDL_Event e = {0};
+  e.type = SDL_CONTROLLERAXISMOTION;
+  e.caxis.axis = SDL_CONTROLLER_AXIS_LEFTX; e.caxis.value = value;
+  assert(SDL_PushEvent(&e) == 1);
+}
+static bool InputRoute(void) {
+  static const uint8_t expected[] = {1, 0, 4, 4, 0, 1, 4, 1, 0, 1, 0, 0};
+  if (input_step) {
+    unsigned actual = joypad1H_last2;
+    unsigned want = expected[input_step - 1];
+    if (actual != want) {
+      fprintf(stderr, "INPUT step=%u expected=%02x actual=%02x\n", input_step, want, actual);
+      ++input_errors;
+    }
+    if (input_step == sizeof(expected)) {
+      printf("INPUT_ROUTE checks=%u errors=%u\n", input_step, input_errors);
+      fflush(stdout);
+      assert(!input_errors);
+      return true;
+    }
+  }
+  switch (input_step++) {
+    case 0:
+      for (unsigned b = 4; b <= 8; ++b) if (held & (1u << b)) Key(b, false);
+      held = 0;
+      InputKey(SDLK_RIGHT, true, KMOD_NONE); break;
+    case 1: InputKey(SDLK_RIGHT, false, KMOD_SHIFT); break;
+    case 2: InputKey(SDLK_RIGHT, false, KMOD_NONE);
+      InputKey(SDLK_DOWN, true, KMOD_NONE); InputPad(true); break;
+    case 3: InputKey(SDLK_DOWN, false, KMOD_NONE); break;
+    case 4: InputPad(false); break;
+    case 5: InputAxis(32767); break;
+    case 6: InputKey(SDLK_DOWN, true, KMOD_NONE); break;
+    case 7: InputKey(SDLK_DOWN, false, KMOD_NONE); break;
+    case 8: InputAxis(0); break;
+    case 9: InputKey(SDLK_RIGHT, true, KMOD_NONE); break;
+    case 10: {
+      SDL_Event e = {0}; e.type = SDL_WINDOWEVENT; e.window.event = SDL_WINDOWEVENT_FOCUS_LOST;
+      assert(SDL_PushEvent(&e) == 1); break;
+    }
+    case 11: InputKey(SDLK_RIGHT, false, KMOD_NONE); break;
+  }
+  return false;
+}
+
 // Observe ordinary native gameplay on both fresh and loaded saves. Do not
 // assume the fresh opening dialogue occurs when reloading an existing save.
 static bool PlayRoute(void) {
@@ -68,6 +129,8 @@ static bool PlayRoute(void) {
   bool control = module == 7 && !submodule_index && !link_player_handler_state &&
       !flag_is_link_immobilized && !player_sleep_in_bed_state && !link_pose_for_item && !messaging_module;
   uint16_t input = 0;
+  if (getenv("AST_TEST_INPUT") && (input_step || (module == 9 && !submodule_index && !player_is_indoors)))
+    return InputRoute();
   if (module == 9 && !submodule_index && !player_is_indoors) {
     assert(overworld_screen_index == screens[week-1]);
     outside = true;

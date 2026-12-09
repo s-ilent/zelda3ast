@@ -37,7 +37,10 @@ def main():
                         help='mix synthetic WAV or MSU1 through the actual SDL callback')
     parser.add_argument('--programme-map', action='store_true', help='use a measured-style map with a deliberate gap and cut')
     parser.add_argument('--pause-route', action='store_true', help='pause outside and verify paced resumption')
+    parser.add_argument('--input-route', action='store_true', help='test modifier release, overlapping digital inputs, analog restoration and focus loss after natural room exit')
     args = parser.parse_args()
+    if args.input_route and (not args.routes or args.pause_route):
+        parser.error('--input-route requires --routes and is separate from --pause-route')
     if args.pause_route and (not args.routes or not args.audio_samples):
         parser.error('--pause-route requires --routes and --audio-samples')
     if args.programme_map and not args.programme_kind:
@@ -96,6 +99,8 @@ def main():
                     env['AST_TEST_LATE_AUDIO'] = '1'
             if args.routes:
                 env['AST_TEST_ROUTE'] = '1'
+                if args.input_route:
+                    env['AST_TEST_INPUT'] = '1'
                 if args.pause_route:
                     env['AST_TEST_PAUSE'] = '1'
                 if (i + a) % 2:
@@ -115,7 +120,8 @@ def main():
             assert result.returncode == expect, (w, i, a, mode, result.returncode, result.stdout, result.stderr)
             if (expect == 0 or conflict) and mode == '--opening-preview':
                 if args.routes:
-                    assert 'SAVE_ROUTE ' in result.stdout, result.stdout
+                    marker = 'INPUT_ROUTE checks=12 errors=0' if args.input_route else 'SAVE_ROUTE '
+                    assert marker in result.stdout, result.stdout
                 if args.pause_route:
                     print(next(l for l in result.stdout.splitlines() if l.startswith('PAUSE_ROUTE ')), flush=True)
                 if args.audio_samples:
