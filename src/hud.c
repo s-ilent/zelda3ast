@@ -1423,6 +1423,17 @@ static void Hud_IntToDecimal(unsigned int number, uint8 *out) {  // 8df0f7
 }
 
 bool Hud_RefillHealth() {  // 8df128
+  if (ZeldaAstOriginalCampaign()) {
+    // $8A:DDA9: a completed refill still waits for the last heart
+    // animation; the filler remains cleared during that wait.
+    if (g_ram[0xf36f] >= g_ram[0xf36e]) {
+      g_ram[0xf36f] = g_ram[0xf36e];
+      g_ram[0xf374] = 0;
+      return !is_doing_heart_animation;
+    }
+    g_ram[0xf374] = 160;
+    return false;
+  }
   if (link_health_current >= link_health_capacity) {
     link_health_current = link_health_capacity;
     link_hearts_filler = 0;
@@ -1455,6 +1466,12 @@ void Hud_AnimateHeartRefill() {  // 8df14f
 }
 
 bool Hud_RefillMagicPower() {  // 8df1b3
+  if (ZeldaAstOriginalCampaign()) {
+    // $8A:DE34: retain the original relocated magic filler.
+    if (g_ram[0xf370] >= 128) return true;
+    g_ram[0xf375] = 128;
+    return false;
+  }
   if (link_magic_power >= 0x80)
     return true;
   link_magic_filler = 0x80;
