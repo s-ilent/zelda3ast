@@ -3335,6 +3335,7 @@ void Sprite_53_ArmosKnight(int k) {  // 85a036
     }
     sprite_state[k] = 0;
     if (Sprite_CheckIfScreenIsClear()) {
+      if (ZeldaAstOriginalCampaign()) flag_block_link_menu++;
       SpriteSpawnInfo info;
       int j = Sprite_SpawnDynamically(k, 0xea, &info);
       assert(j >= 0);
@@ -8235,7 +8236,7 @@ bool Sprite_ReturnIfBossFinished(int k) {  // 868f1c
 void SpritePrep_ArmosKnight(int k) {  // 868f3f
   if (Sprite_ReturnIfBossFinished(k))
     return;
-  sprite_delay_main[k] = 255;
+  sprite_delay_main[k] = ZeldaAstOriginalCampaign() ? 16 : 255;
   byte_7E0FF8++;
   SpritePrep_MoveDown_8px_Right8px(k);
 }
@@ -8855,6 +8856,24 @@ void SpriteActive_Main(int k) {  // 869271
     Sprite_1E_CrystalSwitch(k);
     return;
   }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xe4) {
+    if (sprite_die_action[k] >= 2) Die("Invalid original AST key identity");
+    Sprite_E4_SmallKey(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x53) {
+    if (sprite_graphics[k] >= 6 || sprite_G[k] >= 4 || (sprite_state[k] != 6 && sprite_state[k] != 9))
+      Die("Invalid original AST Armos Knight state");
+    Sprite_53_ArmosKnight(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && (sprite_type[k] == 0x83 || sprite_type[k] == 0x84)) {
+    if (sprite_B[k]) Die("Unsupported original AST Goriya variant");
+    if (sprite_ai_state[k] > 3 || sprite_graphics[k] >= 12 || sprite_D[k] >= 4)
+      Die("Invalid original AST Eyegore state");
+    Eyegore_Main(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && player_is_indoors && sprite_type[k] == 0xa7) {
     Sprite_A7_Stalfos(k);
     return;
@@ -8864,7 +8883,11 @@ void SpriteActive_Main(int k) {  // 869271
     Sprite_EC_ThrownItem(k);
     return;
   }
-  if (ZeldaAstOriginalCampaign() && sprite_type[k] >= 0xd9 && sprite_type[k] <= 0xdb &&
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xd8 && sprite_state[k] == 9) {
+    Sprite_D8_Heart(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] >= 0xd9 && sprite_type[k] <= 0xe2 &&
       sprite_state[k] == 9) {
     Sprite_D9_GreenRupee(k);
     return;
@@ -23772,7 +23795,8 @@ void Eyegore_Main(int k) {  // 9ec839
     if (!sprite_delay_main[k]) {
       sprite_D[k] = Sprite_DirectionToFaceLink(k, NULL);
       sprite_ai_state[k] = 2;
-      sprite_delay_main[k] = kEyeGore_Opening_Delay[GetRandomNumber() & 3];
+      bool carry = false;
+      sprite_delay_main[k] = kEyeGore_Opening_Delay[(ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 3];
     } else {
       sprite_graphics[k] = kEyeGore_Opening_Gfx[sprite_delay_main[k] >> 3];
     }
@@ -23860,7 +23884,8 @@ void Eyegore_Draw(int k) {  // 9ecacf
     {12, 13, 0x40bd, 0},
   };
   PrepOamCoordsRet info;
-  Sprite_DrawMultiple(k, &kEyeGore_Dmd[sprite_graphics[k] * 4], 4, &info);
+  const DrawMultipleData *tiles = ZeldaAstOriginalCampaign() ? Sprite_AstEyegoreTiles() : kEyeGore_Dmd;
+  Sprite_DrawMultiple(k, &tiles[sprite_graphics[k] * 4], 4, &info);
   if (!sprite_pause[k])
     SpriteDraw_Shadow_custom(k, &info, 14);
 }

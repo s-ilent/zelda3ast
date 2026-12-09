@@ -9,7 +9,7 @@ static struct {
   uint8 buzzblob_walk[3][8], recoil_masks[32];
   uint8 crab_walk[2][4], crab_chars[4], crab_flags[4];
   uint8 octorok_health[2], octorok_damage[2];
-  DrawMultipleData armos_tiles[2];
+  DrawMultipleData armos_tiles[2], eyegore_tiles[48];
   uint8 octorok_dir[4], octorok_xvel[4], octorok_yvel[4], octorok_flags[4];
   uint8 octorok_delay[2], octorok_next[4], octorok_mouth[2][20];
   uint8 octorok_spit_xvel[4], octorok_spit_yvel[4], octorok_body[2][8];
@@ -332,6 +332,18 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
       int16 tx = AstRead16(tiles), ty = AstRead16(tiles + 2);
       if (tx < -128 || tx > 127 || ty < -128 || ty > 127 || tiles[7] > 3) return false;
       ast_sprites.armos_tiles[i] = (DrawMultipleData){tx, ty, AstRead16(tiles + 4), tiles[7]};
+    }
+    // Original ordinary Eyegore draw selects four records per animation.
+    const uint8 *eye = rom + AstRomOffset(0x9ec8d5);
+    if (memcmp(eye, "\xa9\x00\xeb\xbd\xc0\x0d\xc2\x20\x0a\x0a\x0a\x0a\x0a\x69", 14) ||
+        memcmp(eye+16, "\x85\x08\xe2\x20\xa9\x04\x20", 7)) return false;
+    unsigned eye_data = AstRead16(eye+14);
+    if (eye_data < 0x8000 || eye_data > 0x10000 - 48*8) return false;
+    const uint8 *eye_tiles = rom + AstRomOffset(0x9e0000 | eye_data);
+    for (unsigned i = 0; i < 48; i++, eye_tiles += 8) {
+      int16 tx = AstRead16(eye_tiles), ty = AstRead16(eye_tiles+2);
+      if (tx < -128 || tx > 127 || ty < -128 || ty > 127 || eye_tiles[7] > 3) return false;
+      ast_sprites.eyegore_tiles[i] = (DrawMultipleData){tx,ty,AstRead16(eye_tiles+4),eye_tiles[7]};
     }
     // Both original Octorok types use the relocated prep body at $86:8E9A.
     const uint8 *ow = rom + AstRomOffset(0x868e9a);

@@ -1306,7 +1306,7 @@ void Sprite_ExecuteSingle(int k) {  // 8684e2
     switch (st) {
     case 0: case 8: case 9: break;
     case 6:
-      if (sprite_type[k] == 0x4e || sprite_type[k] == 0x4f || (sprite_type[k] == 0xec && sprite_C[k] == 2)) break;
+      if (sprite_type[k] == 0x4e || sprite_type[k] == 0x4f || sprite_type[k] == 0x53 || sprite_type[k] == 0x83 || sprite_type[k] == 0x84 || sprite_type[k] == 0xa7 || (sprite_type[k] == 0xec && sprite_C[k] == 2)) break;
       Die("Unsupported original AST sprite death handler");
       break;
     case 10:
@@ -1479,7 +1479,8 @@ void Sprite_HandleAbsorptionByPlayer(int k) {  // 86d13c
   SpriteSfx_QueueSfx3WithPan(k, kAbsorptionSfx[t]);
   switch(t) {
   case 0:
-    link_hearts_filler += 8;
+    if (ZeldaAstOriginalCampaign()) g_ram[0xf374] += 8;
+    else link_hearts_filler += 8;
     break;
   case 1: case 2: case 3:
     if (ZeldaAstOriginalCampaign()) {
@@ -1494,19 +1495,24 @@ void Sprite_HandleAbsorptionByPlayer(int k) {  // 86d13c
     }
     break;
   case 4: case 5: case 6:
-    link_bomb_filler += kBombsAbsorption[t - 4];
+    if (ZeldaAstOriginalCampaign()) g_ram[0xf377] += kBombsAbsorption[t - 4];
+    else link_bomb_filler += kBombsAbsorption[t - 4];
     break;
   case 7:
-    link_magic_filler += 0x10;
+    if (ZeldaAstOriginalCampaign()) g_ram[0xf375] += 0x10;
+    else link_magic_filler += 0x10;
     break;
   case 8:
-    link_magic_filler = 0x80;
+    if (ZeldaAstOriginalCampaign()) g_ram[0xf375] = 0x80;
+    else link_magic_filler = 0x80;
     break;
   case 9:
-    link_arrow_filler += (sprite_head_dir[k] == 0) ? 5 : sprite_head_dir[k];
+    if (ZeldaAstOriginalCampaign()) g_ram[0xf378] += (sprite_head_dir[k] == 0) ? 5 : sprite_head_dir[k];
+    else link_arrow_filler += (sprite_head_dir[k] == 0) ? 5 : sprite_head_dir[k];
     break;
   case 10:
-    link_arrow_filler += 10;
+    if (ZeldaAstOriginalCampaign()) g_ram[0xf378] += 10;
+    else link_arrow_filler += 10;
     break;
   case 11:
     SpriteSfx_QueueSfx2WithPan(k, 0x31);
@@ -1514,7 +1520,10 @@ void Sprite_HandleAbsorptionByPlayer(int k) {  // 86d13c
     else link_hearts_filler += 56;
     break;
   case 12:
-    link_num_keys += 1;
+    if (ZeldaAstOriginalCampaign()) {
+      g_ram[0xf371]++;
+      if (!ZeldaAstAddEpisodeScore(100)) Die("Invalid original AST key score context");
+    } else link_num_keys += 1;
     goto after_getkey;
   case 13:
     item_receipt_method = 0;
@@ -3653,8 +3662,9 @@ void SpriteModule_Die(int k) {  // 86f8a2
 void Sprite_DoTheDeath(int k) {  // 86f923
   uint8 type = sprite_type[k];
   if (ZeldaAstOriginalCampaign() &&
-      (sprite_die_action[k] || (sprite_flags5[k] & 15) != 2 ||
-       item_drop_luck || g_ram[0x1e16] || prizes_arr1[1] >= 8))
+      (sprite_die_action[k] > 1 || (!sprite_die_action[k] &&
+       (!(sprite_flags5[k] & 15) || (sprite_flags5[k] & 15) > 7 ||
+        item_drop_luck || g_ram[0x1e16] || prizes_arr1[(sprite_flags5[k] & 15) - 1] >= 8))))
     Die("Unsupported original AST enemy prize mechanic");
   // This is how Vitreous knows whether to come out of his slime pool
   if (type == 0xBE)
@@ -3700,7 +3710,7 @@ void Sprite_DoTheDeath(int k) {  // 86f923
       uint8 random;
       if (ZeldaAstOriginalCampaign()) {
         // Original ordinary prize dispatch calls $8D:B9D7 with C clear.
-        if (prize != 1 || g_ram[0x1e16]) abort();
+        if (g_ram[0x1e16]) abort();
         bool carry = false;
         random = Sprite_AstRandom(&carry);
       } else {
@@ -4716,6 +4726,9 @@ void Sprite_AstCrabChooseDirection(int k, int carry) {
   unsigned r = Sprite_AstRandom(&c);
   sprite_delay_main[k] = (r & 63) + 32 + c;
   sprite_D[k] = sprite_delay_main[k] & 3;
+}
+const DrawMultipleData *Sprite_AstEyegoreTiles(void) {
+  return ast_sprites.eyegore_tiles;
 }
 const DrawMultipleData *Sprite_AstArmosTiles(void) {
   return ast_sprites.armos_tiles;
