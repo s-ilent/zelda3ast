@@ -751,6 +751,7 @@ static uint8 ast_hud_equipped[16];
 static uint16 ast_hud_base[199], ast_hud_clock[20], ast_hud_magic[17][4];
 static ItemBoxGfx ast_hud_icons[15][10];
 static uint8 ast_hud_icon_counts[15];
+static uint16 ast_hud_icon_address[15];
 static bool ast_hud_ready;
 
 static unsigned AstHudRead16(const uint8 *p) { return p[0] | p[1] << 8; }
@@ -776,6 +777,7 @@ bool ZeldaConfigureAstHud(const uint8 *rom, size_t size, unsigned week) {
     unsigned end = i == 14 ? 0xe39a - delta : AstHudRead16(AST_HUD_ROM(0xe64f) + (i+1)*2);
     if (p < 0x8000 || end <= p || end - p > 80 || (end-p)%8) return false;
     ast_hud_icon_counts[i] = (end-p)/8;
+    ast_hud_icon_address[i] = p;
     memcpy(ast_hud_icons[i], bank + p - 0x8000, end-p);
   }
   #undef AST_HUD_ROM
@@ -1590,7 +1592,9 @@ static void Hud_RebuildOriginalAst(void) {
   Hud_RefreshOriginalAst();
 }
 
-static void Hud_RefreshOriginalAst(void) {
+// $8A:E6B9 (relocated by -2 in weeks 3/4). This is the item-box
+// operation alone; the full HUD refresh also updates hearts and counters.
+static void Hud_OriginalAstItemBox(bool publish_scratch) {
   assert(ast_hud_ready && hud_cur_item <= 15);
   #define AT(a) (*(uint16 *)(g_ram + (a)))
   if (g_ram[0xf340]) {
@@ -1606,9 +1610,28 @@ static void Hud_RefreshOriginalAst(void) {
       item = g_ram[0xf35b + item];
     }
     assert(item < ast_hud_icon_counts[hud_cur_item-1]);
+    if (publish_scratch) {
+      WORD(g_ram[2]) = item;
+      WORD(g_ram[4]) = ast_hud_icon_address[hud_cur_item-1];
+    }
     Hud_DrawItem((uint16 *)(g_ram + 0xc7c4), &ast_hud_icons[hud_cur_item-1][item]);
   }
   #undef AT
+}
+
+// Original $8A:E74D (weeks 3/4: E74B): if the temporary item was
+// selected, return to bombs (slot 4) and update only the item box.
+void Hud_AstTemporaryItemExpired(void) {
+  assert(ZeldaAstOriginalCampaign() && ast_hud_ready);
+  if (WORD(g_ram[0x202]) != 10) return;
+  WORD(g_ram[0x202]) = 4;
+  // Original 16-bit load/store includes the following table byte.
+  WORD(g_ram[0x303]) = ast_hud_equipped[4] | ast_hud_equipped[5] << 8;
+  Hud_OriginalAstItemBox(true);
+}
+
+static void Hud_RefreshOriginalAst(void) {
+  Hud_OriginalAstItemBox(false);
   Hud_OriginalAstDrawHearts();
   Hud_OriginalAstDrawCounters();
   flag_update_hud_in_nmi++;

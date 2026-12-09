@@ -923,10 +923,14 @@ static void AstCampaignPreFrame(void) {
     AstCampaignSet(0x19ec, (AstCampaignGet(0x19ec) + 1) & 1);
   }
   AstCampaignSet(0x19ea, t);
-  for (unsigned off = 0x1e72; off <= 0x1e74; off += 2) {
-    t = AstCampaignGet(off);
-    if (t) AstCampaignSet(off, t - 1);
-    if (AstCampaignGet(off) == 1) abort(); // expiry callbacks still outstanding
+  if (ast_campaign.original) {
+    AstBroadcast_TickTemporaryPowers();
+  } else {
+    for (unsigned off = 0x1e72; off <= 0x1e74; off += 2) {
+      t = AstCampaignGet(off);
+      if (t) AstCampaignSet(off, t - 1);
+      if (AstCampaignGet(off) == 1) abort(); // restoration expiry not verified
+    }
   }
 }
 

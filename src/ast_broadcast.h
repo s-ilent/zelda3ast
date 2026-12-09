@@ -17,6 +17,9 @@ typedef struct AstBroadcastIo {
 // Original $80:F836, including the common countdown tail. WRAM is 128 KiB.
 // This is not the restored poll or the main-loop event dispatcher.
 void AstBroadcast_PollClock(uint8_t *ram, const AstBroadcastIo *io);
+// Original pre-frame tail $80:8ADD. Temporary item and sword expiry,
+// including busy-action deferral and shared HUD/graphics consumers.
+void AstBroadcast_TickTemporaryPowers(void);
 
 // Activation and update are separate original calls. The callback observes the
 // already-shifted mask / decremented countdown. False stops at an unsupported

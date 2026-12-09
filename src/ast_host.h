@@ -20,4 +20,7 @@ bool AstHostAdvanceOpeningFrame(uint16 input);
 // Reject zero or unrepresentable frequencies before installing a source.
 bool AstHostCounterFrequencySupported(uint64 frequency);
 uint8 AstHostHorizontalCounter(uint64 ticks, uint64 frequency);
+// Optional explicit SRAM output; no-op in the default read-only preview.
+// Call after successful native frames and on clean exit. False is terminal.
+bool AstHostFlushSave(bool final);
 #endif

@@ -8,6 +8,8 @@
 #include <stdio.h>
 #include <string.h>
 
+static AstSaveSession output_session;
+
 bool AstHostRequested(int argc, char **argv) {
   for (int i = 0; i < argc; i++)
     if (!strcmp(argv[i], "--campaign") || !strcmp(argv[i], "--boot-check") ||
@@ -22,7 +24,8 @@ static int Usage(void) {
         "  --modem idle|unavailable|offline (--fresh | --sram FILE)\n"
         "Experimental desktop opening: replace --boot-check with\n"
         "  --opening-preview and use --modem offline.\n"
-        "Paths are relative to the invocation directory. No saves are written.\n", stderr);
+        "Optional preview only: --save-out FILE (explicit SRAM output).\n"
+        "Paths are relative to the invocation directory. Boot checks never write saves.\n", stderr);
   return 2;
 }
 
@@ -58,6 +61,7 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
   if (opening_preview) *opening_preview = false;
   const char *campaign = NULL, *rom = NULL, *supplement = NULL, *assets = NULL;
   const char *sram = NULL, *modem = NULL, *episode = NULL, *identity = NULL, *avatar = NULL;
+  const char *save_out = NULL;
   bool check = false, preview = false, fresh = false;
   for (int i = 0; i < argc; i++) {
     const char *key = argv[i];
@@ -70,6 +74,7 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
     else if (!strcmp(key, "--supplement")) slot = &supplement;
     else if (!strcmp(key, "--assets")) slot = &assets;
     else if (!strcmp(key, "--sram")) slot = &sram;
+    else if (!strcmp(key, "--save-out")) slot = &save_out;
     else if (!strcmp(key, "--modem")) slot = &modem;
     else if (!strcmp(key, "--episode")) slot = &episode;
     else if (!strcmp(key, "--identity")) slot = &identity;
@@ -80,7 +85,7 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
   unsigned w, id, av;
   bool offline = modem && !strcmp(modem, "offline");
   if (!campaign || strcmp(campaign, "ast") || check == preview || !rom || !supplement || !assets ||
-      (preview && (!opening_preview || !offline)) || fresh == (sram != NULL) ||
+      (preview && (!opening_preview || !offline)) || (save_out && !preview) || fresh == (sram != NULL) ||
       !modem || (!offline && strcmp(modem, "idle") && strcmp(modem, "unavailable")) ||
       !ParseDigit(episode, 1, 4, &w) || !ParseDigit(identity, 1, 7, &id) || !ParseDigit(avatar, 0, 1, &av))
     return Usage();
@@ -93,6 +98,14 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
     // Don't silently change the identity/avatar of a supplied save. Actual
     // slot management and cross-identity policy are not implemented yet.
     if (save[0x2416] != id || save[0x1c] != av) return InputError("SRAM identity/avatar mismatch");
+  }
+  if (save_out) {
+    // Existing destinations are permitted only when explicitly selected as
+    // the exact loaded input path. A different output must not exist yet.
+    const uint8 *expected = sram && !strcmp(sram, save_out) ? save : NULL;
+    AstSaveResult result = AstSaveSessionBegin(&output_session, save_out, expected, w, id, av);
+    if (result != kAstSaveOk) return InputError(result == kAstSaveConflict ?
+        "save output exists or changed; load that exact path or choose a new file" : "invalid or unreadable save output");
   }
   uint8 *o = ReadExact(rom, 0x100000), *s = ReadExact(supplement, 0x200000);
   uint8 *a = ReadExact(assets, kAstBaseAssetSize);
@@ -110,7 +123,7 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
   }
   if (error) { free(o); free(s); free(a); return InputError(error); }
   // Asset and ROM buffers remain alive for this process, including the preview.
-  // No normal config features, translation overrides, MSU or save/autosave.
+  // No normal config features, translation overrides, MSU or ALTTP saves.
 #define STEP(expr, expected) if (!Expect((expr), (expected), #expr)) return 1
   STEP(ZeldaAstBeginOriginalBoot(o, 0x100000, s, 0x200000, w), kAstBootNeedsBsxDetection);
   STEP(ZeldaAstBootSetPersistentInput(sram ? save : NULL, sram ? sizeof(save) : 0, id, av), kAstBootNeedsBsxDetection);
@@ -139,6 +152,7 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
     printf("AST offline boot check: episode %u, room $%04X, indoor SPC transferred.\n"
            "%s No save written.\n", w, (unsigned)dungeon_room_index,
            preview ? "Starting experimental opening preview." : "Stopped at first landing NMI; not a playable build.");
+    if (save_out) puts("Explicit cartridge SRAM output armed; only complete valid images will be written.");
     return 0;
   }
   printf("AST boot check: episode %u, room $%04X, module 03/0F/00.\n"
@@ -173,4 +187,23 @@ uint8 AstHostHorizontalCounter(uint64 ticks, uint64 frequency) {
   uint64 whole = (ticks / frequency % kAstDotsPerLine) * kAstDotRate;
   uint64 partial = (ticks % frequency) * kAstDotRate / frequency;
   return (uint8)((whole + partial) % kAstDotsPerLine);
+}
+
+
+bool AstHostFlushSave(bool final) {
+  if (!output_session.path) return true;
+  // The native game owns commits. An intermediate checksum mismatch is not
+  // a save point, and the host must never repair or commit the working WRAM.
+  if (AstSaveValidate(g_zenv.sram, g_zenv.sram_size) != kAstSaveOk) {
+    if (!final) return true;
+    fputs("AST save: final cartridge image is not valid; last valid disk save retained.\n", stderr);
+    return false;
+  }
+  AstSaveResult result = AstSaveSessionCheckpoint(&output_session, g_zenv.sram, g_zenv.sram_size);
+  if (result == kAstSaveOk) return true;
+  const char *reason = result == kAstSaveConflict ? "output changed; refusing overwrite" :
+      result == kAstSaveDurabilityUncertain ? "replacement succeeded but durability is uncertain" :
+      result == kAstSaveInvalid ? "episode, identity or avatar mismatch" : "invalid output or I/O failure";
+  fprintf(stderr, "AST save: %s.\n", reason);
+  return false;
 }

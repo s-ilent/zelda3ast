@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Exercise the real SDL host's explicit original-cartridge SRAM output.
+
+Linux SDL runtime observer; supply an already built desktop and observer.
+No ROMs, assets, snapshots, or saves are written to the checkout.
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import hashlib
+import itertools
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import zipfile
+
+
+def main():
+    if not __debug__:
+        raise SystemExit('Assertions must be enabled')
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('desktop', type=Path)
+    parser.add_argument('observer', type=Path)
+    parser.add_argument('corpus', type=Path)
+    parser.add_argument('assets', type=Path)
+    parser.add_argument('--jobs', type=int, default=4)
+    args = parser.parse_args()
+    if args.jobs < 1:
+        parser.error('--jobs must be positive')
+    exe, observer, assets = (p.resolve(strict=True) for p in (args.desktop, args.observer, args.assets))
+    hashes = json.loads(Path(__file__).with_name('input-hashes.json').read_text())
+    with tempfile.TemporaryDirectory(prefix='ast-desktop-save-') as directory:
+        root = Path(directory)
+        with zipfile.ZipFile(args.corpus / 'AST-PC-Corpus.zip') as z:
+            for w in range(1, 5):
+                for kind, marker, suffix in (('original', f'Dai-{w}-wa', '.bs'), ('supplement', f'(Week {w})', '.sfc')):
+                    data = z.read(next(n for n in z.namelist() if marker in n and n.endswith(suffix)))
+                    assert hashlib.sha256(data).hexdigest() == hashes[f'{kind}_w{w}']
+                    (root / f'{kind}{w}.rom').write_bytes(data)
+        # Test-only fast, muted software renderer. Never read a user's config.
+        (root / 'zelda3.ini').write_text('[Graphics]\nOutputMethod=SDL-Software\nWindowScale=1\nNewRenderer=1\n[General]\nDisableFrameDelay=1\n')
+
+        def run(w, i, a, case, source=None, output=None, mode='--opening-preview', expect=0):
+            snapshot = case / 'snapshot.sram'
+            snapshot.unlink(missing_ok=True)
+            env = dict(os.environ, SDL_VIDEODRIVER='dummy', LD_PRELOAD=str(observer), AST_TEST_SRAM=str(snapshot))
+            command = [str(exe), '--campaign', 'ast', mode, '--episode', str(w), '--rom', str(root / f'original{w}.rom'), '--supplement', str(root / f'supplement{w}.rom'), '--assets', str(assets), '--identity', str(i), '--avatar', str(a), '--modem', 'offline']
+            command += ['--sram', str(source)] if source else ['--fresh']
+            if output:
+                command += ['--save-out', str(output)]
+            result = subprocess.run(command, cwd=root, env=env, capture_output=True, text=True, timeout=30)
+            assert result.returncode == expect, (w, i, a, mode, result.returncode, result.stdout, result.stderr)
+            if expect == 0 and mode == '--opening-preview':
+                data = snapshot.read_bytes()
+                assert len(data) == 16384
+                checksum = int.from_bytes(data[4:6], 'little')
+                assert sum(data[:0x3000]) % 65536 == checksum
+                assert int.from_bytes(data[2:4], 'little') == checksum ^ 65535
+                assert int.from_bytes(data[0x23e3:0x23e5], 'little') == 0x55aa
+                assert int.from_bytes(data[0x240e:0x2410], 'little') == 2 * (w - 1)
+                assert int.from_bytes(data[0x2416:0x2418], 'little') == i and data[0x1c] == a
+                if output:
+                    assert output.read_bytes() == data
+            else:
+                assert not snapshot.exists()
+
+        def test(t):
+            w, i, a = t
+            case = root / f'case-{w}-{i}-{a}'
+            case.mkdir()
+            dest, carry = case / 'save.sram', case / 'carry.sram'
+            run(w, i, a, case, output=dest)
+            run(w, i, a, case, source=dest, output=dest)
+            before = dest.read_bytes()
+            run(w, i, a, case, source=dest)
+            assert dest.read_bytes() == before
+            run(w, i, a, case, output=dest, expect=1)
+            assert dest.read_bytes() == before
+            run(w, i, a, case, output=carry, mode='--boot-check', expect=2)
+            assert not carry.exists()
+            if w < 4:
+                run(w + 1, i, a, case, source=dest, output=carry)
+                assert dest.read_bytes() == before
+            assert not list(case.glob('*.tmp.*'))
+
+        with ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            cases = itertools.product(range(1, 5), range(1, 8), range(2))
+            for n, _ in enumerate(pool.map(test, cases), 1):
+                if n % 14 == 0:
+                    print(f'{n}/56 passed', flush=True)
+    print('PASS: 56 fresh, reload, read-only, existing-destination rejection and boot-check rejection cases; 42 carry cases')
+
+
+if __name__ == '__main__':
+    main()
