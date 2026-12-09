@@ -16,7 +16,7 @@ def main(argv=None):
         split = argv.index('--')
         argv, extra = argv[:split], argv[split + 1:]
     parser = argparse.ArgumentParser(description=__doc__, epilog='Pass optional native broadcast arguments after --.')
-    parser.add_argument('episode', type=int, choices=range(1, 5))
+    parser.add_argument('episode', nargs='?', type=int, choices=range(1, 5), help='infer from --rom when omitted')
     parser.add_argument('--data', type=Path, default=ROOT / 'ast-corpus', help='private input/save directory; only the selected episode files are needed')
     parser.add_argument('--rom', type=Path, help='explicit original ROM path for the selected episode')
     parser.add_argument('--supplement', type=Path, help='explicit matching supplemental ROM path for the selected episode')
@@ -35,7 +35,28 @@ def main(argv=None):
         parser.error('Only native broadcast option/value pairs are accepted after --')
     w = args.episode
     data, exe, assets, config = (p.resolve() for p in (args.data, args.exe, args.assets, args.config))
+    if w is None and args.rom is None:
+        parser.error('Choose an episode or supply --rom for automatic identification')
     original = args.rom.resolve() if args.rom else data / f'BS Zelda no Densetsu - Inishie no Sekiban - Dai-{w}-wa (Japan) (SoundLink).bs'
+    if args.rom:
+        for label, path in (('executable', exe), ('ROM', original)):
+            if not path.is_file():
+                parser.error(f'Missing {label}: {path}')
+        try:
+            info = subprocess.run([str(exe), '--rom-info', str(original)], stdout=subprocess.PIPE, text=True)
+        except OSError as error:
+            parser.error(f'Could not identify ROM: {error}')
+        fields = info.stdout.split()
+        if info.returncode or len(fields) != 2 or fields[1] not in ('1', '2', '3', '4'):
+            parser.error('Native ROM identification failed; see diagnostic above')
+        kind, detected = fields[0], int(fields[1])
+        if w is not None and w != detected:
+            parser.error(f'ROM belongs to episode {detected}, not episode {w}')
+        if kind != 'original':
+            parser.error(f'Identified {kind} episode {detected}; single-ROM restoration launch is not supported yet')
+        if original.stat().st_size != 0x100000:
+            parser.error('Recognized original payload, but native boot currently requires a headerless ROM')
+        w = detected
     supplement = args.supplement.resolve() if args.supplement else data / f'BS Zelda - Kodai no Sekiban (Week {w}).sfc'
     for label, path in (('executable', exe), ('original SoundLink ROM', original), ('supplemental data ROM', supplement), ('base assets', assets), ('configuration', config)):
         if not path.is_file():

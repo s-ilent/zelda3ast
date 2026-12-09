@@ -47,8 +47,22 @@ in `ast-corpus\` (or the directory selected by `--data`):
 For independently named files, specify `--rom` and `--supplement` directly:
 
 ```bat
-python tools\ast\play.py 1 --rom "D:\Games\AST\week1.bs" --supplement "D:\Games\AST\week1-data.sfc" --data "D:\Games\AST"
+python tools\ast\play.py --rom "D:\Games\AST\week1.bs" --supplement "D:\Games\AST\week1-data.sfc" --data "D:\Games\AST"
 ```
+
+When `--rom` is supplied, the episode is inferred from its authenticated
+payload identity; an explicitly selected episode must match. Inspect a file
+without opening the game or touching saves:
+
+```bat
+bin\x64-Debug\zelda3.exe --rom-info "D:\Games\AST\week1.bs"
+```
+
+The native result is a source kind and episode number, e.g. `original 1`.
+Known reconstruction and English restoration payloads (including their
+512-byte copier headers) can be identified, but recognition does not enable
+unsupported boot paths. Only headerless authenticated original + matching
+supplement launches are currently supported.
 
 `--data` also selects the parent directory for saves; explicit ROM paths can
 be anywhere. No other episode files are opened or checked. The intended
@@ -142,8 +156,9 @@ contract. Neither audio nor a packet schedule is inferred from the filename.
 Native SPC and gameplay input still run; missing programme audio is not
 filled with invented audio. Real recording alignment remains private work.
 For `--broadcast-packets FILE`, see [packet replay](BROADCAST-REPLAY.md).
-Until the explicit replay-save PR #177 is integrated, use `--read-only` with
-packet replay. Do not label synthetic packets as recovered historical data.
+Packet replay supports explicit native SRAM output; use `--read-only` if you
+do not want to update the selected save. Do not label synthetic packets as
+recovered historical data.
 
 ## 4. What to do if development gameplay stops
 

@@ -41,14 +41,16 @@ const AstHostProgramme *AstHostGetProgramme(void) { return programme.path ? &pro
 bool AstHostRequested(int argc, char **argv) {
   for (int i = 0; i < argc; i++)
     if (!strcmp(argv[i], "--campaign") || !strcmp(argv[i], "--boot-check") ||
-        !strcmp(argv[i], "--opening-preview") || !strcmp(argv[i], "--broadcast-audio") ||
+        !strcmp(argv[i], "--opening-preview") || !strcmp(argv[i], "--rom-info") ||
+        !strcmp(argv[i], "--broadcast-audio") ||
         !strcmp(argv[i], "--broadcast-kind") || !strcmp(argv[i], "--broadcast-offset-ms") ||
         !strcmp(argv[i], "--broadcast-map") || !strcmp(argv[i], "--broadcast-packets")) return true;
   return false;
 }
 
 static int Usage(void) {
-  fputs("AST startup is diagnostic only; no playable launch is available yet.\n"
+  fputs("AST development build: some gameplay operations are not yet supported.\n"
+        "Identify a known ROM revision: zelda3 --rom-info FILE\n"
         "Usage: zelda3 --campaign ast --boot-check --episode 1..4 --rom ORIGINAL\n"
         "  --supplement DATA --assets zelda3_assets.dat --identity 1..7 --avatar 0..1\n"
         "  --modem idle|unavailable|offline (--fresh | --sram FILE)\n"
@@ -85,6 +87,29 @@ static int InputError(const char *message) {
   return 1;
 }
 
+// Identification is a read-only host operation, before game/SDL startup. Keep
+// it distinct from authentication: recognizing a restoration is not permission
+// to boot it through the original campaign loader.
+static int RomInfo(const char *path) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return InputError("ROM file unreadable");
+  long size = fseek(f, 0, SEEK_END) ? -1 : ftell(f);
+  bool valid_size = size == 0x100000 || size == 0x100200 || size == 0x200000 ||
+                    size == 0x200200 || size == 0x400000 || size == 0x400200;
+  uint8 *data = valid_size && !fseek(f, 0, SEEK_SET) ? malloc((size_t)size) : NULL;
+  bool ok = data && fread(data, 1, (size_t)size, f) == (size_t)size &&
+            fgetc(f) == EOF && !ferror(f);
+  if (fclose(f)) ok = false;
+  unsigned week;
+  AstRomKind kind = ok ? AstIdentifyRom(data, (size_t)size, &week) : kAstRomUnknown;
+  free(data);
+  if (kind == kAstRomUnknown) return InputError("unrecognized AST ROM revision or unreadable file");
+  // Stable two-field result consumed by the convenience launcher.
+  printf("%s %u\n", kind == kAstRomOriginal ? "original" :
+         kind == kAstRomReconstruction ? "reconstruction" : "restoration", week);
+  return 0;
+}
+
 static bool Expect(AstBootResult actual, AstBootResult expected, const char *stage) {
   if (actual == expected) return true;
   fprintf(stderr, "AST boot check: %s failed (result %d, expected %d).\n", stage, actual, expected);
@@ -93,6 +118,7 @@ static bool Expect(AstBootResult actual, AstBootResult expected, const char *sta
 
 static int Prepare(int argc, char **argv, bool *opening_preview, bool desktop) {
   if (opening_preview) *opening_preview = false;
+  if (argc == 2 && !strcmp(argv[0], "--rom-info")) return RomInfo(argv[1]);
   const char *campaign = NULL, *rom = NULL, *supplement = NULL, *assets = NULL;
   const char *sram = NULL, *modem = NULL, *episode = NULL, *identity = NULL, *avatar = NULL;
   const char *save_out = NULL, *broadcast = NULL, *audio = NULL, *kind = NULL, *offset = NULL, *map = NULL;
