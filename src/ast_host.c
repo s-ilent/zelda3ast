@@ -1,5 +1,6 @@
 #include "ast_host.h"
 #include "ast_boot.h"
+#include "ast_broadcast.h"
 #include "ast_rom.h"
 #include "ast_save.h"
 #include "assets.h"
@@ -9,6 +10,28 @@
 #include <string.h>
 
 static AstSaveSession output_session;
+static AstBroadcastReplay broadcast_replay;
+static uint8 *broadcast_bytes;
+
+static bool ReadBroadcastReplay(const char *path, unsigned week) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return false;
+  long size = -1;
+  if (!fseek(f, 0, SEEK_END)) size = ftell(f);
+  const long max_size = kAstBroadcastReplayHeader + kAstBroadcastReplayRecord * kAstBroadcastReplayMaxRecords;
+  uint8 *p = NULL;
+  if (size >= kAstBroadcastReplayHeader && size <= max_size && !fseek(f, 0, SEEK_SET))
+    p = malloc((size_t)size);
+  bool ok = p && fread(p, 1, (size_t)size, f) == (size_t)size && fgetc(f) == EOF && !ferror(f);
+  if (fclose(f)) ok = false;
+  AstBroadcastReplay candidate;
+  if (ok) ok = AstBroadcastReplay_Init(&candidate, p, (size_t)size) && candidate.episode == week;
+  if (!ok) { free(p); return false; }
+  broadcast_replay = candidate;
+  // Immutable process-lifetime source, just like the authenticated ROM buffers.
+  broadcast_bytes = p;
+  return true;
+}
 
 bool AstHostRequested(int argc, char **argv) {
   for (int i = 0; i < argc; i++)
@@ -25,6 +48,7 @@ static int Usage(void) {
         "Experimental desktop opening: replace --boot-check with\n"
         "  --opening-preview and use --modem offline.\n"
         "Optional preview only: --save-out FILE (explicit SRAM output).\n"
+        "Optional read-only offline: --broadcast-packets FILE (synthetic/reconstruction replay).\n"
         "Paths are relative to the invocation directory. Boot checks never write saves.\n", stderr);
   return 2;
 }
@@ -61,7 +85,7 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
   if (opening_preview) *opening_preview = false;
   const char *campaign = NULL, *rom = NULL, *supplement = NULL, *assets = NULL;
   const char *sram = NULL, *modem = NULL, *episode = NULL, *identity = NULL, *avatar = NULL;
-  const char *save_out = NULL;
+  const char *save_out = NULL, *broadcast = NULL;
   bool check = false, preview = false, fresh = false;
   for (int i = 0; i < argc; i++) {
     const char *key = argv[i];
@@ -75,6 +99,7 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
     else if (!strcmp(key, "--assets")) slot = &assets;
     else if (!strcmp(key, "--sram")) slot = &sram;
     else if (!strcmp(key, "--save-out")) slot = &save_out;
+    else if (!strcmp(key, "--broadcast-packets")) slot = &broadcast;
     else if (!strcmp(key, "--modem")) slot = &modem;
     else if (!strcmp(key, "--episode")) slot = &episode;
     else if (!strcmp(key, "--identity")) slot = &identity;
@@ -85,11 +110,13 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
   unsigned w, id, av;
   bool offline = modem && !strcmp(modem, "offline");
   if (!campaign || strcmp(campaign, "ast") || check == preview || !rom || !supplement || !assets ||
-      (preview && (!opening_preview || !offline)) || (save_out && !preview) || fresh == (sram != NULL) ||
+      (preview && (!opening_preview || !offline)) || (save_out && !preview) || (broadcast && (!offline || save_out)) || fresh == (sram != NULL) ||
       !modem || (!offline && strcmp(modem, "idle") && strcmp(modem, "unavailable")) ||
       !ParseDigit(episode, 1, 4, &w) || !ParseDigit(identity, 1, 7, &id) || !ParseDigit(avatar, 0, 1, &av))
     return Usage();
   if (g_zenv.ram) return InputError("runtime already initialized");
+  if (broadcast && !ReadBroadcastReplay(broadcast, w))
+    return InputError("invalid or wrong-episode broadcast replay");
   uint8 save[kAstSaveSize];
   if (sram) {
     AstSaveResult result = AstSaveRead(sram, save);
@@ -127,6 +154,11 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
 #define STEP(expr, expected) if (!Expect((expr), (expected), #expr)) return 1
   STEP(ZeldaAstBeginOriginalBoot(o, 0x100000, s, 0x200000, w), kAstBootNeedsBsxDetection);
   STEP(ZeldaAstBootSetPersistentInput(sram ? save : NULL, sram ? sizeof(save) : 0, id, av), kAstBootNeedsBsxDetection);
+  if (broadcast) {
+    STEP(ZeldaAstBootAttachBroadcastReplay(&broadcast_replay), kAstBootNeedsBsxDetection);
+    printf("AST broadcast source: %s replay, %zu packet arrivals.\n",
+           broadcast_replay.kind == kAstBroadcastSynthetic ? "synthetic" : "reconstruction", broadcast_replay.count);
+  }
   STEP(ZeldaAstContinueOriginalBoot(offline ? kAstBootModemOffline :
        !strcmp(modem, "idle") ? kAstBootModemIdle : kAstBootModemUnavailable), kAstBootNeedsFirstNmi);
 #undef STEP

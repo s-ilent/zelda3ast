@@ -344,7 +344,10 @@ bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week)
   ast_campaign.start_ready = true;
   return true;
 }
+static AstBroadcastReplay *ast_broadcast_replay;
+
 bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
+  ast_broadcast_replay = NULL;
   static const uint32 roots[] = {0x8cd63a, 0x8ce4de, 0x8ce7f4, 0x8cee75};
   ast_campaign.configured = false;
   ast_campaign.start_ready = false;
@@ -936,10 +939,17 @@ static void AstCampaignPreFrame(void) {
   }
 }
 
+bool ZeldaAstAttachBroadcastReplay(AstBroadcastReplay *replay) {
+  if (replay && (!ZeldaAstOriginalCampaign() || !replay->data ||
+                 replay->episode != ast_campaign.week || replay->polls)) return false;
+  ast_broadcast_replay = replay;
+  return true;
+}
+
 void ZeldaAstClockTick(void) {
   if (ast_campaign.original) {
-    // No host broadcast transport yet. Preserve the original poll tail.
-    AstBroadcast_PollClock(g_ram, NULL);
+    if (ast_broadcast_replay) AstBroadcastReplay_Poll(ast_broadcast_replay, g_ram);
+    else AstBroadcast_PollClock(g_ram, NULL);
     return;
   }
   // Restored standalone reference reports no broadcast packet. This is
@@ -1150,6 +1160,7 @@ static void InternalSaveLoad(SaveLoadFunc *func, void *ctx) {
 }
 
 void ZeldaReset(bool preserve_sram) {
+  ast_broadcast_replay = NULL;
   frame_ctr_dbg = 0;
   g_zenv.ast_reference_seeded = false;
   dma_reset(g_zenv.dma);

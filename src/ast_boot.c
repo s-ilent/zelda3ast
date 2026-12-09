@@ -1,4 +1,5 @@
 #include "ast_boot.h"
+#include "ast_broadcast.h"
 #include "ast_rom.h"
 #include "audio.h"
 #include "assets.h"
@@ -55,11 +56,24 @@ AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_s
   return boot_phase = kAstBootNeedsBsxDetection;
 }
 
+static bool replay_attached;
+AstBootResult ZeldaAstBootAttachBroadcastReplay(AstBroadcastReplay *replay) {
+  if (boot_phase != kAstBootNeedsBsxDetection || replay_attached ||
+      !ZeldaAstOriginalCampaign()) return kAstBootInvalidPhase;
+  if (!replay || !ZeldaAstAttachBroadcastReplay(replay)) return kAstBootInvalidInput;
+  // The original $80:F80C requests the transmission stored in this platform
+  // word. The replay header supplies it explicitly; no inferred channel ID.
+  WORD(g_ram[0x1fff7]) = replay->channel;
+  replay_attached = true;
+  return boot_phase;
+}
+
 AstBootResult ZeldaAstContinueOriginalBoot(AstBootModem modem) {
   if (boot_phase != kAstBootNeedsBsxDetection || !ZeldaAstOriginalCampaign())
     return kAstBootInvalidPhase;
-  if (modem != kAstBootModemIdle && modem != kAstBootModemUnavailable &&
-      modem != kAstBootModemOffline)
+  if ((replay_attached && modem != kAstBootModemOffline) ||
+      (modem != kAstBootModemIdle && modem != kAstBootModemUnavailable &&
+       modem != kAstBootModemOffline))
     return kAstBootInvalidInput;
 
   // $80:8B6F–8BA0 checks modem readback, not the availability of a packet.

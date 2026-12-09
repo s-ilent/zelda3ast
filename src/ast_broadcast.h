@@ -14,6 +14,34 @@ typedef struct AstBroadcastIo {
   void (*write)(void *context, uint16_t address, uint8_t value);
 } AstBroadcastIo;
 
+// Explicit native packet replay, not a dump of Satellaview hardware state.
+// The source is immutable, borrowed for the session lifetime, and advanced only
+// by actual clock polls. Source kinds deliberately exclude an original capture:
+// no authenticated raw SoundLink packet recordings are currently available.
+enum { kAstBroadcastReplayHeader = 12, kAstBroadcastReplayRecord = 25,
+       kAstBroadcastReplayMaxRecords = 1048576 };
+typedef enum AstBroadcastSourceKind {
+  kAstBroadcastSynthetic = 1, kAstBroadcastReconstruction = 2,
+} AstBroadcastSourceKind;
+typedef struct AstBroadcastReplay {
+  const uint8_t *data;
+  size_t count, next;
+  uint64_t polls;
+  uint64_t offered, acknowledged, superseded;
+  uint16_t channel, transmission;
+  uint8_t kind, episode, status, cursor, radio_control;
+  uint8_t packet[18];
+  bool pending, ack_started;
+} AstBroadcastReplay;
+// Parse an immutable, versioned private input. Invalid input leaves out unchanged.
+bool AstBroadcastReplay_Init(AstBroadcastReplay *out, const uint8_t *bytes, size_t size);
+// One poll delivers any record scheduled for this ordinal, then runs the original
+// decoder and countdown. A new arrival replaces a still-unacknowledged record;
+// this is explicit replay policy, not a claim about physical receiver buffering.
+void AstBroadcastReplay_Poll(AstBroadcastReplay *replay, uint8_t *ram);
+// The same receiver's radio-control byte can be used by future event/audio hosts.
+AstBroadcastIo AstBroadcastReplay_Io(AstBroadcastReplay *replay);
+
 // Original $80:F836, including the common countdown tail. WRAM is 128 KiB.
 // This is not the restored poll or the main-loop event dispatcher.
 void AstBroadcast_PollClock(uint8_t *ram, const AstBroadcastIo *io);

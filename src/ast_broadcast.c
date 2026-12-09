@@ -74,6 +74,97 @@ void AstBroadcast_PollClock(uint8_t *ram, const AstBroadcastIo *io) {
   WriteWord(ram + 0x1fffa, ticks);
 }
 
+static uint32_t ReplayReadPoll(const uint8_t *p) {
+  return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+bool AstBroadcastReplay_Init(AstBroadcastReplay *out, const uint8_t *bytes, size_t size) {
+  if (!out || !bytes || size < kAstBroadcastReplayHeader ||
+      memcmp(bytes, "ASTPKT1\n", 8) ||
+      (bytes[8] != kAstBroadcastSynthetic && bytes[8] != kAstBroadcastReconstruction) ||
+      bytes[9] < 1 || bytes[9] > 4 ||
+      (size - kAstBroadcastReplayHeader) % kAstBroadcastReplayRecord) return false;
+  size_t count = (size - kAstBroadcastReplayHeader) / kAstBroadcastReplayRecord;
+  if (count > kAstBroadcastReplayMaxRecords) return false;
+  uint32_t last = 0;
+  for (size_t i = 0; i < count; i++) {
+    const uint8_t *r = bytes + kAstBroadcastReplayHeader + i * kAstBroadcastReplayRecord;
+    uint32_t poll = ReplayReadPoll(r);
+    if (i && poll <= last) return false;
+    last = poll;
+    const uint8_t *p = r + 7;
+    // The original accepts arbitrary time bytes. A playable replay must not
+    // supply an out-of-range minute to the 60-entry native schedule. Rejected
+    // packets remain legal fixtures, including arbitrary rejected payloads.
+    if (!(r[6] & 12) && p[5] == 1 && p[6] == 1 && !(p[7] | p[8] | p[9]) &&
+        (p[11] >= 60 || p[12] >= 24)) return false;
+  }
+  AstBroadcastReplay result = {0};
+  result.data = bytes + kAstBroadcastReplayHeader;
+  result.count = count;
+  result.kind = bytes[8]; result.episode = bytes[9];
+  result.channel = ReadWord(bytes + 10);
+  *out = result;
+  return true;
+}
+
+static uint8_t ReplayRead(void *context, uint16_t address) {
+  AstBroadcastReplay *r = context;
+  switch (address) {
+  case 0x2190: return r->pending ? 0x80 : 0;
+  case 0x218e: return (uint8_t)r->transmission;
+  case 0x218f: return (uint8_t)(r->transmission >> 8);
+  case 0x2193: return r->status;
+  case 0x2192:
+    assert(r->pending && r->cursor < sizeof(r->packet));
+    return r->packet[r->cursor++];
+  case 0x2197: return r->radio_control;
+  default: abort();
+  }
+}
+
+static void ReplayWrite(void *context, uint16_t address, uint8_t value) {
+  AstBroadcastReplay *r = context;
+  switch (address) {
+  case 0x2191:
+    assert(value == 1 && r->pending && !r->ack_started);
+    r->ack_started = true;
+    break;
+  case 0x2192:
+    assert(value == 1 && r->pending && r->ack_started);
+    r->ack_started = r->pending = false;
+    r->acknowledged++;
+    break;
+  case 0x2197: r->radio_control = value; break;
+  default: abort();
+  }
+}
+
+AstBroadcastIo AstBroadcastReplay_Io(AstBroadcastReplay *replay) {
+  assert(replay && replay->data);
+  AstBroadcastIo io = {replay, ReplayRead, ReplayWrite};
+  return io;
+}
+
+void AstBroadcastReplay_Poll(AstBroadcastReplay *r, uint8_t *ram) {
+  assert(r && r->data && ram && !r->ack_started);
+  if (r->next < r->count) {
+    const uint8_t *p = r->data + r->next * kAstBroadcastReplayRecord;
+    assert(ReplayReadPoll(p) >= r->polls);
+    if (ReplayReadPoll(p) == r->polls) {
+      if (r->pending) r->superseded++;
+      r->transmission = ReadWord(p + 4);
+      r->status = p[6]; r->cursor = 0;
+      memcpy(r->packet, p + 7, sizeof(r->packet));
+      r->pending = true;
+      r->next++; r->offered++;
+    }
+  }
+  AstBroadcastIo io = AstBroadcastReplay_Io(r);
+  AstBroadcast_PollClock(ram, &io);
+  r->polls++;
+}
+
 void AstBroadcast_TickTemporaryPowers(void) {
   assert(ZeldaAstOriginalCampaign());
   for (unsigned off = 0x1e72; off <= 0x1e74; off += 2) {
