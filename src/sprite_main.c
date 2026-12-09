@@ -2707,13 +2707,19 @@ void Sprite_58_Crab(int k) {  // 8594b5
     return;
   Sprite_CheckDamageToAndFromLink(k);
   Sprite_MoveXY(k);
-  if (Sprite_CheckTileCollision(k) || !sprite_delay_main[k]) {
-    sprite_delay_main[k] = (GetRandomNumber() & 63) + 32;
-    sprite_D[k] = sprite_delay_main[k] & 3;
+  if (ZeldaAstOriginalCampaign()) {
+    int carry = Sprite_AstCheckTileCollisionCarry(k);
+    if (sprite_wallcoll[k] || !sprite_delay_main[k]) Sprite_AstCrabChooseDirection(k, carry);
+    Sprite_AstCrabVelocity(k);
+  } else {
+    if (Sprite_CheckTileCollision(k) || !sprite_delay_main[k]) {
+      sprite_delay_main[k] = (GetRandomNumber() & 63) + 32;
+      sprite_D[k] = sprite_delay_main[k] & 3;
+    }
+    sprite_x_vel[k] = kCrab_Xvel[sprite_D[k] & 3];
+    sprite_y_vel[k] = kCrab_Yvel[sprite_D[k] & 3];
   }
   int j = sprite_D[k];
-  sprite_x_vel[k] = kCrab_Xvel[j & 3];
-  sprite_y_vel[k] = kCrab_Yvel[j & 3];
   sprite_graphics[k] = (++sprite_subtype2[k] >> (j < 2 ? 1 : 3)) & 1;
 }
 
@@ -2726,9 +2732,13 @@ void Crab_Draw(int k) {  // 859510
     return;
   OamEnt *oam = GetOamCurPtr();
   int d = sprite_graphics[k] * 2;
+  if (ZeldaAstOriginalCampaign() && d >= 4) Die("AST invalid crab graphics index");
   for (int i = 1; i >= 0; i--, oam++) {
     int j = d + i;
-    SetOamHelper0(oam, info.x + kCrab_Draw_X[j], info.y, kCrab_Draw_Char[j], kCrab_Draw_Flags[j] | info.flags, 2);
+    int16 x = kCrab_Draw_X[j];
+    uint8 ch = kCrab_Draw_Char[j], flags = kCrab_Draw_Flags[j];
+    if (ZeldaAstOriginalCampaign()) Sprite_AstCrabDrawTile(j, &x, &ch, &flags);
+    SetOamHelper0(oam, info.x + x, info.y, ch, flags | info.flags, 2);
   }
   SpriteDraw_Shadow(k, &info);
 }
@@ -8612,6 +8622,10 @@ void SpriteActive_Main(int k) {  // 869271
   }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xac) {
     Sprite_AC_Apple(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x58) {
+    Sprite_58_Crab(k);
     return;
   }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x0d) {

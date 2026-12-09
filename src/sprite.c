@@ -1924,46 +1924,69 @@ bool Sprite_PrepOamCoordOrDoubleRet(int k, PrepOamCoordsRet *ret) {  // 86e41e
   return out_of_bounds;
 }
 
-void Sprite_CheckTileCollision2(int k) {  // 86e4ab
+static void Sprite_CheckTileCollisionSingleLayerImpl(int k, int *carry);
+static bool Sprite_CheckForTileInDirectionCarry(int k, int yy, bool vertical);
+
+static void Sprite_CheckTileCollisionImpl(int k, int *carry) {  // 86e4ab
   sprite_wallcoll[k] = 0;
   if (sign8(sprite_flags4[k]) || !dung_hdr_collision) {
-    Sprite_CheckTileCollisionSingleLayer(k);
+    Sprite_CheckTileCollisionSingleLayerImpl(k, carry);
     return;
   }
   byte_7E0FB6 = sprite_floor[k];
   sprite_floor[k] = 1;
-  Sprite_CheckTileCollisionSingleLayer(k);
+  Sprite_CheckTileCollisionSingleLayerImpl(k, carry);
+  if (carry) *carry = dung_hdr_collision >= 4;
   if (dung_hdr_collision == 4) {
     sprite_floor[k] = byte_7E0FB6;
     return;
   }
   sprite_floor[k] = 0;
-  Sprite_CheckTileCollisionSingleLayer(k);
+  Sprite_CheckTileCollisionSingleLayerImpl(k, carry);
   byte_7FFABC[k] = sprite_tiletype;
 }
 
-void Sprite_CheckTileCollisionSingleLayer(int k) {  // 86e4db
+void Sprite_CheckTileCollision2(int k) { Sprite_CheckTileCollisionImpl(k, NULL); }
+
+// Carry is observable by original callers such as the crab RNG. The
+// direction-only path is exact; the post-floor-effect carry is not ported.
+int Sprite_AstCheckTileCollisionCarry(int k) {
+  int carry = 0;  // $85:DE7C TXA/CLC/ADC #$10 for a valid sprite index.
+  Sprite_CheckTileCollisionImpl(k, &carry);
+  return carry;
+}
+
+void Sprite_CheckTileCollisionSingleLayer(int k) { Sprite_CheckTileCollisionSingleLayerImpl(k, NULL); }
+
+static void Sprite_CheckTileCollisionSingleLayerImpl(int k, int *carry) {  // 86e4db
   if (sprite_flags2[k] & 0x20) {
-    if (Sprite_CheckTileProperty(k, 0x6a))
-      sprite_wallcoll[k]++;
+    bool blocked = Sprite_CheckTileProperty(k, 0x6a);
+    if (blocked) sprite_wallcoll[k]++;
+    if (carry) *carry = blocked;
     return;
   }
 
   if (sign8(sprite_flags4[k]) || dung_hdr_collision == 0) {
-    if (sprite_y_vel[k])
-      Sprite_CheckForTileInDirection_vertical(k, sign8(sprite_y_vel[k]) ? 0 : 1);
-    if (sprite_x_vel[k])
-      Sprite_CheckForTileInDirection_horizontal(k, sign8(sprite_x_vel[k]) ? 2 : 3);
+    if (sprite_y_vel[k]) {
+      bool c = Sprite_CheckForTileInDirectionCarry(k, sign8(sprite_y_vel[k]) ? 0 : 1, true);
+      if (carry) *carry = c;
+    }
+    if (sprite_x_vel[k]) {
+      bool c = Sprite_CheckForTileInDirectionCarry(k, sign8(sprite_x_vel[k]) ? 2 : 3, false);
+      if (carry) *carry = c;
+    }
   } else {
     Sprite_CheckForTileInDirection_vertical(k, 1);
     Sprite_CheckForTileInDirection_vertical(k, 0);
     Sprite_CheckForTileInDirection_horizontal(k, 3);
     Sprite_CheckForTileInDirection_horizontal(k, 2);
+    if (carry) *carry = 1; // Original terminal CPY #1.
   }
 
   if (sign8(sprite_flags5[k]) || sprite_z[k])
     return;
 
+  if (carry) *carry = -1; // Floor effect return carry not yet translated.
   Sprite_CheckTileProperty(k, 0x68);
   sprite_I[k] = sprite_tiletype;
   if (sprite_tiletype == 0x1c) {
@@ -1996,24 +2019,26 @@ void Sprite_CheckTileCollisionSingleLayer(int k) {  // 86e4db
   }
 }
 
-void Sprite_CheckForTileInDirection_horizontal(int k, int yy) {  // 86e5b8
+static bool Sprite_CheckForTileInDirectionCarry(int k, int yy, bool vertical) {
   if (!Sprite_CheckTileInDirection(k, yy))
-    return;
+    return false;
   sprite_wallcoll[k] |= kSprite_Func7_Tab[yy];
-  if ((sprite_subtype[k] & 7) < 5) {
-    int8 n = sprite_F[k] ? 3 : 1;
-    SpriteAddXY(k, (yy & 1) ? -n : n, 0);
-  }
+  if ((sprite_subtype[k] & 7) >= 5)
+    return true;  // CMP #5.
+  int n = sprite_F[k] ? 3 : 1;
+  int delta = (yy & 1) ? -n : n;
+  SpriteAddXY(k, vertical ? 0 : delta, vertical ? delta : 0);
+  // Original repeated signed unit additions expose the final high-byte ADC.
+  uint16 pos = vertical ? Sprite_GetY(k) : Sprite_GetX(k);
+  return delta < 0 ? pos != 0xffff : pos == 0;
 }
 
-void Sprite_CheckForTileInDirection_vertical(int k, int yy) {  // 86e5ee
-  if (!Sprite_CheckTileInDirection(k, yy))
-    return;
-  sprite_wallcoll[k] |= kSprite_Func7_Tab[yy];
-  if ((sprite_subtype[k] & 7) < 5) {
-    int8 n = sprite_F[k] ? 3 : 1;
-    SpriteAddXY(k, 0, (yy & 1) ? -n : n);
-  }
+void Sprite_CheckForTileInDirection_horizontal(int k, int yy) {
+  Sprite_CheckForTileInDirectionCarry(k, yy, false);
+}
+
+void Sprite_CheckForTileInDirection_vertical(int k, int yy) {
+  Sprite_CheckForTileInDirectionCarry(k, yy, true);
 }
 
 void SpriteFall_AdjustPosition(int k) {  // 86e624
@@ -4383,6 +4408,25 @@ bool Sprite_IsAstConfigured(void) { return ast_sprites.enabled; }
 const uint8 *Sprite_GetAstBuzzblobChars(void) {
   if (!ast_sprites.enabled || !ZeldaAstOriginalCampaign()) Die("AST Buzzblob tile data unavailable");
   return ast_sprites.buzzblob_chars;
+}
+
+void Sprite_AstCrabChooseDirection(int k, int carry) {
+  if (carry < 0) Die("AST crab terrain carry not ported");
+  if (!Sprite_AstHasCounterSource()) Die("AST crab counter source unavailable");
+  bool c = carry != 0;
+  unsigned r = Sprite_AstRandom(&c);
+  sprite_delay_main[k] = (r & 63) + 32 + c;
+  sprite_D[k] = sprite_delay_main[k] & 3;
+}
+void Sprite_AstCrabVelocity(int k) {
+  unsigned d = sprite_D[k];
+  if (d >= 4) Die("AST invalid crab direction");
+  sprite_x_vel[k] = ast_sprites.crab_walk[0][d];
+  sprite_y_vel[k] = ast_sprites.crab_walk[1][d];
+}
+void Sprite_AstCrabDrawTile(unsigned j, int16 *x, uint8 *ch, uint8 *flags) {
+  if (!ast_sprites.enabled || j >= 4) Die("AST invalid crab drawing index");
+  *x = ast_sprites.crab_x[j]; *ch = ast_sprites.crab_chars[j]; *flags = ast_sprites.crab_flags[j];
 }
 
 void Sprite_AstBuzzblobSelectNewDirection(int k) {

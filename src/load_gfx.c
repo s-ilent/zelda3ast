@@ -2388,6 +2388,8 @@ void Palette_LoadMultiple(const uint16 *src, int dst, int x_ents, int y_pals) { 
     src += x_ents;
     dst += 32;
   } while (--y_pals >= 0);
+  // Original $9B:E769 publishes the final palette row offset in DP $04.
+  if (ZeldaAstOriginalCampaign()) WORD(g_ram[4]) = dst;
 }
 
 void Palette_LoadMultiple_Arbitrary(const uint16 *src, int dst, int x_ents) {  // 9bef7b
