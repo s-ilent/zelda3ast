@@ -26,7 +26,8 @@ int main(int argc, char **argv) {
   Sprite_SetAstCounterSource(Counter,NULL);
   bool started=false, outside=false;
   const char *route=getenv("AST_PROGRESSION_ROUTE");
-  bool dungeon=route && !strcmp(route,"dungeon");
+  bool sword=route && !strcmp(route,"sword");
+  bool dungeon=sword || (route && !strcmp(route,"dungeon"));
   bool eastern=dungeon || (route && !strcmp(route,"eastern"));
   if(!route || (!eastern && strcmp(route,"idle"))) return 2;
   const char *save_out=NULL;
@@ -36,6 +37,7 @@ int main(int argc, char **argv) {
   // Controller waypoints derived from the authenticated original entrance
   // record and loaded collision map. Never mutate coordinates or inventory.
   static const unsigned path[][2]={{3824,1864},{3824,1880},{3856,1880},{3856,1784},{3920,1784},{3920,1578}};
+  unsigned entry_frame=0, key_frame=0, switch_frame=0, door_frame=0, chest_frame=0, message_frame=0, dismiss_frame=0, walk_frame=0;
   unsigned outdoor=0, last_minute=~0u, last_module=~0u, last_sub=~0u;
   for(frame=0;frame<240000;frame++) {
     unsigned module=ZeldaGetMainModule();
@@ -78,11 +80,48 @@ int main(int argc, char **argv) {
       if(px==link_x_coord&&py==link_y_coord){if(++stuck>60){State("STUCK");fprintf(stderr,"waypoint=%u\n",waypoint);return 1;}}else stuck=0;
       px=link_x_coord;py=link_y_coord;
     }
-    if(dungeon && outside && module==7 && !submodule_index && player_is_indoors && !link_player_handler_state && !flag_is_link_immobilized && !messaging_module){
+    if(dungeon && !entry_frame && outside && module==7 && !submodule_index && player_is_indoors && !link_player_handler_state && !flag_is_link_immobilized && !messaging_module){
       State("DUNGEON_CONTROL");
       fprintf(stderr,"entrance=%02x sword=%u health=%u\n",which_entrance,link_sword_type,g_ram[0xf36f]);
       if(which_entrance!=2 || dungeon_room_index!=0x54) return 1;
-      puts("NATURAL_DUNGEON_ENTRY room=54 entrance=02");return 0;
+      puts("NATURAL_DUNGEON_ENTRY room=54 entrance=02");
+      if(!sword) return 0;
+      if(link_sword_type || g_ram[0xf371]) return 1;
+      entry_frame=frame;
+    }
+    if(entry_frame) {
+      // Recorded controller input, relative to natural room entry. No state writes.
+      static const unsigned spans[][2]={
+        {41,0x10},{126,0x40},{176,0x10},{177,0x100},{211,0x0},{212,0x100},
+        {241,0x0},{246,0x40},{451,0x10},{472,0x40},{473,0x0},{522,0x10},
+        {523,0x0},{538,0x40},{539,0x0},{540,0x100},{573,0x0},{574,0x100},
+        {600,0x0},{604,0x40},{605,0x0},{606,0x40},{680,0x20},{681,0x0},
+        {771,0x80},{772,0x0},{776,0x20},{777,0x100},{812,0x0},{813,0x100},
+        {844,0x0},{876,0x20},{877,0x0},{924,0x40},{925,0x0},{1062,0x20},
+        {1063,0x0},{1072,0x40},{1073,0x0},{1121,0x20},{1122,0x0},{1133,0x20},
+        {1134,0x0},{1284,0x80},{1285,0x0},{1289,0x10},{1290,0x0},{1421,0x10},
+        {1443,0x20},{1459,0x80},{1621,0x10},{1622,0x100},{1656,0x0},{1657,0x100},
+        {1690,0x0},{1707,0x80},{1921,0x10},{1922,0x100},{1956,0x0},{1957,0x100},
+        {1990,0x0},{2008,0x10},{2019,0x40},{2442,0x10},{2443,0x0},{2456,0x10},
+        {2497,0x40},{2566,0x10},{2567,0x0},{2568,0x100},{2756,0x0},{2757,0x100},
+        {2766,0x0},{2796,0x20},{2802,0x0},
+      };
+      if(!key_frame && dungeon_room_index==0x54 && g_ram[0xf371]==1) {key_frame=frame;State("KEY");}
+      if(key_frame && !switch_frame && dungeon_room_index==0x54 && (dung_door_opened_incl_adjacent&0x40) && !dung_flag_trapdoors_down) {switch_frame=frame;State("SWITCH");}
+      if(switch_frame && !door_frame && dungeon_room_index==0x44 && !submodule_index && !g_ram[0xf371] && (dung_door_opened&0x8000)) {door_frame=frame;State("ROOM44");}
+      if(door_frame && !chest_frame && item_receipt_method==1 && link_sword_type==1 && link_receiveitem_index==0 && (dung_savegame_state_bits&0x200)) {chest_frame=frame;State("CHEST");}
+      if(chest_frame && !message_frame && main_module_index==0xa && dialogue_message_index==0x42) {message_frame=frame;State("MESSAGE");}
+      if(message_frame && !dismiss_frame && module==7 && !flag_is_link_immobilized && !messaging_module && !item_receipt_method) {dismiss_frame=frame;State("DISMISS");}
+      if(dismiss_frame && !walk_frame && link_y_coord!=0x958) {walk_frame=frame;State("WALK");}
+      unsigned f=frame-entry_frame;
+      if(f>=2802) {
+        State("SWORD_ROUTE_END");
+        if(!(entry_frame<key_frame && key_frame<switch_frame && switch_frame<door_frame && door_frame<chest_frame && chest_frame<message_frame && message_frame<dismiss_frame && dismiss_frame<walk_frame && walk_frame<frame) || dungeon_room_index!=0x44 || module!=7 || submodule_index || link_sword_type!=1 || g_ram[0xf371] || !g_ram[0xf36f] || flag_is_link_immobilized || link_player_handler_state) return 1;
+        printf("NATURAL_SWORD entry=%u key=%u switch=%u door=%u chest=%u message=%u dismiss=%u walk=%u end=%u health=%u\n",entry_frame,key_frame,switch_frame,door_frame,chest_frame,message_frame,dismiss_frame,walk_frame,frame,g_ram[0xf36f]);
+        return 0;
+      }
+      unsigned k=0;while(f>=spans[k][0])k++;
+      input=spans[k][1];
     }
     if(module!=last_module || submodule_index!=last_sub || g_ram[0x1ffff]!=last_minute || frame%600==0) State("PROGRESS");
     last_module=module;last_sub=submodule_index;last_minute=g_ram[0x1ffff];
