@@ -51,7 +51,9 @@ static void HandleInput(int keyCode, int modCode, bool pressed);
 static void RebuildDigitalInputs(void);
 static void HandleCommand(uint32 j, bool pressed);
 static int RemapSdlButton(int button);
-static void HandleGamepadInput(int button, bool pressed);
+static void HandleGamepadInput(SDL_JoystickID id, int button, bool pressed);
+static void CloseOneGamepad(SDL_JoystickID id);
+static bool CommandHeld(unsigned cmd);
 static void HandleGamepadAxisInput(int gamepad_id, int axis, int value);
 static void OpenOneGamepad(int i);
 static void HandleVolumeAdjustment(int volume_adjustment);
@@ -80,8 +82,17 @@ static int g_ppu_render_flags = 0;
 static int g_snes_width, g_snes_height;
 static int g_sdl_audio_mixer_volume = SDL_MIX_MAXVOLUME;
 static struct RendererFuncs g_renderer_funcs;
-static uint32 g_gamepad_modifiers;
-static uint16 g_gamepad_last_cmd[kGamepadBtn_Count];
+// SDL instance IDs, not device indices, identify connected controllers.
+// Each physical controller owns its held buttons and press-time bindings.
+typedef struct Gamepad {
+  struct Gamepad *next;
+  SDL_GameController *controller;
+  SDL_JoystickID id;
+  uint32 held;
+  uint16 commands[kGamepadBtn_Count];
+  int x, y;
+} Gamepad;
+static Gamepad *g_gamepads, *g_analog_gamepad;
 // Same keycode domain as FindCmdForSdlKey, without modifier bits. Keep the
 // press-time binding until release, including when the modifiers change.
 static uint16 g_keyboard_cmds[1024];
@@ -492,6 +503,9 @@ int main(int argc, char** argv) {
       case SDL_CONTROLLERDEVICEADDED:
         OpenOneGamepad(event.cdevice.which);
         break;
+      case SDL_CONTROLLERDEVICEREMOVED:
+        CloseOneGamepad(event.cdevice.which);
+        break;
       case SDL_CONTROLLERAXISMOTION:
         HandleGamepadAxisInput(event.caxis.which, event.caxis.axis, event.caxis.value);
         break;
@@ -499,7 +513,7 @@ int main(int argc, char** argv) {
       case SDL_CONTROLLERBUTTONUP: {
         int b = RemapSdlButton(event.cbutton.button);
         if (b >= 0)
-          HandleGamepadInput(b, event.type == SDL_CONTROLLERBUTTONDOWN);
+          HandleGamepadInput(event.cbutton.which, b, event.type == SDL_CONTROLLERBUTTONDOWN);
         break;
       }
       case SDL_MOUSEWHEEL:
@@ -516,10 +530,12 @@ int main(int argc, char** argv) {
         break;
       case SDL_WINDOWEVENT:
         if (event.window.event == SDL_WINDOWEVENT_FOCUS_LOST) {
-          for (unsigned i = 0; i < countof(g_keyboard_cmds); ++i)
-            if (g_keyboard_cmds[i] > kKeys_Controls_Last)
-              HandleCommand(g_keyboard_cmds[i], false);
-          memset(g_keyboard_cmds, 0, sizeof(g_keyboard_cmds));
+          for (unsigned i = 0; i < countof(g_keyboard_cmds); ++i) {
+            unsigned cmd = g_keyboard_cmds[i];
+            g_keyboard_cmds[i] = 0;
+            if (cmd > kKeys_Controls_Last && !CommandHeld(cmd))
+              HandleCommand(cmd, false);
+          }
           RebuildDigitalInputs();
         }
         break;
@@ -648,6 +664,7 @@ int main(int argc, char** argv) {
     SDL_CloseAudioDevice(device);
   }
 
+  while (g_gamepads) CloseOneGamepad(g_gamepads->id);
   AstSoundLinkClose(&g_ast_programme);
   SDL_DestroyMutex(g_audio_mutex);
   free(g_audiobuffer);
@@ -719,10 +736,20 @@ static void RebuildDigitalInputs(void) {
   unsigned inputs = 0;
   for (unsigned i = 0; i < countof(g_keyboard_cmds); ++i)
     inputs |= ControlBit(g_keyboard_cmds[i]);
-  for (unsigned i = 0; i < kGamepadBtn_Count; ++i)
-    if (g_gamepad_modifiers & (1u << i))
-      inputs |= ControlBit(g_gamepad_last_cmd[i]);
+  for (Gamepad *pad = g_gamepads; pad; pad = pad->next)
+    for (unsigned i = 0; i < kGamepadBtn_Count; ++i)
+      if (pad->held & (1u << i))
+        inputs |= ControlBit(pad->commands[i]);
   g_input1_state = inputs;
+}
+
+static bool CommandHeld(unsigned cmd) {
+  for (unsigned i = 0; i < countof(g_keyboard_cmds); ++i)
+    if (g_keyboard_cmds[i] == cmd) return true;
+  for (Gamepad *pad = g_gamepads; pad; pad = pad->next)
+    for (unsigned i = 0; i < kGamepadBtn_Count; ++i)
+      if ((pad->held & (1u << i)) && pad->commands[i] == cmd) return true;
+  return false;
 }
 
 static void HandleCommand(uint32 j, bool pressed) {
@@ -828,15 +855,58 @@ static void HandleInput(int keyCode, int keyMod, bool pressed) {
     g_keyboard_cmds[i] = 0;
   }
   if (ControlBit(j)) RebuildDigitalInputs();
-  else if (j) HandleCommand(j, pressed);
+  else if (j && (pressed || !CommandHeld(j))) HandleCommand(j, pressed);
+}
+
+static Gamepad *FindGamepad(SDL_JoystickID id) {
+  for (Gamepad *pad = g_gamepads; pad; pad = pad->next)
+    if (pad->id == id) return pad;
+  return NULL;
 }
 
 static void OpenOneGamepad(int i) {
-  if (SDL_IsGameController(i)) {
-    SDL_GameController *controller = SDL_GameControllerOpen(i);
-    if (!controller)
-      fprintf(stderr, "Could not open gamepad %d: %s\n", i, SDL_GetError());
+  if (!SDL_IsGameController(i)) return;
+  SDL_GameController *controller = SDL_GameControllerOpen(i);
+  if (!controller) {
+    fprintf(stderr, "Could not open gamepad %d: %s\n", i, SDL_GetError());
+    return;
   }
+  SDL_JoystickID id = SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(controller));
+  // Initial enumeration and DEVICEADDED may report the same controller.
+  if (id < 0 || FindGamepad(id)) {
+    SDL_GameControllerClose(controller);
+    return;
+  }
+  Gamepad *pad = calloc(1, sizeof(*pad));
+  if (!pad) {
+    SDL_GameControllerClose(controller);
+    Die("Out of memory opening gamepad");
+  }
+  pad->controller = controller;
+  pad->id = id;
+  pad->next = g_gamepads;
+  g_gamepads = pad;
+}
+
+static void CloseOneGamepad(SDL_JoystickID id) {
+  Gamepad **link = &g_gamepads;
+  while (*link && (*link)->id != id) link = &(*link)->next;
+  Gamepad *pad = *link;
+  if (!pad) return;
+  *link = pad->next;
+  if (g_analog_gamepad == pad) {
+    g_analog_gamepad = NULL;
+    g_gamepad_buttons = 0;
+  }
+  RebuildDigitalInputs();
+  // Do not release a command still held by the keyboard or another pad.
+  for (unsigned i = 0; i < kGamepadBtn_Count; ++i) {
+    unsigned cmd = pad->commands[i];
+    if ((pad->held & (1u << i)) && cmd > kKeys_Controls_Last && !CommandHeld(cmd))
+      HandleCommand(cmd, false);
+  }
+  SDL_GameControllerClose(pad->controller);
+  free(pad);
 }
 
 static int RemapSdlButton(int button) {
@@ -860,16 +930,18 @@ static int RemapSdlButton(int button) {
   }
 }
 
-static void HandleGamepadInput(int button, bool pressed) {
-  if (!!(g_gamepad_modifiers & (1 << button)) == pressed)
-    return;
-  g_gamepad_modifiers ^= 1 << button;
+static void HandleGamepadInput(SDL_JoystickID id, int button, bool pressed) {
+  Gamepad *pad = FindGamepad(id);
+  if (!pad || !!(pad->held & (1u << button)) == pressed) return;
+  pad->held ^= 1u << button;
   if (pressed)
-    g_gamepad_last_cmd[button] = FindCmdForGamepadButton(button, g_gamepad_modifiers);
-  if (ControlBit(g_gamepad_last_cmd[button]))
+    pad->commands[button] = FindCmdForGamepadButton(button, pad->held);
+  unsigned cmd = pad->commands[button];
+  if (!pressed) pad->commands[button] = 0;
+  if (ControlBit(cmd))
     RebuildDigitalInputs();
-  else if (g_gamepad_last_cmd[button] != 0)
-    HandleCommand(g_gamepad_last_cmd[button], pressed);
+  else if (cmd && (pressed || !CommandHeld(cmd)))
+    HandleCommand(cmd, pressed);
 }
 
 static void HandleVolumeAdjustment(int volume_adjustment) {
@@ -906,18 +978,18 @@ static float ApproximateAtan2(float y, float x) {
 }
 
 static void HandleGamepadAxisInput(int gamepad_id, int axis, int value) {
-  static int last_gamepad_id, last_x, last_y;
+  Gamepad *pad = FindGamepad(gamepad_id);
+  if (!pad) return;
   if (axis == SDL_CONTROLLER_AXIS_LEFTX || axis == SDL_CONTROLLER_AXIS_LEFTY) {
-    // ignore other gamepads unless they have a big input
-    if (last_gamepad_id != gamepad_id) {
-      if (value > -16000 && value < 16000)
-        return;
-      last_gamepad_id = gamepad_id;
-      last_x = last_y = 0;
+    *(axis == SDL_CONTROLLER_AXIS_LEFTX ? &pad->x : &pad->y) = value;
+    // Preserve the shared single-player stick selection policy, but retain
+    // each device's actual axes and clear ownership on disconnection.
+    if (g_analog_gamepad != pad) {
+      if (g_analog_gamepad && value > -16000 && value < 16000) return;
+      g_analog_gamepad = pad;
     }
-    *(axis == SDL_CONTROLLER_AXIS_LEFTX ? &last_x : &last_y) = value;
     int buttons = 0;
-    if (last_x * last_x + last_y * last_y >= 10000 * 10000) {
+    if ((int64)pad->x * pad->x + (int64)pad->y * pad->y >= 10000 * 10000) {
       // in the non deadzone part, divide the circle into eight 45 degree
       // segments rotated by 22.5 degrees that control which direction to move.
       // todo: do this without floats?
@@ -931,13 +1003,13 @@ static void HandleGamepadAxisInput(int gamepad_id, int axis, int value) {
         1 << 6,           // 6 = left
         1 << 6 | 1 << 4,  // 7 = left, up
       };
-      uint8 angle = (uint8)(int)(ApproximateAtan2(last_y, last_x) * 64.0f + 0.5f);
+      uint8 angle = (uint8)(int)(ApproximateAtan2(pad->y, pad->x) * 64.0f + 0.5f);
       buttons = kSegmentToButtons[(uint8)(angle + 16 + 64) >> 5];
     }
     g_gamepad_buttons = buttons;
   } else if ((axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT || axis == SDL_CONTROLLER_AXIS_TRIGGERRIGHT)) {
     if (value < 12000 || value >= 16000)  // hysteresis
-      HandleGamepadInput(axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? kGamepadBtn_L2 : kGamepadBtn_R2, value >= 12000);
+      HandleGamepadInput(gamepad_id, axis == SDL_CONTROLLER_AXIS_TRIGGERLEFT ? kGamepadBtn_L2 : kGamepadBtn_R2, value >= 12000);
   }
 }
 

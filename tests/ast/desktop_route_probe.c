@@ -17,6 +17,7 @@ static unsigned frames, scheduled = ~0u, visible, changes, events;
 static uint64_t last_hash, sequence = 14695981039346656037ull;
 static uint16_t x, y, held;
 static bool controller, done, started, outside, returned;
+static SDL_Joystick *virtual_pad;
 static unsigned outdoor_frames, outdoor_moves, return_frames, indoor_moves;
 static unsigned waypoint, destination_frames, destination_moves, crossed_at;
 static unsigned last_module = ~0u, last_sub = ~0u;
@@ -49,8 +50,9 @@ static void Key(unsigned bit, bool down) {
   static const unsigned buttons[12] = {[4]=SDL_CONTROLLER_BUTTON_DPAD_UP,[5]=SDL_CONTROLLER_BUTTON_DPAD_DOWN,[6]=SDL_CONTROLLER_BUTTON_DPAD_LEFT,[7]=SDL_CONTROLLER_BUTTON_DPAD_RIGHT,[8]=SDL_CONTROLLER_BUTTON_B};
   SDL_Event e = {0};
   if (controller) {
-    e.type = down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
-    e.cbutton.which = 0; e.cbutton.button = buttons[bit]; e.cbutton.state = down;
+    assert(virtual_pad && !SDL_JoystickSetVirtualButton(virtual_pad, buttons[bit], down));
+    ++events;
+    return;
   } else {
     e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
     e.key.keysym.sym = keys[bit]; e.key.state = down;
@@ -66,6 +68,14 @@ int SDL_PollEvent(SDL_Event *e) {
   if (scheduled != frames && !done) {
     scheduled = frames;
     controller = getenv("CONTROLLER") != NULL;
+    if (controller && !virtual_pad) {
+      // A connected SDL device has an instance ID and a real host-owned handle.
+      // Let SDL produce the events instead of impersonating an unknown ID.
+      int i = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 15, 0);
+      assert(i >= 0 && SDL_IsGameController(i));
+      virtual_pad = SDL_JoystickOpen(i);
+      assert(virtual_pad);
+    }
     bool roundtrip = getenv("ROUNDTRIP") != NULL;
     bool crossing = getenv("CROSSING") != NULL;
     unsigned w = g_ram[0x1fff9], module = ZeldaGetMainModule();
@@ -120,6 +130,7 @@ int SDL_PollEvent(SDL_Event *e) {
       if (crossing) printf("CROSSING completed_at=%u destination_frames=%u destination_moves=%u crossing_callbacks=%u\n",
                            crossed_at,destination_frames,destination_moves,crossing_callbacks);
       fflush(stdout);
+      if (virtual_pad) SDL_JoystickClose(virtual_pad);
       SDL_Event quit = {.type=SDL_QUIT}; assert(SDL_PushEvent(&quit) == 1); done = true;
     } else {
       static const uint16_t target[] = {0x278,0x1d78,0x178,0x1cf8};

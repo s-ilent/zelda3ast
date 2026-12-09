@@ -46,13 +46,49 @@ static void PauseRoute(bool ast) {
   }
 }
 
+// Virtual controllers are real SDL devices, not arbitrary event IDs. SDL
+// generates axis/button and removal events when their state changes.
+static SDL_Joystick *pads[2];
+static SDL_JoystickID pad_ids[2], detached_id = -1;
+static unsigned detach_checks;
+
+static void AttachPad(unsigned n) {
+  int i = SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER, 6, 15, 0);
+  assert(i >= 0 && SDL_IsGameController(i));
+  pads[n] = SDL_JoystickOpen(i);
+  assert(pads[n]);
+  pad_ids[n] = SDL_JoystickInstanceID(pads[n]);
+  assert(pad_ids[n] >= 0);
+}
+
+static void DetachPad(unsigned n) {
+  assert(pads[n]);
+  for (int i = 0; i < SDL_NumJoysticks(); ++i) {
+    if (SDL_JoystickGetDeviceInstanceID(i) != pad_ids[n]) continue;
+    assert(!SDL_JoystickDetachVirtual(i));
+    detached_id = pad_ids[n];
+    SDL_JoystickClose(pads[n]);
+    pads[n] = NULL;
+    return;
+  }
+  assert(0 && "virtual controller missing");
+}
+
+static void PadButton(unsigned n, unsigned button, bool down) {
+  assert(pads[n] && !SDL_JoystickSetVirtualButton(pads[n], button, down));
+}
+
+static void PadAxis(unsigned n, unsigned axis, int value) {
+  assert(pads[n] && !SDL_JoystickSetVirtualAxis(pads[n], axis, value));
+}
+
 static void Key(unsigned bit, bool down) {
   static const SDL_Keycode keys[12] = {[4]=SDLK_UP,[5]=SDLK_DOWN,[6]=SDLK_LEFT,[7]=SDLK_RIGHT,[8]=SDLK_x};
   static const unsigned buttons[12] = {[4]=SDL_CONTROLLER_BUTTON_DPAD_UP,[5]=SDL_CONTROLLER_BUTTON_DPAD_DOWN,[6]=SDL_CONTROLLER_BUTTON_DPAD_LEFT,[7]=SDL_CONTROLLER_BUTTON_DPAD_RIGHT,[8]=SDL_CONTROLLER_BUTTON_B};
   SDL_Event e = {0};
   if (getenv("CONTROLLER")) {
-    e.type = down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
-    e.cbutton.which = 0; e.cbutton.button = buttons[bit]; e.cbutton.state = down;
+    PadButton(0, buttons[bit], down);
+    return;
   } else {
     e.type = down ? SDL_KEYDOWN : SDL_KEYUP;
     e.key.keysym.sym = keys[bit]; e.key.state = down;
@@ -70,20 +106,26 @@ static void InputKey(SDL_Keycode key, bool down, unsigned mod) {
   assert(SDL_PushEvent(&e) == 1);
 }
 static void InputPad(bool down) {
-  SDL_Event e = {0};
-  e.type = down ? SDL_CONTROLLERBUTTONDOWN : SDL_CONTROLLERBUTTONUP;
-  e.cbutton.button = SDL_CONTROLLER_BUTTON_DPAD_DOWN; e.cbutton.state = down;
-  assert(SDL_PushEvent(&e) == 1);
+  PadButton(0, SDL_CONTROLLER_BUTTON_DPAD_DOWN, down);
 }
 static void InputAxis(int value) {
-  SDL_Event e = {0};
-  e.type = SDL_CONTROLLERAXISMOTION;
-  e.caxis.axis = SDL_CONTROLLER_AXIS_LEFTX; e.caxis.value = value;
-  assert(SDL_PushEvent(&e) == 1);
+  PadAxis(0, SDL_CONTROLLER_AXIS_LEFTX, value);
 }
 static bool InputRoute(void) {
-  static const uint8_t expected[] = {1, 0, 4, 4, 0, 1, 4, 1, 0, 1, 0, 0};
+  static const uint8_t expected[] = {
+    1, 0, 4, 4, 0, 1, 4, 1, 0, 1, 0, 0,
+    1, 1, 1, 1, 1, 0, 1, 0, 4, 4, 0, 1, 0, 0,
+  };
   if (input_step) {
+    if (detached_id >= 0) {
+      // The host must close its controller reference after the removal event.
+      if (SDL_GameControllerFromInstanceID(detached_id)) {
+        fprintf(stderr, "INPUT detached controller %d still open\n", detached_id);
+        ++input_errors;
+      }
+      detached_id = -1;
+      ++detach_checks;
+    }
     unsigned actual = joypad1H_last2;
     unsigned want = expected[input_step - 1];
     if (actual != want) {
@@ -91,7 +133,8 @@ static bool InputRoute(void) {
       ++input_errors;
     }
     if (input_step == sizeof(expected)) {
-      printf("INPUT_ROUTE checks=%u errors=%u\n", input_step, input_errors);
+      printf("INPUT_ROUTE checks=%u errors=%u detached=%u\n", input_step, input_errors, detach_checks);
+      assert(detach_checks == 3);
       fflush(stdout);
       assert(!input_errors);
       return true;
@@ -117,6 +160,21 @@ static bool InputRoute(void) {
       assert(SDL_PushEvent(&e) == 1); break;
     }
     case 11: InputKey(SDLK_RIGHT, false, KMOD_NONE); break;
+    case 12: PadButton(0, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, true); break;
+    case 13: PadButton(1, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, true); break;
+    case 14: PadButton(0, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, false); break;
+    case 15: PadButton(0, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, true); break;
+    case 16: DetachPad(0); break;
+    case 17: PadButton(1, SDL_CONTROLLER_BUTTON_DPAD_RIGHT, false); break;
+    case 18: PadAxis(1, SDL_CONTROLLER_AXIS_LEFTX, 32767); break;
+    case 19: DetachPad(1); break;
+    case 20: AttachPad(0); InputKey(SDLK_DOWN, true, KMOD_NONE); break;
+    case 21: PadButton(0, SDL_CONTROLLER_BUTTON_DPAD_DOWN, true); break;
+    case 22: PadButton(0, SDL_CONTROLLER_BUTTON_DPAD_DOWN, false);
+      InputKey(SDLK_DOWN, false, KMOD_NONE); break;
+    case 23: PadAxis(0, SDL_CONTROLLER_AXIS_LEFTX, 32767); break;
+    case 24: DetachPad(0); break;
+    case 25: break;
   }
   return false;
 }
@@ -161,6 +219,10 @@ int SDL_PollEvent(SDL_Event *e) {
   if (!quit && getenv("AST_TEST_PAUSE")) PauseRoute(true);
   if (!quit && getenv("ALTTP_TEST_PAUSE")) PauseRoute(false);
   if (!quit && scheduled != frames) {
+    if (!frames) {
+      if (getenv("CONTROLLER") || getenv("AST_TEST_INPUT") || getenv("ALTTP_TEST_INPUT")) AttachPad(0);
+      if (getenv("AST_TEST_INPUT") || getenv("ALTTP_TEST_INPUT")) AttachPad(1);
+    }
     scheduled = frames;
     bool alttp_input = getenv("ALTTP_TEST_INPUT") != NULL;
     bool finish = alttp_input ? (frames >= 300 && InputRoute()) :
