@@ -1110,3 +1110,30 @@ Mandatory world verification adds the continuous weather routes, full north-edge
 ## AST109–110 integrated exploration and crab comparisons
 
 The full gate now requires 112 processes (68 parallel world tasks), preserving all 98 previous cases. Additional checks cover 65,536 OAM preparation/removal calls, 65,536 active crab dispatcher calls and 32,768 palette row operations, as well as the existing seven Week 1 initial edge identities advanced through separate 1,100- and 2,200-frame continuous controller routes. The new 6,475 and 7,700 incremental frame records require matching compared memory, ordered movement and route transitions. Earlier crossing and sword coverage remains mandatory. No additional comparison exclusions; no unrestricted traversal or physical timing claim.
+
+
+### Verify authenticated-export evidence without a Git clone
+
+When direct Git access is unavailable, use the same evidence checks against
+a source export and a separately acquired Git object manifest:
+
+```sh
+python3 tests/ast/verify_gate_report.py /path/to/private/results \
+    --repo /path/to/source-export \
+    --export-manifest /path/to/authenticated-source-manifest.json \
+    --candidate <exact-40-character-commit-id>
+```
+
+The manifest must be derived from the candidate's Git object metadata through
+an independent trusted source, not taken from the results being checked.
+The verifier recomputes all required source/test blob fingerprints and five
+engine directory tree IDs; requires exact manifest, candidate, ROM identities,
+case labels, comparison counts and successful process statuses; and hashes
+the actual retained compatibility traces (including pristine traces when
+present). It does not execute the ROMs or establish independent emulator
+agreement by itself. The full mandatory gate must still have been executed.
+
+ROM-free negative controls:
+```sh
+python3 -m unittest discover -s tests/ast -p test_export_report.py
+```
