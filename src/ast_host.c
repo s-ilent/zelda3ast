@@ -1,5 +1,6 @@
 #include "ast_host.h"
 #include "ast_boot.h"
+#include "ast_broadcast.h"
 #include "ast_rom.h"
 #include "ast_save.h"
 #include "assets.h"
@@ -7,13 +8,41 @@
 #include "variables.h"
 #include <stdio.h>
 #include <string.h>
+#include <errno.h>
 
 static AstSaveSession output_session;
+static AstBroadcastReplay broadcast_replay;
+static uint8 *broadcast_bytes;
+
+static bool ReadBroadcastReplay(const char *path, unsigned week) {
+  FILE *f = fopen(path, "rb");
+  if (!f) return false;
+  long size = -1;
+  if (!fseek(f, 0, SEEK_END)) size = ftell(f);
+  const long max_size = kAstBroadcastReplayHeader + kAstBroadcastReplayRecord * kAstBroadcastReplayMaxRecords;
+  uint8 *p = NULL;
+  if (size >= kAstBroadcastReplayHeader && size <= max_size && !fseek(f, 0, SEEK_SET))
+    p = malloc((size_t)size);
+  bool ok = p && fread(p, 1, (size_t)size, f) == (size_t)size && fgetc(f) == EOF && !ferror(f);
+  if (fclose(f)) ok = false;
+  AstBroadcastReplay candidate;
+  if (ok) ok = AstBroadcastReplay_Init(&candidate, p, (size_t)size) && candidate.episode == week;
+  if (!ok) { free(p); return false; }
+  broadcast_replay = candidate;
+  // Immutable process-lifetime source, just like the authenticated ROM buffers.
+  broadcast_bytes = p;
+  return true;
+}
+
+static AstHostProgramme programme;
+
+const AstHostProgramme *AstHostGetProgramme(void) { return programme.path ? &programme : NULL; }
 
 bool AstHostRequested(int argc, char **argv) {
   for (int i = 0; i < argc; i++)
     if (!strcmp(argv[i], "--campaign") || !strcmp(argv[i], "--boot-check") ||
-        !strcmp(argv[i], "--opening-preview")) return true;
+        !strcmp(argv[i], "--opening-preview") || !strcmp(argv[i], "--broadcast-audio") ||
+        !strcmp(argv[i], "--broadcast-kind") || !strcmp(argv[i], "--broadcast-offset-ms")) return true;
   return false;
 }
 
@@ -25,6 +54,9 @@ static int Usage(void) {
         "Experimental desktop opening: replace --boot-check with\n"
         "  --opening-preview and use --modem offline.\n"
         "Optional preview only: --save-out FILE (explicit SRAM output).\n"
+        "Optional read-only offline: --broadcast-packets FILE (synthetic/reconstruction replay).\n"
+        "Optional desktop programme: --broadcast-audio FILE --broadcast-kind japanese-recording|english-recreation\n"
+        "  --broadcast-offset-ms SIGNED_MS (media time at minute 6).\n"
         "Paths are relative to the invocation directory. Boot checks never write saves.\n", stderr);
   return 2;
 }
@@ -57,11 +89,11 @@ static bool Expect(AstBootResult actual, AstBootResult expected, const char *sta
   return false;
 }
 
-int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
+static int Prepare(int argc, char **argv, bool *opening_preview, bool desktop) {
   if (opening_preview) *opening_preview = false;
   const char *campaign = NULL, *rom = NULL, *supplement = NULL, *assets = NULL;
   const char *sram = NULL, *modem = NULL, *episode = NULL, *identity = NULL, *avatar = NULL;
-  const char *save_out = NULL;
+  const char *save_out = NULL, *broadcast = NULL, *audio = NULL, *kind = NULL, *offset = NULL;
   bool check = false, preview = false, fresh = false;
   for (int i = 0; i < argc; i++) {
     const char *key = argv[i];
@@ -75,6 +107,10 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
     else if (!strcmp(key, "--assets")) slot = &assets;
     else if (!strcmp(key, "--sram")) slot = &sram;
     else if (!strcmp(key, "--save-out")) slot = &save_out;
+    else if (!strcmp(key, "--broadcast-packets")) slot = &broadcast;
+    else if (!strcmp(key, "--broadcast-audio")) slot = &audio;
+    else if (!strcmp(key, "--broadcast-kind")) slot = &kind;
+    else if (!strcmp(key, "--broadcast-offset-ms")) slot = &offset;
     else if (!strcmp(key, "--modem")) slot = &modem;
     else if (!strcmp(key, "--episode")) slot = &episode;
     else if (!strcmp(key, "--identity")) slot = &identity;
@@ -85,11 +121,23 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
   unsigned w, id, av;
   bool offline = modem && !strcmp(modem, "offline");
   if (!campaign || strcmp(campaign, "ast") || check == preview || !rom || !supplement || !assets ||
-      (preview && (!opening_preview || !offline)) || (save_out && !preview) || fresh == (sram != NULL) ||
+      (preview && (!opening_preview || !offline)) || (save_out && !preview) || (broadcast && (!offline || save_out)) || fresh == (sram != NULL) ||
       !modem || (!offline && strcmp(modem, "idle") && strcmp(modem, "unavailable")) ||
       !ParseDigit(episode, 1, 4, &w) || !ParseDigit(identity, 1, 7, &id) || !ParseDigit(avatar, 0, 1, &av))
     return Usage();
+  if (audio || kind || offset) {
+    if (!desktop || !preview || !audio || !kind || !offset ||
+        (strcmp(kind, "japanese-recording") && strcmp(kind, "english-recreation"))) return Usage();
+    char *end;
+    errno = 0;
+    long ms = strtol(offset, &end, 10);
+    if (errno || end == offset || *end || ms < -3600000 || ms > 3600000 ||
+        ((*offset < '0' || *offset > '9') && *offset != '-' && *offset != '+')) return Usage();
+    programme = (AstHostProgramme){audio, kind, (int32)ms};
+  }
   if (g_zenv.ram) return InputError("runtime already initialized");
+  if (broadcast && !ReadBroadcastReplay(broadcast, w))
+    return InputError("invalid or wrong-episode broadcast replay");
   uint8 save[kAstSaveSize];
   if (sram) {
     AstSaveResult result = AstSaveRead(sram, save);
@@ -127,9 +175,21 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
 #define STEP(expr, expected) if (!Expect((expr), (expected), #expr)) return 1
   STEP(ZeldaAstBeginOriginalBoot(o, 0x100000, s, 0x200000, w), kAstBootNeedsBsxDetection);
   STEP(ZeldaAstBootSetPersistentInput(sram ? save : NULL, sram ? sizeof(save) : 0, id, av), kAstBootNeedsBsxDetection);
+  if (broadcast) {
+    STEP(ZeldaAstBootAttachBroadcastReplay(&broadcast_replay), kAstBootNeedsBsxDetection);
+    printf("AST broadcast source: %s replay, %zu packet arrivals.\n",
+           broadcast_replay.kind == kAstBroadcastSynthetic ? "synthetic" : "reconstruction", broadcast_replay.count);
+  }
   STEP(ZeldaAstContinueOriginalBoot(offline ? kAstBootModemOffline :
        !strcmp(modem, "idle") ? kAstBootModemIdle : kAstBootModemUnavailable), kAstBootNeedsFirstNmi);
 #undef STEP
+  // The desktop owns the clock, renderer and audio queue. Start those before
+  // the first logical boot frame, not after the indoor bank has discarded the
+  // original startup sound command. Diagnostics still run synchronously.
+  if (preview && desktop) {
+    *opening_preview = true;
+    return 0;
+  }
   // The host does not know the sequence of intro routines. The boot machine
   // owns it; stop on the explicit pending platform operation, or any error.
   for (unsigned budget = 64; ZeldaAstBootGetPhase() != kAstBootNeedsWorldAudio; ) {
@@ -160,6 +220,14 @@ int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
   return 0;
 }
 
+int AstHostPrepare(int argc, char **argv, bool *opening_preview) {
+  return Prepare(argc, argv, opening_preview, false);
+}
+
+int AstHostPrepareDesktop(int argc, char **argv, bool *opening_preview) {
+  return Prepare(argc, argv, opening_preview, true);
+}
+
 int AstHostRun(int argc, char **argv) {
   return AstHostPrepare(argc, argv, NULL);
 }
@@ -173,6 +241,40 @@ bool AstHostAdvanceOpeningFrame(uint16 input) {
   if ((input & 0xc0) == 0xc0) input ^= 0xc0;
   return ZeldaAstBootAdvance(kAstBootNeedsLandingNmi, input) == kAstBootNeedsOpeningMain &&
          ZeldaAstBootAdvance(kAstBootNeedsOpeningMain, 0) == kAstBootNeedsLandingNmi;
+}
+
+// Advance the reset phases at the same frame boundary as ordinary gameplay.
+// Do not expose a partial main-loop operation or consume startup joypad input
+// where the existing independent boot path uses zero.
+bool AstHostDesktopNeedsWorldAudio(void) {
+  return ZeldaAstBootGetPhase() == kAstBootNeedsWorldNmi;
+}
+
+bool AstHostAdvanceDesktopFrame(uint16 input) {
+  AstBootResult before = ZeldaAstBootGetPhase();
+  if (before == kAstBootNeedsLandingNmi)
+    return AstHostAdvanceOpeningFrame(input);
+  if (g_zenv.ast_reference_seeded || nmi_boolean) return false;
+  switch (before) {
+    case kAstBootNeedsFirstNmi: case kAstBootNeedsSecondNmi:
+    case kAstBootNeedsThirdNmi: case kAstBootNeedsFourthNmi:
+    case kAstBootNeedsGraphicsNmi: case kAstBootNeedsSaveNmi:
+    case kAstBootNeedsWorldNmi: break;
+    default: return false;
+  }
+  AstBootResult middle = ZeldaAstBootAdvance(before, 0);
+  if (middle == kAstBootInvalidPhase || !nmi_boolean) return false;
+  AstBootResult after = ZeldaAstBootAdvance(middle, 0);
+  if (after == kAstBootInvalidPhase || after == middle) return false;
+  if (after == kAstBootNeedsWorldAudio) {
+    if (g_zenv.ast_intro_save_pending || g_zenv.ast_intro_presentation_pending ||
+        main_module_index != 3 || submodule_index != 15 || subsubmodule_index ||
+        AstSaveValidate(g_zenv.sram, g_zenv.sram_size) != kAstSaveOk)
+      return false;
+    return ZeldaAstBootAdvance(after, 0) == kAstBootNeedsLandingNmi && !nmi_boolean &&
+        AstSaveValidate(g_zenv.sram, g_zenv.sram_size) == kAstSaveOk;
+  }
+  return !nmi_boolean;
 }
 
 // Nominal NTSC dot rate (21.477272 MHz / 4) and 341 dots per line.
@@ -192,6 +294,9 @@ uint8 AstHostHorizontalCounter(uint64 ticks, uint64 frequency) {
 
 bool AstHostFlushSave(bool final) {
   if (!output_session.path) return true;
+  // Before native startup commits the current episode, do not write a fresh
+  // or carried input. A normal early quit leaves the selected file untouched.
+  if (ZeldaAstBootGetPhase() != kAstBootNeedsLandingNmi) return true;
   // The native game owns commits. An intermediate checksum mismatch is not
   // a save point, and the host must never repair or commit the working WRAM.
   if (AstSaveValidate(g_zenv.sram, g_zenv.sram_size) != kAstSaveOk) {

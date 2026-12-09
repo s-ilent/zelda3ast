@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Exercise the actual native host's opt-in replay input; headless, not SDL timing."""
+import hashlib
+import importlib.util
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+here = Path(__file__).resolve().parent
+root = here.parents[1]
+corpus = Path(sys.argv[1]).resolve()
+hashes = json.loads((here / 'input-hashes.json').read_text())
+if not __debug__:
+    raise RuntimeError('verification requires assertions')
+spec = importlib.util.spec_from_file_location('pack_replay', root/'tools/ast/pack_broadcast_replay.py')
+packer = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(packer)
+
+
+def packet(week, marker, minute=6):
+    p = bytearray(18)
+    p[5] = p[6] = 1
+    p[11] = minute
+    p[12] = week
+    p[14] = p[15] = 0x55
+    p[17] = marker
+    return p.hex()
+
+
+with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus/'AST-PC-Corpus.zip') as z:
+    t = Path(tmp)
+    src = t/'zelda3'
+    src.mkdir()
+    for directory in ('src', 'snes', 'third_party', 'assets', 'other'):
+        shutil.copytree(root/directory, src/directory)
+    us = z.read(next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc')))
+    assert hashlib.sha256(us).hexdigest() == hashes['us']
+    (src/'zelda3.sfc').write_bytes(us)
+    subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, check=True, stdout=subprocess.DEVNULL)
+    inc = t/'include'
+    inc.mkdir()
+    (inc/'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
+    flags = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I'+str(inc), '-DAST57_SCRATCH_AUDIT']
+    units = [str(p.relative_to(src)) for p in sorted((src/'src').glob('*.c')) if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')]
+    units += [str(p.relative_to(src)) for p in sorted((src/'snes').glob('*.c'))]
+    units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
+    def compile_unit(pair):
+        i, unit = pair
+        obj = t/f'unit{i}.o'
+        subprocess.run(flags+['-c', unit, '-o', str(obj)], cwd=src, check=True)
+        return str(obj)
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        objects = list(pool.map(compile_unit, enumerate(units)))
+    exe = t/'host_probe'
+    subprocess.run(flags+[str(here/'broadcast_host_probe.c'), *objects, '-Wl,--gc-sections', '-lm', '-o', str(exe)], cwd=src, check=True)
+    for week in range(1, 5):
+        original = z.read(next(n for n in z.namelist() if f'Dai-{week}-wa' in n and n.endswith('.bs')))
+        supplement = z.read(next(n for n in z.namelist() if f'(Week {week})' in n and n.endswith('.sfc')))
+        assert hashlib.sha256(original).hexdigest() == hashes[f'original_w{week}']
+        assert hashlib.sha256(supplement).hexdigest() == hashes[f'supplement_w{week}']
+        orig, supp = t/'original.bs', t/'supplement.sfc'
+        orig.write_bytes(original); supp.write_bytes(supplement)
+        manifest = dict(version=1, kind='synthetic', episode=week, channel=0x2345,
+                        provenance='synthetic test fixture, not recovered timing', arrivals=[
+            dict(poll=p, transmission=tx, status=status, packet=packet(week, marker, 7 if p == 60 else 6))
+            for p,tx,status,marker in ((0,0x2345,0x80,0x19),(40,0x2345,4,0x33),
+                                        (41,0x2344,0x80,0x33),(42,0x2345,0x80,0x21),
+                                        (60,0x2345,0x80,0x21))])
+        # Source provenance and record validation are part of the public packer.
+        invalid = [dict(manifest, kind='original'), dict(manifest, provenance=' '),
+                   dict(manifest, episode=0), dict(manifest, channel=65536),
+                   dict(manifest, arrivals=list(reversed(manifest['arrivals']))),
+                   dict(manifest, arrivals=[dict(manifest['arrivals'][0], packet='00')]),
+                   dict(manifest, arrivals=[dict(manifest['arrivals'][0], packet=packet(week, 0, 60))])]
+        for bad_manifest in invalid:
+            try:
+                packer.pack(bad_manifest)
+            except ValueError:
+                pass
+            else:
+                raise AssertionError('invalid packet manifest accepted')
+        replay = t/'fixture.pkt' 
+        replay.write_bytes(packer.pack(manifest))
+        for avatar in range(2):
+            common = [str(exe), '--campaign','ast','--opening-preview','--episode',str(week), '--rom',str(orig),
+                      '--supplement',str(supp), '--assets',str(src/'zelda3_assets.dat'), '--identity','1',
+                      '--avatar',str(avatar), '--modem','offline','--fresh']
+            for extra in ([], ['--broadcast-packets',str(replay)]):
+                subprocess.run(common+extra, check=True, timeout=30)
+            bad = t/'bad.pkt'; bad.write_bytes(replay.read_bytes()[:-1])
+            wrong = t/'wrong.pkt'; wrong.write_bytes(packer.pack(dict(manifest, episode=week%4+1)))
+            for path in (bad,wrong):
+                result = subprocess.run(common+['--broadcast-packets',str(path)], capture_output=True, text=True, timeout=30)
+                assert result.returncode == 1 and 'invalid or wrong-episode broadcast replay' in result.stderr
+            output = t/'must-not-exist.srm'
+            result = subprocess.run(common+['--broadcast-packets',str(replay),'--save-out',str(output)], capture_output=True, timeout=30)
+            assert result.returncode == 2 and not output.exists()
+            idle = common.copy(); idle[idle.index('offline')] = 'idle'
+            result = subprocess.run(idle+['--broadcast-packets',str(replay)], capture_output=True, timeout=30)
+            assert result.returncode == 2
+    print('host: 16 successful boots, 1024 real native main/NMI calls, 32 invalid input rejections')

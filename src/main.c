@@ -26,6 +26,7 @@
 #include "load_gfx.h"
 #include "util.h"
 #include "audio.h"
+#include "ast_soundlink.h"
 #include "ast_host.h"
 #include "sprite.h"
 
@@ -188,12 +189,15 @@ static SDL_mutex *g_audio_mutex;
 static uint8 *g_audiobuffer, *g_audiobuffer_cur, *g_audiobuffer_end;
 static int g_frames_per_block;
 static uint8 g_audio_channels;
+static AstSoundLink g_ast_programme;
 
 static void SDLCALL AudioCallback(void *userdata, Uint8 *stream, int len) {
   if (SDL_LockMutex(g_audio_mutex)) Die("Mutex lock failed!");
   while (len != 0) {
     if (g_audiobuffer_end - g_audiobuffer_cur == 0) {
       ZeldaRenderAudio((int16*)g_audiobuffer, g_frames_per_block, g_audio_channels);
+      if (g_ast_programme.file)
+        AstSoundLinkMix(&g_ast_programme, (int16*)g_audiobuffer, g_frames_per_block, g_audio_channels);
       g_audiobuffer_cur = g_audiobuffer;
       g_audiobuffer_end = g_audiobuffer + g_frames_per_block * g_audio_channels * sizeof(int16);
     }
@@ -297,7 +301,7 @@ int main(int argc, char** argv) {
     // Use the shared audio lock for startup and the desktop frame loop.
     g_audio_mutex = SDL_CreateMutex();
     if (!g_audio_mutex) Die("No mutex");
-    int status = AstHostPrepare(argc, argv, &g_ast_preview);
+    int status = AstHostPrepareDesktop(argc, argv, &g_ast_preview);
     if (status || !g_ast_preview) {
       SDL_DestroyMutex(g_audio_mutex);
       return status;
@@ -312,6 +316,11 @@ int main(int argc, char** argv) {
     SwitchDirectory();
   }
   ParseConfigFile(config_file);
+  const AstHostProgramme *programme = g_ast_preview ? AstHostGetProgramme() : NULL;
+  if (programme && !g_config.enable_audio) {
+    fprintf(stderr, "AST broadcast audio requires EnableAudio=1.\n");
+    return 1;
+  }
   if (g_ast_preview) {
     // Preserve original game inputs and ordinary SNES geometry. Only host
     // display/input settings apply; no ALTTP assets, MSU, language or saves.
@@ -417,6 +426,16 @@ int main(int argc, char** argv) {
     g_audio_channels = have.channels;
     g_frames_per_block = (534 * have.freq) / 32000;
     g_audiobuffer = malloc(g_frames_per_block * have.channels * sizeof(int16));
+    if (programme) {
+      if (!AstSoundLinkOpen(&g_ast_programme, programme->path, programme->offset_ms, have.freq)) {
+        fprintf(stderr, "AST broadcast audio: invalid or unreadable PCM/WAV programme.\n");
+        SDL_CloseAudioDevice(device);
+        return 1;
+      }
+      AstSoundLinkSync(&g_ast_programme, g_ram[0x1ffff], WORD(g_ram[0x1fffa]));
+      printf("AST broadcast audio: %s, %u Hz, %u channel(s), minute-six offset %d ms.\n",
+             programme->kind, g_ast_programme.rate, g_ast_programme.channels, programme->offset_ms);
+    }
   }
 
   if (!g_ast_preview) {
@@ -440,6 +459,8 @@ int main(int argc, char** argv) {
   uint32 curTick = 0;
   uint32 frameCtr = 0;
   bool audiopaused = true;
+  bool ast_audio_waiting = false;
+  uint32 ast_audio_wait_started = 0;
 
   if (g_ast_preview) {
     g_ast_counter_frequency = SDL_GetPerformanceFrequency();
@@ -499,6 +520,7 @@ int main(int argc, char** argv) {
     }
 
     if (g_paused) {
+      ast_audio_waiting = false;
       SDL_Delay(16);
       continue;
     }
@@ -511,11 +533,39 @@ int main(int argc, char** argv) {
 
     if (g_ast_preview && !running) break;
     SDL_LockMutex(g_audio_mutex);
+    if (g_ast_programme.failed) {
+      SDL_UnlockMutex(g_audio_mutex);
+      fprintf(stderr, "AST broadcast audio: media read failed.\n");
+      exit_status = 1;
+      break;
+    }
+    // A synchronous SPC bank upload resets the command queue. Let the real
+    // audio callback render all startup commands first, even if it is late.
+    if (g_ast_preview && device && AstHostDesktopNeedsWorldAudio() && ZeldaApuHasPendingFrames()) {
+      SDL_UnlockMutex(g_audio_mutex);
+      uint32 now = SDL_GetTicks();
+      if (!ast_audio_waiting) {
+        ast_audio_waiting = true;
+        ast_audio_wait_started = now;
+      }
+      if (now - ast_audio_wait_started >= 5000) {
+        fprintf(stderr, "AST opening preview: startup audio device did not drain.\n");
+        exit_status = 1;
+        break;
+      }
+      lastTick = now;
+      SDL_Delay(1);
+      continue;
+    }
+    ast_audio_waiting = false;
     bool is_replay = false;
     bool frame_ok = true;
     if (g_ast_preview) {
-      frame_ok = AstHostAdvanceOpeningFrame(inputs);
-      if (frame_ok && device) ZeldaPushApuState();
+      frame_ok = AstHostAdvanceDesktopFrame(inputs);
+      if (frame_ok && device) {
+        ZeldaPushApuState();
+        AstSoundLinkSync(&g_ast_programme, g_ram[0x1ffff], WORD(g_ram[0x1fffa]));
+      }
     } else {
       is_replay = ZeldaRunFrame(inputs);
     }
@@ -575,6 +625,7 @@ int main(int argc, char** argv) {
     SDL_CloseAudioDevice(device);
   }
 
+  AstSoundLinkClose(&g_ast_programme);
   SDL_DestroyMutex(g_audio_mutex);
   free(g_audiobuffer);
 

@@ -959,6 +959,7 @@ typedef struct OverworldExitRecord {
 } OverworldExitRecord;
 static OverworldExitRecord ast_exit_records[47];
 static uint16 ast_exit_rooms[47];
+static uint16 ast_cached_no_y_offset[11], ast_cached_conditional_room;
 static uint8 ast_ow_size[64], ast_ow_scroll_bound[64], ast_ow_aux[64], ast_ow_misc;
 // The common original exit loader indexes its raw graphics operands before
 // the special-area caller replaces the camera/graphics values. These are the
@@ -1185,6 +1186,18 @@ static bool AstOwExtractToolMutations(const uint8 *rom) {
 bool ZeldaConfigureAstOverworldExits(const uint8 *rom, size_t size) {
   ast_ow_ready = false;
   if (!rom || size != 0x100000 || memcmp(AstOwPtr(rom, 0x82d7f3), "\xa2\x5e\xca\xca\xdd\x84\xd3", 7)) return false;
+  // Original $82:D937..D972 compares the cached return room against
+  // immediate room operands. All eleven branches skip the Y subtraction;
+  // one further room checks the previous indoor X page.
+  for (unsigned i=0;i<countof(ast_cached_no_y_offset);i++) {
+    unsigned addr=0x82d937+5*i;
+    const uint8 *op=AstOwPtr(rom,addr);
+    if (op[0]!=0xc9 || op[3]!=0xf0 || addr+5+(int8)op[4]!=0x82d982) return false;
+    ast_cached_no_y_offset[i]=AstOwWord(rom,addr+1);
+  }
+  const uint8 *cached_cond=AstOwPtr(rom,0x82d96e);
+  if (cached_cond[0]!=0xc9 || memcmp(cached_cond+3,"\xd0\x07\xa5\x00\x29\x00\x01\xd0\x08",9)) return false;
+  ast_cached_conditional_room=AstOwWord(rom,0x82d96f);
   // Original tool interaction uses immediate CMP operands, not ALTTP map16 IDs.
   for (unsigned i = 0; i < 11; i++) {
     unsigned a = 0x9bb8c8 + i * 5;
@@ -2521,10 +2534,17 @@ void LoadOverworldFromDungeon() {  // 82e4a3
 
   if (ZeldaAstOriginalCampaign()) {
     if (!ast_ow_ready) Die("AST exit tables not configured");
-    int k = 30;
-    while (k >= 0 && ast_exit_rooms[k] != dungeon_room_index) k--;
-    if (k < 0) Die("AST cached or special overworld exit not ported");
-    ApplyOverworldExitRecord(&ast_exit_records[k]);
+    // Original $82:D7D8 branches to the cached entrance for rooms
+    // $62..$8F. Other ordinary exits retain the table search.
+    if (dungeon_room_index >= 0x62 && dungeon_room_index < 0x90) {
+      if (overworld_screen_index_exit >= 64) Die("AST special cached overworld exit not ported");
+      LoadCachedEntranceProperties();
+    } else {
+      int k = 30;
+      while (k >= 0 && ast_exit_rooms[k] != dungeon_room_index) k--;
+      if (k < 0) Die("AST special overworld exit not ported");
+      ApplyOverworldExitRecord(&ast_exit_records[k]);
+    }
   } else if (dungeon_room_index != 0x104 && dungeon_room_index < 0x180 && dungeon_room_index >= 0x100) {
     LoadCachedEntranceProperties();
   } else {
@@ -2563,13 +2583,21 @@ void LoadCachedEntranceProperties() {  // 82e5d4
   WORD(TM_copy) = WORD(TM_copy_exit);
   BG2VOFS_copy2 = BG2VOFS_copy = BG1VOFS_copy2 = BG1VOFS_copy = BG2VOFS_copy2_exit;
   BG2HOFS_copy2 = BG2HOFS_copy = BG1HOFS_copy2 = BG1HOFS_copy = BG2HOFS_copy2_exit;
+  uint16 indoor_x = link_x_coord;
   link_x_coord = link_x_coord_exit;
   link_y_coord = link_y_coord_exit;
-  if (dungeon_room_index < 0x124)
+  if (ZeldaAstOriginalCampaign()) {
+    WORD(g_ram[0])=indoor_x;
+    bool offset = !(dungeon_room_index == ast_cached_conditional_room && (indoor_x & 0x100));
+    for (unsigned i=0;i<countof(ast_cached_no_y_offset);i++)
+      if (dungeon_room_index == ast_cached_no_y_offset[i]) offset = false;
+    if (offset) link_y_coord -= 0x10;
+  } else if (dungeon_room_index < 0x124) {
     link_y_coord -= 0x10;
+  }
   WORD(link_direction_facing) = 2;
   if (ow_entrance_value == 0xffff) {
-    link_y_coord += 0x20;
+    link_y_coord += ZeldaAstOriginalCampaign() ? 0x18 : 0x20;
     WORD(link_direction_facing) = 0;
   }
   overworld_screen_index = overworld_screen_index_exit;

@@ -54,6 +54,10 @@ void ZeldaInitialize();
 void ZeldaInitializeAst();
 // Temporary ROM-backed extraction, shared with the development runner.
 bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week);
+struct AstBroadcastReplay;
+// Non-owning session attachment, only after original campaign configuration.
+// NULL detaches; reset and campaign reconfiguration also detach.
+bool ZeldaAstAttachBroadcastReplay(struct AstBroadcastReplay *replay);
 void ZeldaAstClockTick(void);
 // Boot-only entry to the shared main loop, before production dispatch is enabled.
 void ZeldaAstBootRunFirstMain(void);
