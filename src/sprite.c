@@ -1304,7 +1304,7 @@ void Sprite_ExecuteSingle(int k) {  // 8684e2
   uint8 st = sprite_state[k];
   if (ZeldaAstOriginalCampaign() && player_is_indoors && ZeldaGetMainModule() == 7) {
     switch (st) {
-    case 0: case 8: case 9: break;
+    case 0: case 7: case 8: case 9: case 11: break;
     case 6:
       if (sprite_type[k] == 0x4e || sprite_type[k] == 0x4f || (sprite_type[k] == 0xec && sprite_C[k] == 2)) break;
       Die("Unsupported original AST sprite death handler");
@@ -1901,8 +1901,9 @@ void SpriteStunned_Main_Func1(int k) {  // 86e2ba
     uint8 t = ((k << 4) ^ frame_counter) | submodule_index;
     if (t & kSpriteStunned_Main_Func1_Masks[sprite_delay_main[k] >> 4])
       return;
-    uint16 x = kSparkleGarnish_XY[GetRandomNumber() & 3];
-    uint16 y = kSparkleGarnish_XY[GetRandomNumber() & 3];
+    bool carry = false;
+    uint16 x = kSparkleGarnish_XY[(ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 3];
+    uint16 y = kSparkleGarnish_XY[(ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 3];
     Sprite_GarnishSpawn_Sparkle(k, x, y);
   } else {
     if ((frame_counter & 1) | submodule_index | flag_unk1)

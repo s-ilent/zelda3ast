@@ -24,6 +24,7 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 #include "src/nmi.h"
 #include "src/messaging.h"
 #include "src/overworld.h"
+#include "src/player.h"
 #include "src/audio.h"
 #include "src/spc_player.h"
 #include "snes/apu.h"
@@ -51,10 +52,12 @@ int main(int argc, char **argv) {
   assert(argc==5 || (argc==6 && !strcmp(argv[5],"roundtrip")));
   bool roundtrip=argc==6;
 #else
-  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening") || !strcmp(argv[5],"crossing") || !strcmp(argv[5],"ledge-crossing") || !strcmp(argv[5],"exploration") || !strcmp(argv[5],"extended-exploration") || !strcmp(argv[5],"waterfall-crossing") || !strcmp(argv[5],"shore-entry") || !strcmp(argv[5],"cave-roundtrip") || !strcmp(argv[5],"water-drop") || !strcmp(argv[5],"river-crossing") || !strcmp(argv[5],"land-entry") || !strcmp(argv[5],"potion-roundtrip") || !strcmp(argv[5],"eastern-grounds"))));
+  assert(argc==5 || (argc==6 && (!strcmp(argv[5],"extended") || !strcmp(argv[5],"direct-opening") || !strcmp(argv[5],"crossing") || !strcmp(argv[5],"ledge-crossing") || !strcmp(argv[5],"exploration") || !strcmp(argv[5],"extended-exploration") || !strcmp(argv[5],"waterfall-crossing") || !strcmp(argv[5],"shore-entry") || !strcmp(argv[5],"cave-roundtrip") || !strcmp(argv[5],"water-drop") || !strcmp(argv[5],"river-crossing") || !strcmp(argv[5],"land-entry") || !strcmp(argv[5],"potion-roundtrip") || !strcmp(argv[5],"eastern-grounds") || !strcmp(argv[5],"broadcast-ether") || !strcmp(argv[5],"broadcast-bombos"))));
   bool potion_roundtrip=argc==6 && !strcmp(argv[5],"potion-roundtrip");
   bool land_entry=argc==6 && (!strcmp(argv[5],"land-entry") || potion_roundtrip);
-  bool eastern_grounds=argc==6 && !strcmp(argv[5],"eastern-grounds");
+  bool broadcast_ether=argc==6 && !strcmp(argv[5],"broadcast-ether");
+  bool broadcast_spell=broadcast_ether || (argc==6 && !strcmp(argv[5],"broadcast-bombos"));
+  bool eastern_grounds=broadcast_spell || (argc==6 && !strcmp(argv[5],"eastern-grounds"));
   bool river_crossing=argc==6 && !strcmp(argv[5],"river-crossing");
   bool water_drop=argc==6 && (!strcmp(argv[5],"water-drop") || river_crossing);
   bool cave_roundtrip=argc==6 && (!strcmp(argv[5],"cave-roundtrip") || water_drop);
@@ -80,6 +83,9 @@ int main(int argc, char **argv) {
   puts("week,identity,fixture,frame,steps,wram_raw,wram_outside_scratch,player_oam_scratch,sram,vram,cgram,oam,ref_pc,module,submodule,route,input,previous_x,previous_y,native_x,native_y,reference_x,reference_y,player_state,sleep_state,sleep_timer,pose,text_state,message_module,message_index,immobilized,item_pose,free_frames");
   for(unsigned id=1;id<=7;id++) for(unsigned f=0;f<8;f++) {
     if (f != 2) continue;
+#ifndef AST95_REENTRY
+    if (broadcast_spell && id != 1) continue;
+#endif
     snes_reset(sn,true); ppu_reset(g_zenv.ppu); memset(g_ram,0,0x20000); memset(g_zenv.sram,0,0x4000);
     // Initialize the original APU independently before constructing the CPU fixture.
     unsigned boot_sp=0x1ff;
@@ -452,11 +458,18 @@ int main(int argc, char **argv) {
       if (week==1 && eastern_grounds) {
         // Recorded controller route from the verified normal starting-room exit.
         static const uint16 spans[][2]={{27,128},{104,16},{125,64},{236,16},{333,128},{504,32},{519,160},{606,128},{627,32},{643,160},{656,128},{854,32},{918,128},{1187,16}};
-        unsigned waypoint=0;
-        for(unsigned n=0;n<1187;n++) {
+        unsigned waypoint=0, spell_start=0, spell_end=0, spell_walk=0;
+        // Explicit pre-event clock fixture at the beginning of the controller route.
+        // The actual minute-28 activation follows the ordinary NMI countdown.
+        if (broadcast_spell) {
+          g_ram[0x1ffff]=ref_ram[0x1ffff]=27;
+          WORD(g_ram[0x1fffa])=WORD(ref_ram[0x1fffa])=broadcast_ether?1033:1034;
+          WORD(g_ram[0x4d5])=WORD(ref_ram[0x4d5])=0x27;
+        }
+        for(unsigned n=0;n<(broadcast_spell?1500:1187);n++) {
       c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
-      while (n>=spans[waypoint][0]) waypoint++;
-      uint16 input=spans[waypoint][1];
+      while ((!broadcast_spell || n<1032) && n>=spans[waypoint][0]) waypoint++;
+      uint16 input=(!broadcast_spell || n<1032)?spans[waypoint][1]:n>=1060&&n<1070?0x101:n>=1410&&n<1425?0x20:0;
       uint16 reversed=0;for(int bit=0;bit<12;bit++)if(input&(1<<bit))reversed|=1<<(15-bit);
       uint16 prevx=link_x_coord,prevy=link_y_coord;
       sn->portAutoRead[0]=reversed; unsigned fs=0;
@@ -472,6 +485,17 @@ int main(int argc, char **argv) {
           if(!CheckOpening(sn,minsp,week,id,"transition",fs))return 1;
           fprintf(stderr,"EASTERN_PATH,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,n,input,prevx,prevy,link_x_coord,link_y_coord,overworld_screen_index,ZeldaGetMainModule(),submodule_index,link_player_handler_state,which_entrance);
           assert(ZeldaGetMainModule()==9 && overworld_screen_index==0x1e);
+          if (broadcast_spell) {
+            unsigned spell_state=broadcast_ether?kPlayerState_Ether:kPlayerState_Bombos;
+            if (!spell_start && link_player_handler_state==spell_state) spell_start=n;
+            if (spell_start && !spell_end && link_player_handler_state==kPlayerState_Ground) spell_end=n;
+            if (spell_end && !spell_walk && (link_x_coord!=prevx || link_y_coord!=prevy)) spell_walk=n;
+          }
+        }
+        if (broadcast_spell) {
+          assert(spell_start==(broadcast_ether?1033:1034) && spell_end==(broadcast_ether?1190:1393));
+          assert(spell_walk>spell_end && !flag_custom_spell_anim_active && !load_chr_halfslot_even_odd);
+          fprintf(stderr,"OUTDOOR_BROADCAST_FINAL,%s,%u,%u,%u,%u\n",argv[5],1500,spell_start,spell_end,spell_walk);
         }
       } else if (week==1) {
         // New explicit edge fixture, not a controller-reached boundary.

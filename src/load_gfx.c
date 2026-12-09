@@ -2323,6 +2323,17 @@ void LoadGearPalettes_bunny() {  // 8ed6dd
 }
 
 void LoadGearPalettes(uint8 sword, uint8 shield, uint8 armor) {  // 8ed6e8
+  if (ZeldaAstOriginalCampaign()) {
+    // $82:F432/F443: original relocated gear and avatar palette tables.
+    unsigned avatar = g_zenv.sram[0x1c];
+    if (avatar > 1 || armor > 4 || sword > 4 || shield > 3) Die("Invalid AST spell gear palette");
+    Palette_LoadMultiple_Arbitrary(AstPaletteWords(0xcda2 + AstPaletteByte(0xe3bc + sword),3),0x1b2,2);
+    Palette_LoadMultiple_Arbitrary(AstPaletteWords(0xcdba + AstPaletteByte(0xe3c9 + shield),4),0x1b8,3);
+    unsigned addr = AstPaletteWord(0xe605 + 2*avatar) + 2*AstPaletteByte(0xe410 + armor);
+    Palette_LoadMultiple_Arbitrary(AstPaletteWords(addr,15),0x1e2,14);
+    flag_update_cgram_in_nmi++;
+    return;
+  }
   const uint16 *src = kPalette_Sword + (sword && sword != 255 ? sword - 1 : 0) * 3;
   Palette_LoadMultiple_Arbitrary(src, 0x1b2, 2);
 
