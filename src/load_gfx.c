@@ -488,6 +488,10 @@ static void AstDecompressTileset(uint8 *dst, bool sprite, unsigned id) {
 static const uint8 *GetCompSpritePtr(int i) {
   const uint8 *p = AstItemGfxOverride(true, i);
   if (p) return p;
+  if (ZeldaAstOriginalCampaign() && i >= 0 && i < 12) {
+    if (!ast_tilesets.ready) Die("Invalid AST raw sprite pack");
+    return ast_tilesets.raw[i];
+  }
   return kSprGfx(i).ptr;
 }
 
@@ -2053,9 +2057,7 @@ static void AstPaletteSpriteEnvironment(void) {
   if (player_is_indoors) {
     Palette_LoadSingle(AstPaletteWords(0xcbaa + AstPaletteByte(0xe3ce + palette_sp6r_indoors),7),0x1d2,6);
   } else {
-    unsigned t=(overworld_screen_index&0x40)?9:7;
-    Palette_LoadSingle(AstPaletteWords(0xcbaa + AstPaletteByte(0xe3ce + t),7),palette_swap_flag?0x1f2:0x112,6);
-    Palette_LoadSingle(AstPaletteWords(0xcbaa + AstPaletteByte(0xe3ce + t-1),7),0x1d2,6);
+    Palette_MiscSprite_Outdoors();
   }
 }
 static void AstPaletteAvatar(void) {
@@ -2508,6 +2510,16 @@ void Palette_Load_SpriteEnvironment_Dungeon() {  // 9bed72
 
 void Palette_MiscSprite_Outdoors() {  // 9bed91
   int t = (overworld_screen_index & 0x40) ? 9 : 7;
+  if (ZeldaAstOriginalCampaign()) {
+    unsigned source = 0xcbaa + AstPaletteByte(0xe3ce + t-1);
+    Palette_LoadSingle(AstPaletteWords(0xcbaa + AstPaletteByte(0xe3ce + t),7),palette_swap_flag?0x1f2:0x112,6);
+    Palette_LoadSingle(AstPaletteWords(source,7),0x1d2,6);
+    // Original $9B:E59B returns with the second palette source advanced
+    // by seven words through $9B:E74E.
+    WORD(g_ram[0]) = source + 14;
+    WORD(g_ram[2]) = 0x009b;
+    return;
+  }
   const uint16 *src = kPalette_MiscSprite + t * 7;
   Palette_LoadSingle(src, palette_swap_flag ? kPal_sp7r : kPal_sp0r, 6);
   Palette_LoadSingle(src - 7, kPal_sp6r, 6);

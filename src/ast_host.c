@@ -48,9 +48,9 @@ bool AstHostRequested(int argc, char **argv) {
 }
 
 static int Usage(void) {
-  fputs("AST startup is diagnostic only; no playable launch is available yet.\n"
+  fputs("AST desktop development build; incomplete gameplay may stop at unsupported operations.\n"
         "Usage: zelda3 --campaign ast --boot-check --episode 1..4 --rom ORIGINAL\n"
-        "  --supplement DATA --assets zelda3_assets.dat --identity 1..7 --avatar 0..1\n"
+        "  --supplement DATA [--assets zelda3_assets.dat] --identity 1..7 --avatar 0..1\n"
         "  --modem idle|unavailable|offline (--fresh | --sram FILE)\n"
         "The shared desktop --config FILE option may precede --campaign.\n"
         "Experimental desktop opening: replace --boot-check with\n"
@@ -123,7 +123,7 @@ static int Prepare(int argc, char **argv, bool *opening_preview, bool desktop) {
   }
   unsigned w, id, av;
   bool offline = modem && !strcmp(modem, "offline");
-  if (!campaign || strcmp(campaign, "ast") || check == preview || !rom || !supplement || !assets ||
+  if (!campaign || strcmp(campaign, "ast") || check == preview || !rom || !supplement ||
       (preview && (!opening_preview || !offline)) || (save_out && !preview) || (broadcast && !offline) || fresh == (sram != NULL) ||
       !modem || (!offline && strcmp(modem, "idle") && strcmp(modem, "unavailable")) ||
       !ParseDigit(episode, 1, 4, &w) || !ParseDigit(identity, 1, 7, &id) || !ParseDigit(avatar, 0, 1, &av))
@@ -162,18 +162,18 @@ static int Prepare(int argc, char **argv, bool *opening_preview, bool desktop) {
         "save output exists or changed; load that exact path or choose a new file" : "invalid or unreadable save output");
   }
   uint8 *o = ReadExact(rom, 0x100000), *s = ReadExact(supplement, 0x200000);
-  uint8 *a = ReadExact(assets, kAstBaseAssetSize);
+  uint8 *a = assets ? ReadExact(assets, kAstBaseAssetSize) : NULL;
   const char *error = NULL;
   if (!o) error = "original ROM unreadable or wrong size";
   else if (!s) error = "supplemental ROM unreadable or wrong size";
-  else if (!a) error = "base asset pack unreadable or wrong size";
-  else if (!AstAuthenticateBaseAssets(a, kAstBaseAssetSize)) error = "base asset pack revision mismatch";
+  else if (assets && !a) error = "base asset pack unreadable or wrong size";
+  else if (a && !AstAuthenticateBaseAssets(a, kAstBaseAssetSize)) error = "base asset pack revision mismatch";
   else {
     AstRomResult auth = AstAuthenticateRoms(o, 0x100000, s, 0x200000, w);
     if (auth == kAstRomOriginalMismatch) error = "original ROM revision/episode mismatch";
     else if (auth == kAstRomSupplementMismatch) error = "supplemental ROM revision/episode mismatch";
     else if (auth != kAstRomOk) error = "invalid ROM input";
-    else if (!ZeldaInstallAssetPack(a, kAstBaseAssetSize)) error = "invalid base asset pack structure";
+    else if (a && !ZeldaInstallAssetPack(a, kAstBaseAssetSize)) error = "invalid base asset pack structure";
   }
   if (error) { free(o); free(s); free(a); return InputError(error); }
   // Asset and ROM buffers remain alive for this process, including the preview.

@@ -2517,7 +2517,7 @@ void Sprite_HandlePushedBlocks_One(int i) {
 }
 
 void Object_Draw_DoorLeft_3x4(uint16 src, int door) {
-  const uint16 *s = SrcPtr(src);
+  const uint16 *s = DungeonRoomTileSrc(src);
   uint16 *dst = &dung_bg2[dung_door_tilemap_address[door] >> 1];
   for (int i = 0; i < 3; i++) {
     dst[XY(0, 0)] = s[0];
@@ -2529,7 +2529,7 @@ void Object_Draw_DoorLeft_3x4(uint16 src, int door) {
 }
 
 void Object_Draw_DoorRight_3x4(uint16 src, int door) {
-  const uint16 *s = SrcPtr(src);
+  const uint16 *s = DungeonRoomTileSrc(src);
   uint16 *dst = &dung_bg2[dung_door_tilemap_address[door] >> 1];
   for (int i = 0; i < 3; i++) {
     dst[XY(1, 0)] = s[0];
@@ -6744,7 +6744,7 @@ void DrawDoorToTileMap_North(int door, int r4_door) {  // 81fad7
 }
 
 void Object_Draw_DoorUp_4x3(uint16 src, int door) {  // 81fae3
-  const uint16 *s = SrcPtr(src);
+  const uint16 *s = DungeonRoomTileSrc(src);
   uint16 *dst = &dung_bg2[dung_door_tilemap_address[door] >> 1];
   for (int i = 0; i < 4; i++) {
     dst[XY(0, 0)] = s[0];
@@ -6790,7 +6790,7 @@ void DrawDoorToTileMap_South(int door, int r4_door) {  // 81fb8e
 }
 
 void Object_Draw_DoorDown_4x3(uint16 src, int door) {  // 81fb9b
-  const uint16 *s = SrcPtr(src);
+  const uint16 *s = DungeonRoomTileSrc(src);
   uint16 *dst = &dung_bg2[dung_door_tilemap_address[door] >> 1];
   for (int i = 0; i < 4; i++) {
     dst[XY(0, 1)] = s[0];
