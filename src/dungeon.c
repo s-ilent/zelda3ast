@@ -5506,6 +5506,7 @@ void Dungeon_ProcessTorchesAndDoors() {  // 81ce70
       uint8 door_type = door_type_and_slot[k] & 0xfe;
       if (door_type == kDoorType_BreakableWall) {
         if (link_is_running && link_dash_ctr < 63) {
+          if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST dash wall collision");
           dung_cur_door_pos = pos;
 
           int db = AncillaAdd_DoorDebris();
@@ -5522,11 +5523,13 @@ void Dungeon_ProcessTorchesAndDoors() {  // 81ce70
       } else if (door_type == kDoorType_1E) {
         door_animation_step_indicator = 0;
         dung_cur_door_pos = pos;
-        if (link_bigkey & kUpperBitmasks[cur_palace_index_x2 >> 1])
+        if (ZeldaAstOriginalCampaign() && (cur_palace_index_x2 >= 32 || (cur_palace_index_x2 & 1)))
+          Die("Invalid original AST palace index");
+        if ((ZeldaAstOriginalCampaign() ? WORD(g_ram[0xf368]) : link_bigkey) & kUpperBitmasks[cur_palace_index_x2 >> 1])
           goto has_key_for_door;
         if (!big_key_door_message_triggered) {
           big_key_door_message_triggered = 1;
-          dialogue_message_index = 0x7a;
+          dialogue_message_index = ZeldaAstOriginalCampaign() ? 0x74 : 0x7a;
           Main_ShowTextMessage();
         }
       } else if (door_type >= kDoorType_SmallKeyDoor && door_type < 0x2c && door_type != 0x2a && (ZeldaAstOriginalCampaign() ? g_ram[0xf371] : link_num_keys) != 0) {
@@ -5641,11 +5644,20 @@ handle_f0:
       a = door_type_and_slot[j] & 0xfe;
       if (a != kDoorType_BreakableWall && a != 0x2A && a != 0x2E)
         return;
-      if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST bombable wall debris");
       dung_cur_door_pos = k;
-      door_debris_x[r14] = ((dung_door_tilemap_address[j] & 0x7e) << 2) + dung_loade_bgoffs_h_copy;
-      door_debris_y[r14] = ((dung_door_tilemap_address[j] & 0x1f80) >> 4) + dung_loade_bgoffs_v_copy;
-      door_debris_direction[r14] = dung_door_direction[j] & 3;
+      uint16 dx = ((dung_door_tilemap_address[j] & 0x7e) << 2) + dung_loade_bgoffs_h_copy;
+      uint16 dy = ((dung_door_tilemap_address[j] & 0x1f80) >> 4) + dung_loade_bgoffs_v_copy;
+      if (ZeldaAstOriginalCampaign()) {
+        // $81:D35F: original bomb/debris data uses the $03B6 overlay.
+        if (r14 >= 5) Die("Invalid original AST bomb slot");
+        WORD(g_ram[0x3b6 + 2*r14]) = dx;
+        WORD(g_ram[0x3ba + 2*r14]) = dy;
+        g_ram[0x3be + r14] = dung_door_direction[j] & 3;
+      } else {
+        door_debris_x[r14] = dx;
+        door_debris_y[r14] = dy;
+        door_debris_direction[r14] = dung_door_direction[j] & 3;
+      }
       sound_effect_2 = 0x1b;
       submodule_index = 9;
       return;
@@ -7355,7 +7367,9 @@ void Module07_03_OverlayChange() {  // 828c05
 void Module07_04_UnlockDoor() {  // 828c0a
   if (ZeldaAstOriginalCampaign()) {
     unsigned slot = dung_which_key_x2 >> 1;
-    if (slot >= 16 || (door_type_and_slot[slot] & 0xfe) != kDoorType_SmallKeyDoor)
+    if (slot >= 16) Die("Invalid original AST door slot");
+    unsigned type = door_type_and_slot[slot] & 0xfe;
+    if (type != kDoorType_SmallKeyDoor && type != kDoorType_1E)
       Die("Unsupported original AST locked-door type");
   }
   Dungeon_OpeningLockedDoor_Combined(false);

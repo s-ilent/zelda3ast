@@ -827,7 +827,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     if (type == 0x49) { AstAncilla49_EndingSwordSparkle(k); return; }
     if (player_is_indoors && ZeldaGetMainModule() == 7) {
       switch (type) {
-      case 5: case 6: case 7: case 9: case 10: case 0x0d: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
+      case 5: case 6: case 7: case 8: case 9: case 10: case 0x0d: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
       case 0x16: case 0x17: case 0x1b: case 0x20: case 0x21: case 0x26: case 0x2a: case 0x2b: case 0x2f: case 0x41: break;
       default: Die("Unsupported original AST auxiliary object handler");
       }
@@ -1754,9 +1754,10 @@ label1:
   if (ancilla_item_to_link[k] == 7 && ancilla_arr3[k] == 2) {
     // check whether the bomb causes any door debris, the bomb
     // will transmute to debris later on.
-    door_debris_x[k] = 0;
+    uint16 *debris_x = ZeldaAstOriginalCampaign() ? (uint16 *)(g_ram + 0x3b6) : door_debris_x;
+    debris_x[k] = 0;
     Bomb_CheckForDestructibles(Ancilla_GetX(k), Ancilla_GetY(k), k);
-    if (door_debris_x[k])
+    if (debris_x[k])
       ancilla_step[k] = 1;
   }
   Bomb_Draw(k);
@@ -2052,9 +2053,11 @@ void Bomb_Draw(int k) {  // 889e9e
 
 void Ancilla08_DoorDebris(int k) {  // 889fb6
   DoorDebris_Draw(k);
-  if (sign8(--ancilla_arr26[k])) {
-    ancilla_arr26[k] = 7;
-    if (++ancilla_arr25[k] == 4)
+  uint8 *timer = ZeldaAstOriginalCampaign() ? g_ram + 0x3c0 : ancilla_arr26;
+  uint8 *phase = ZeldaAstOriginalCampaign() ? g_ram + 0x3c2 : ancilla_arr25;
+  if (sign8(--timer[k])) {
+    timer[k] = 7;
+    if (++phase[k] == 4)
       ancilla_type[k] = 0;
   }
 }
@@ -2070,12 +2073,16 @@ void DoorDebris_Draw(int k) {  // 88a091
     0x205e, 0xe05e, 0xa05e, 0x605e, 0x204f, 0x204f, 0x204f, 0x204f, 0x605e, 0x605e, 0x205e, 0xe05e, 0x604f, 0x604f, 0x604f, 0x604f,
     0x205e, 0xe05e, 0xa05e, 0x605e, 0x204f, 0xe04f, 0x204f, 0x204f, 0x605e, 0x605e, 0x205e, 0xe05e, 0x604f, 0x604f, 0x604f, 0x604f,
   };
+  bool original = ZeldaAstOriginalCampaign();
   Point16U pt;
   Ancilla_PrepAdjustedOamCoord(k, &pt);
   OamEnt *oam = GetOamCurPtr();
-  int y = door_debris_y[k] - BG2VOFS_copy2;
-  int x = door_debris_x[k] - BG2HOFS_copy2;
-  int j = ancilla_arr25[k] + door_debris_direction[k] * 4;
+  int y = (original ? WORD(g_ram[0x3ba + 2*k]) : door_debris_y[k]) - BG2VOFS_copy2;
+  int x = (original ? WORD(g_ram[0x3b6 + 2*k]) : door_debris_x[k]) - BG2HOFS_copy2;
+  unsigned phase = original ? g_ram[0x3c2 + k] : ancilla_arr25[k];
+  unsigned dir = original ? g_ram[0x3be + k] : door_debris_direction[k];
+  if (original && (phase >= 4 || dir >= 4)) Die("Invalid original AST debris phase or direction");
+  int j = phase + dir * 4;
 
   for (int i = 0; i != 2; i++) {
     int t = j * 2 + i;
