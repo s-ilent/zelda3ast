@@ -263,6 +263,9 @@ static HandlerFuncK *const kDungTagroutines[] = {
   &RoomTag_GanonDoor,
   &RoomTag_TorchPuzzleChest,
   &RoomTag_RekillableBoss,
+  &Dung_TagRoutine_0x40,
+  &Dung_TagRoutine_0x41,
+  &Dung_TagRoutine_0x42,
 };
 static const uint16 kDoorAnimUpSrc[] = { 0x306a, 0x306a, 0x3082, 0x309a, 0x30b2 };
 static const uint16 kDoorAnimDownSrc[] = { 0x30b2, 0x30ca, 0x30e2, 0x30fa, 0x3112 };
@@ -5156,13 +5159,49 @@ void RoomTag_OperateChestReveal(int k) {  // 81c7d8
   nmi_load_bg_from_vram = 1;
 }
 
-void RoomTag_TorchPuzzleChest(int k) {  // 81c8ae
-  int j = 0;
+// Original AST $81:C985: count the high-bit flags of the 16 words at $0540 and
+// reveal the chest once the count reaches the tag's threshold. Tags $3E and $42
+// share this with thresholds 4 and 2.
+static void RoomTag_AstChestCounter(int k, unsigned threshold) {
+  unsigned j = 0;
   for (int i = 0; i < 16; i++)
     if (dung_object_tilemap_pos[i] & 0x8000)
       j++;
-  if (j >= 4)
+  if (j >= threshold)
     RoomTag_OperateChestReveal(k);
+}
+
+void RoomTag_TorchPuzzleChest(int k) {  // 81c8ae
+  RoomTag_AstChestCounter(k, 4);
+}
+
+// Original AST $81:C6F0 (tag $40): latch a two-state result of the same counter.
+// A change clears both door animation words, plays a cue and enters submodule 5.
+static void RoomTag_AstFlagCounter(unsigned threshold) {
+  unsigned count = 0;
+  for (unsigned i = 0; i < 16; i++)
+    if (dung_object_tilemap_pos[i] & 0x8000) count++;
+  unsigned state = count >= threshold ? 0 : 1;
+  if (dung_flag_trapdoors_down == state) return;
+  dung_flag_trapdoors_down = state;
+  dung_cur_door_pos = 0;
+  door_animation_step_indicator = 0;
+  sound_effect_2 = 0x1b;
+  submodule_index = 5;
+}
+
+void Dung_TagRoutine_0x40(int k) {  // 81c6e0
+  RoomTag_AstFlagCounter(2);
+}
+
+void Dung_TagRoutine_0x41(int k) {  // 81c88f
+  // Original $81:C88F reveals the chest only when the water puzzle state is set.
+  if (dung_flag_statechange_waterpuzzle)
+    RoomTag_OperateChestReveal(k);
+}
+
+void Dung_TagRoutine_0x42(int k) {  // 81c979
+  RoomTag_AstChestCounter(k, 2);
 }
 
 void RoomTag_MovingWall_East(int k) {  // 81c8d4
