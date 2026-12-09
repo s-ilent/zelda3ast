@@ -350,9 +350,38 @@ bool ZeldaConfigureAstInitialState(const uint8 *rom, size_t size, unsigned week)
   return true;
 }
 static AstBroadcastReplay *ast_broadcast_replay;
+// The offline programme has no packet receiver, but original event/ending
+// writes to $2197 still affect the host radio-control output. This is a
+// session latch, not part of cartridge SRAM or an emulated BS-X register map.
+static uint8 ast_offline_radio;
+
+static uint8 AstOfflineRadioRead(void *context, uint16 address) {
+  (void)context;
+  if (address != 0x2197) abort();
+  return ast_offline_radio;
+}
+
+static void AstOfflineRadioWrite(void *context, uint16 address, uint8 value) {
+  (void)context;
+  if (address != 0x2197) abort();
+  ast_offline_radio = value;
+}
+
+static AstBroadcastIo AstCampaignRadioIo(void) {
+  if (ast_broadcast_replay) return AstBroadcastReplay_Io(ast_broadcast_replay);
+  AstBroadcastIo io = {NULL, AstOfflineRadioRead, AstOfflineRadioWrite};
+  return io;
+}
+
+bool ZeldaAstProgrammeMuted(void) {
+  if (!ZeldaAstOriginalCampaign()) return false;
+  AstBroadcastIo io = AstCampaignRadioIo();
+  return (io.read(io.context, 0x2197) & 0x80) != 0;
+}
 
 bool ZeldaConfigureAstCampaign(const uint8 *rom, size_t size, unsigned week) {
   ast_broadcast_replay = NULL;
+  ast_offline_radio = 0;
   static const uint32 roots[] = {0x8cd63a, 0x8ce4de, 0x8ce7f4, 0x8cee75};
   ast_campaign.configured = false;
   ast_campaign.start_ready = false;
@@ -894,10 +923,9 @@ static void AstCampaignPreFrame(void) {
   unsigned h = g_ram[0x1fff9], m = g_ram[0x1ffff];
   unsigned bcd = (m / 10) * 16 + m % 10;
   if (!ast_campaign.configured) abort();
-  AstBroadcastIo receiver;
-  if (ast_broadcast_replay) receiver = AstBroadcastReplay_Io(ast_broadcast_replay);
+  AstBroadcastIo receiver = AstCampaignRadioIo();
   AstEventContext event = {&ast_campaign.event_tables, g_zenv.sram, g_zenv.sram_size,
-                           ast_broadcast_replay ? &receiver : NULL};
+                           ast_campaign.original ? &receiver : NULL};
   AstCampaignSet(0x4cb, h / 10 * 2);
   AstCampaignSet(0x4cd, h % 10 * 2);
   AstCampaignSet(0x4cf, m / 10 * 2);
@@ -956,6 +984,8 @@ static void AstCampaignPreFrame(void) {
 bool ZeldaAstAttachBroadcastReplay(AstBroadcastReplay *replay) {
   if (replay && (!ZeldaAstOriginalCampaign() || !replay->data ||
                  replay->episode != ast_campaign.week || replay->polls)) return false;
+  if (!replay && ast_broadcast_replay) ast_offline_radio = ast_broadcast_replay->radio_control;
+  if (replay) replay->radio_control = ast_offline_radio;
   ast_broadcast_replay = replay;
   return true;
 }
@@ -1009,10 +1039,8 @@ static void ZeldaRunGameLoop() {
   if (ZeldaAstOriginalCampaign() && main_module_index == 0x17) {
     // This is the original wire module, not ALTTP's canonical ending.
     const AstBroadcastIo shutdown = {NULL, NULL, AstEndingShutdownWrite};
-    AstBroadcastIo receiver;
-    if (ast_broadcast_replay) receiver = AstBroadcastReplay_Io(ast_broadcast_replay);
-    const AstBroadcastIo *io = submodule_index == 0x24 ? &shutdown :
-                               ast_broadcast_replay ? &receiver : NULL;
+    AstBroadcastIo receiver = AstCampaignRadioIo();
+    const AstBroadcastIo *io = submodule_index == 0x24 ? &shutdown : &receiver;
     AstEndingFrameResult result = ZeldaAstEndingAdvance(&ast_campaign.ending_tables,
         &ast_campaign.ending_messages, &ast_campaign.ending_poses, io);
     if (result == kAstEndingFrameUnsupported) abort();
@@ -1210,6 +1238,7 @@ static void InternalSaveLoad(SaveLoadFunc *func, void *ctx) {
 
 void ZeldaReset(bool preserve_sram) {
   ast_broadcast_replay = NULL;
+  ast_offline_radio = 0;
   frame_ctr_dbg = 0;
   ast_campaign.episode_completed = false;
   g_zenv.ast_reference_seeded = false;
