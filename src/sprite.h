@@ -211,6 +211,7 @@ bool Sprite_AstEndingZeldaDirection(unsigned index, uint8 *direction);
 bool Sprite_AstDrawWitch(int k);
 bool Sprite_AstWitchIdle(int k);
 bool Sprite_AstGiftClerkIdle(int k);
+bool Sprite_AstPotionShop(int k);
 bool Sprite_AstBarrierContact(int k, bool *contact);
 bool Sprite_AstEndingEffect(int k);
 bool Sprite_AstEndingSword(int k);

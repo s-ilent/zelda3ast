@@ -3379,6 +3379,58 @@ static bool AstWitchSolicit(int k, uint16 msg) {
   return true;
 }
 
+// Original potion shop active wrapper. Transactions and the moving event
+// helper remain fail-closed; ordinary non-transactional play uses native OAM,
+// collision and player rollback just as other original NPCs do.
+bool Sprite_AstPotionShop(int k) {
+  if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || !player_is_indoors || !sign8(sprite_flags2[k])) return false;
+  unsigned t=sprite_subtype2[k];
+  if (t==6) {
+    if (sprite_B[k]!=g_ram[0x4db]) { sprite_state[k]=0; return true; }
+    return !sprite_ai_state[k] && (!g_ram[0x1e10] || g_ram[0x10]==0x0a);
+  }
+  if (t!=0 && (t<2 || t>4)) return false;
+  if (t==0 && sprite_graphics[k]>=2) return false;
+  sprite_A[k]=(g_ram[0x2b2]>=4 && g_ram[0x1e02])?2:0;
+  unsigned n=t==0?2:t==2?3:(sprite_A[k]?3:4);
+  const uint8 *p=t==0?ast_sprites.potion_assistant_draw[sprite_graphics[k]]:ast_sprites.potion_draw[t-2][sprite_A[k]!=0];
+  PrepOamCoordsRet info;
+  Oam_AllocateDeferToPlayer(k);
+  if (!Sprite_PrepOamCoordOrDoubleRet(k,&info)) {
+    word_7E0CFE=0;
+    OamEnt *oam=GetOamCurPtr();
+    for (unsigned i=0;i<n;i++,p+=8) {
+      unsigned d=AstRead16(p+4)^((unsigned)info.flags<<8);
+      SetOamHelper0(oam+i,info.x+AstRead16(p),info.y+AstRead16(p+2),d,d>>8,p[7]);
+    }
+  }
+  if (t==0) SpriteDraw_Shadow(k,&info);
+  if (Sprite_ReturnIfInactive(k)) return true;
+  if (link_is_on_lower_level==sprite_floor[k]) {
+    WORD(g_ram[0xc])=sprite_z[k];
+    if (Sprite_SetupHitBox00(k)) AstWitchRollback();
+  }
+  bool bottles=(link_bottle_info[0]|link_bottle_info[1]|link_bottle_info[2]|link_bottle_info[3])>=2;
+  if (t==0) {
+    if (Sprite_CheckIfLinkIsBusy()) return true;
+    if (sprite_ai_state[k]) { g_ram[0xf374]=160; sprite_ai_state[k]=0; }
+    sprite_graphics[k]=frame_counter>>5&1;
+    if (!bottles && flag_overworld_area_did_change) return true;
+    if (g_ram[0x1e10]) return false;
+    g_ram[0xf]=0;
+    // Guard actual dialogue until the original relocated message caller is verified.
+    dialogue_message_index=0x19;
+    bool contact;
+    if (!AstCurrentActorContact(k,true,&contact)) return false;
+    return !contact || !(filtered_joypad_L&0x80) || sprite_delay_aux4[k] || link_auxiliary_state==2 ||
+           link_direction_facing!=ast_sprites.witch_facing[Sprite_DirectionToFaceLink(k,NULL)];
+  }
+  if (sprite_delay_main[k] || !bottles) return true;
+  bool contact;
+  if (!AstCurrentActorContact(k,false,&contact)) return false;
+  return !contact || g_ram[0x2e4] || !(filtered_joypad_L&0x80);
+}
+
 // Original shared idle body ($9F:A5D6 in week 1), after drawing.
 bool Sprite_AstWitchIdle(int k) {
   if (!ZeldaAstOriginalCampaign() || !ast_sprites.enabled || sprite_type[k]!=0x36) return false;

@@ -12,6 +12,7 @@ static struct {
   uint8 shop_rooms[13], potion_mask[4];
   int16 potion_dy[4], potion_dx[4];
   uint16 potion_helper_y, potion_helper_x;
+  uint8 potion_draw[3][2][32], potion_assistant_draw[2][16];
   uint16 shop_prep[13];
   uint8 secret[5][23], secret_subst[64], secret_mask[16], secret_item[16], terrain_flags[9], terrain_sfx[9];
   uint8 event_actor_home[4], event_actor_mask[4], event_actor_location[32], event_actor_indoors[32];
@@ -307,6 +308,30 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
     if (memcmp(h,"\xa9\xe9\x22\x9c\xe8\x9d\xa9\x06\x99\x80\x0e\xa9",12) || h[16]!=0xa9 || h[21]!=0xa9 || h[26]!=0xa9) return false;
     ast_sprites.potion_helper_y=h[12]|h[17]<<8;
     ast_sprites.potion_helper_x=h[22]|h[27]<<8;
+    // The active wrapper follows the prep routine in every original episode.
+    // Check the relocated operands of each deferred drawing routine before
+    // copying its price-dependent records (8 bytes per OAM entry).
+    if (pp > 0xf900 || memcmp(pot+0x149,"\x8b\x4b\xab\x20",4) ||
+        AstRead16(pot+0x14d)!=pp+0x151 || memcmp(pot+0x151,"\xbd\x80\x0e\xc9\x06\xf0\x15\x9e\x90\x0d",10)) return false;
+    const unsigned table_off[]={0x1fe,0x2cc,0x4a6};
+    const unsigned draw_off[]={0x22e,0x304,0x4de};
+    for (unsigned i=0;i<3;i++) {
+      unsigned n=i==0?24:32;
+      const uint8 *d=pot+draw_off[i];
+      unsigned op=0;
+      while (op<27 && !(d[op]==0x69 && d[op+2]==0x85 && d[op+3]==8 && d[op+4]==0xa9 && d[op+6]==0x69 && d[op+7]==0)) op++;
+      if (op==27) return false;
+      // ADC low/high address operands of the relocated data table.
+      if (d[op]!=0x69 || d[op+1]!=(uint8)(pp+table_off[i]) ||
+          d[op+4]!=0xa9 || d[op+5]!=(uint8)((pp+table_off[i])>>8)) return false;
+      memcpy(ast_sprites.potion_draw[i][0],pot+table_off[i],n);
+      memcpy(ast_sprites.potion_draw[i][1],pot+table_off[i]+n,24);
+    }
+    const uint8 *assistant=pot+0x5b6;
+    if (memcmp(assistant,"\x8b\x4b\xab\xa9\x02\x85\x06\x64\x07\xbd\xc0\x0d\x0a\x0a\x0a\x0a\x69",17) ||
+        assistant[17]!=(uint8)(pp+0x596) || memcmp(assistant+18,"\x85\x08\xa9",3) ||
+        assistant[21]!=(uint8)((pp+0x596)>>8) || memcmp(assistant+22,"\x69\x00\x85\x09\x22\x38\xd6\x85\x22\x93\xcd\x86\xab\x6b",14)) return false;
+    memcpy(ast_sprites.potion_assistant_draw,pot+0x596,32);
     // Original $85:EE43/EE47 selects separate message low/high tables.
     const uint8 *piece_msg = rom + AstRomOffset(0x85ee43);
     unsigned piece_lo = AstRead16(piece_msg + 1), piece_hi = AstRead16(piece_msg + 5);
