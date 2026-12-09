@@ -6422,7 +6422,45 @@ void FakeSword_Draw(int k) {  // 85eee6
 }
 
 void SpritePrep_HeartContainer(int k) {  // 85ef01
+  if (ZeldaAstOriginalCampaign()) {
+    // Original $85:EC02: event-specific actor state and original save flags.
+    if (!player_is_indoors) {
+      unsigned screen = BYTE(overworld_screen_index);
+      if (screen == 0x0f && !g_ram[0x2b2] && !g_ram[0x1e0a]) {
+        sprite_ignore_projectile[k]++;
+        sprite_ai_state[k] = 2;
+        return;
+      }
+      uint8 flags = g_ram[0xf280 + screen];
+      if ((screen == 0x3b && !(flags & 0x20)) || (flags & 0x40)) sprite_state[k] = 0;
+    } else {
+      if (BYTE(dungeon_room_index) == 0x6b) sprite_ai_state[k] = 3;
+      if (dung_savegame_state_bits & ((sprite_x_hi[k]&1) ? 0x2000 : 0x4000)) sprite_state[k] = 0;
+    }
+    return;
+  }
   HeartUpgrade_CheckIfAlreadyObtained(k);
+}
+
+// Original $85:ECF9 after a successful contact. Record the reward in the
+// source's save field as well as beginning the shared native receipt.
+void Sprite_AstCollectHeartContainer(int k) {
+  sprite_state[k] = 0;
+  if (sprite_A[k]) {
+    item_receipt_method = 2;
+    ZeldaAstReceiveItem(0x3e, 0);
+    dung_savegame_state_bits |= 0x8000;
+    return;
+  }
+  Link_CancelDash();
+  item_receipt_method = 0;
+  ZeldaAstReceiveItem(0x26, 0);
+  if (!player_is_indoors) {
+    g_ram[0xf280 + BYTE(overworld_screen_index)] |= 0x40;
+  } else {
+    dung_savegame_state_bits |= (sprite_x_hi[k] & 1) ? 0x2000 : 0x4000;
+    save_dung_info[BYTE(dungeon_room_index)] |= dung_savegame_state_bits >> 4;
+  }
 }
 
 void Sprite_HeartContainer(int k) {  // 85ef47
@@ -6437,8 +6475,10 @@ void Sprite_HeartContainer(int k) {  // 85ef47
     sprite_G[k] = 1;
   }
 
-  if (BYTE(dungeon_room_index2) == 6 && !sprite_z[k])
+  if (BYTE(dungeon_room_index2) == 6 && !sprite_z[k]) {
+    if (ZeldaAstOriginalCampaign()) Die("Unsupported original heart-container water ripple");
     SpriteDraw_WaterRipple_WithOamAdjust(k);
+  }
   SpriteDraw_SingleLarge(k);
   if (Sprite_ReturnIfInactive(k))
     return;
@@ -6448,6 +6488,7 @@ void Sprite_HeartContainer(int k) {  // 85ef47
     sprite_z[k] = 0;
     sprite_z_vel[k] = (uint8)-sprite_z_vel[k] >> 2;
     if (BYTE(dungeon_room_index2) == 6 && !sprite_subtype[k]) {
+      if (ZeldaAstOriginalCampaign()) Die("Unsupported original heart-container water splash");
       sprite_flags2[k] += 2;
       sprite_subtype[k] = 1;
       Sprite_SpawnWaterSplash(k);
@@ -6457,6 +6498,10 @@ void Sprite_HeartContainer(int k) {  // 85ef47
     return;
   if (!Sprite_CheckDamageToLink_same_layer(k))
     return;
+  if (ZeldaAstOriginalCampaign()) {
+    Sprite_AstCollectHeartContainer(k);
+    return;
+  }
   sprite_state[k] = 0;
   if (sprite_A[k]) {
     item_receipt_method = 2;
@@ -8640,6 +8685,10 @@ static bool AstRunEndingWitch(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xea) {
+    Sprite_HeartContainer(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x11) {
     Sprite_AstRunEventActor(k);
     return;
@@ -10863,6 +10912,14 @@ void Sprite_1E_CrystalSwitch(int k) {  // 86b8d0
   }
 }
 
+// Original $86:AF12 is the sick child's award state, after dialogue.
+void Sprite_AstSickKidGrant(int k) {
+  item_receipt_method = 0;
+  ZeldaAstReceiveItem(0x21, 0);
+  sprite_ai_state[k]++;
+  flag_is_link_immobilized = 0;
+}
+
 void Sprite_1F_SickKid(int k) {  // 86b94c
   static const int8 kBugNetKid_Gfx[8] = {0, 1, 0, 1, 0, 1, 2, -1};
   static const uint8 kBugNetKid_Delay[7] = {8, 12, 8, 12, 8, 96, 16};
@@ -10895,6 +10952,7 @@ void Sprite_1F_SickKid(int k) {  // 86b94c
     }
     break;
   case 2:  // grant
+    if (ZeldaAstOriginalCampaign()) { Sprite_AstSickKidGrant(k); break; }
     item_receipt_method = 0;
     Link_ReceiveItem(0x21, 0);
     flag_is_link_immobilized = 0;

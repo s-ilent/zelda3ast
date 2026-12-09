@@ -1960,7 +1960,8 @@ void Link_ReceiveItem(uint8 item, int chest_position) {  // 8799ad
 }
 
 // Original $87:99E8 (W3/4 -5), including the full $89:8613 call.
-// No emulated fallback, and no live dispatch until receipt animation is ready.
+// Shared by the original chest caller and nested receipt; other callers
+// remain guarded until their own acquisition operations are implemented.
 void ZeldaAstReceiveItem(uint8 item, uint16 chest_position) {
   if (!ZeldaAstOriginalCampaign() || item >= kAstReceiptItems || item_receipt_method > 3)
     Die("Invalid original AST receive-item context");
@@ -2305,7 +2306,7 @@ attempt_action:
 }
 
 void Link_APress_PerformBasic(uint8 action_x2) {  // 879c5f
-  if (ZeldaAstOriginalCampaign() && player_is_indoors && action_x2 != 2)
+  if (ZeldaAstOriginalCampaign() && player_is_indoors && action_x2 != 2 && action_x2 != 10)
     Die("Unsupported original AST A-button action");
   switch (action_x2 >> 1) {
   case 0: Link_PerformDesertPrayer(); break;
@@ -4089,7 +4090,7 @@ void ZeldaAstOpenChest(void) {
 }
 
 void Link_PerformOpenChest() {  // 87b574
-  if (ZeldaAstOriginalCampaign()) Die("Original AST chest dispatch requires receipt lifecycle integration");
+  if (ZeldaAstOriginalCampaign()) { ZeldaAstOpenChest(); return; }
   static const uint8 kReceiveItemAlternates[] = { 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 68, 255, 255, 255, 255, 255, 53, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 70, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255, 255 };
   if (!Link_CanOpenChest()) return;
   int chest_position;

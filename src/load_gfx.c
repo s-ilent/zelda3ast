@@ -1959,6 +1959,13 @@ static void AstPaletteAvatar(void) {
   if (link_item_gloves) main_palette_buffer[0xfd]=aux_palette_buffer[0xfd]=AstPaletteWord(0xe5ff + 2*(link_item_gloves-1));
   flag_update_cgram_in_nmi++;
 }
+void ZeldaAstReceiptArmorPalette(void) {
+  AstPaletteAvatar();
+  // Original $9B:E609 calls the shared palette writer, retaining its cursor.
+  WORD(g_ram[0]) = AstPaletteWord(0xe605 + 2*g_zenv.sram[0x1c]) + 2*AstPaletteByte(0xe410 + link_armor) + 30;
+  WORD(g_ram[2]) = 0x9b;
+}
+
 static void AstPaletteHud(void) {
   Palette_LoadMultiple(AstPaletteWords(0xcdd2 + AstPaletteByte(0xe451 + hud_palette),32),0,15,1);
 }

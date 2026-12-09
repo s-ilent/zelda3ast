@@ -204,6 +204,8 @@ void Sprite_E7_Mushroom(int k);
 void Sprite_E8_FakeSword(int k);
 void FakeSword_Draw(int k);
 void SpritePrep_HeartContainer(int k);
+void Sprite_AstCollectHeartContainer(int k);
+void Sprite_AstSickKidGrant(int k);
 void Sprite_HeartContainer(int k);
 void Sprite_HeartPiece(int k);
 void HeartUpgrade_SetObtainedFlag(int k);
