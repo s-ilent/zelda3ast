@@ -9,8 +9,8 @@ ROM provides explicitly identified missing data, not replacement game code.
 ## 1. Build the application
 
 Install Visual Studio 2022 (or its Build Tools), the Desktop development with
-C++ workload and a Windows 10/11 SDK. Install Python 3.10 or newer for asset
-extraction and the convenience launcher. Clone this repository and open a
+C++ workload and a Windows 10/11 SDK. Install Python 3.10 or newer for the
+convenience launcher (and ALTTP asset extraction if needed). Clone this repository and open a
 Developer Command Prompt in its root. Check out the development commit you
 intend to run; do not mix binaries from different revisions.
 
@@ -40,7 +40,8 @@ public installer. The existing TCC/legacy MSVC and ALTTP paths are not removed.
 ## 2. Prepare private inputs once
 
 Only the selected episode's original ROM and matching supplemental ROM are
-required, plus the shared base asset pack. The complete research corpus and
+required. The ALTTP asset pack is optional for original AST development play.
+The complete research corpus and
 other episodes are not runtime requirements. For maintainers who already
 have the extracted corpus, the convenience launcher defaults to these names
 in `ast-corpus\` (or the directory selected by `--data`):
@@ -48,33 +49,51 @@ in `ast-corpus\` (or the directory selected by `--data`):
 - `BS Zelda no Densetsu - Inishie no Sekiban - Dai-N-wa (Japan) (SoundLink).bs`
   (1 MiB, N = 1–4)
 - `BS Zelda - Kodai no Sekiban (Week N).sfc` (2 MiB)
-- The US A Link to the Past ROM is used only when generating shared base assets.
 
 For independently named files, specify `--rom` and `--supplement` directly:
 
 ```bat
-python tools\ast\play.py 1 --rom "D:\Games\AST\week1.bs" --supplement "D:\Games\AST\week1-data.sfc" --data "D:\Games\AST"
+python tools\ast\play.py --rom "D:\Games\AST\week1.bs" --supplement "D:\Games\AST\week1-data.sfc" --data "D:\Games\AST"
 ```
+
+When `--rom` is supplied, the episode is inferred from its authenticated
+payload identity; an explicitly selected episode must match. Inspect a file
+without opening the game or touching saves:
+
+```bat
+bin\x64-Debug\zelda3.exe --rom-info "D:\Games\AST\week1.bs"
+```
+
+The native result is a source kind and episode number, e.g. `original 1`.
+Known reconstruction and English restoration payloads (including their
+512-byte copier headers) can be identified, but recognition does not enable
+unsupported boot paths. Only headerless authenticated original + matching
+supplement launches are currently supported.
 
 `--data` also selects the parent directory for saves; explicit ROM paths can
 be anywhere. No other episode files are opened or checked. The intended
 public-release input is one supported ROM for the selected episode. The
-current native loader still needs the separate supplemental data and base
-asset pack; original SoundLink dumps lack required broadcast-delivered data.
+current native loader still needs the separate supplemental data; original
+SoundLink dumps lack required broadcast-delivered data.
 Single-file launch support, including supported restoration revisions, needs
 separate verified data-source work, not removal of ROM authentication.
 
 Do not substitute a patched English executable or headered ROM. The native
 loader checks the exact per-episode SHA-256 identities against the private
-corpus contract and rejects a wrong revision, size or episode. If you already
-have the correct `zelda3_assets.dat`, keep it in the repository root. Otherwise:
+corpus contract and rejects a wrong revision, size or episode. No ALTTP ROM or
+asset generation is needed for original AST startup. The verified routes include
+all four openings, Week 1 sword acquisition and continuous episode carry;
+other unfinished gameplay may stop at an unsupported base-asset access.
+The optional explicit `--assets` argument retains the old authenticated
+pack fallback for development comparison. For ALTTP play or that fallback,
+generate the pack using the existing procedure:
 
 ```bat
 python -m pip install -r requirements.txt
 python assets\restool.py --extract-from-rom --rom "%CD%\ast-corpus\Legend of Zelda, The - A Link to the Past (U) [!].smc"
 ```
 
-The generated `zelda3_assets.dat` must have SHA-256
+For the explicit AST fallback, `zelda3_assets.dat` must have SHA-256
 `0fe2e4bd75d70f06fb9a74cd3a9cb336c838149b831b56e8792114a89292c793`.
 Keep ROMs, generated assets, recordings and SRAM outside Git. The `ast-corpus`
 folder is already ignored; do not commit private files from other paths either.
@@ -94,7 +113,7 @@ other hero; `--identity 1` through `--identity 7` selects the native identity.
 The launcher runs the shared desktop with its existing `--opening-preview`
 and `--modem offline` options and the normal `zelda3.ini`. The default
 identity is 1 and avatar is 0. For a different executable, configuration or
-asset pack use `--exe`, `--config`, or `--assets`; use `--data` for a different
+optional legacy asset pack use `--exe`, `--config`, or `--assets`; use `--data` for a different
 private input/save directory. There is no new configuration file format.
 
 The original keyboard controls remain arrows, X (A), Z (B), S (X), A (Y),
@@ -124,9 +143,10 @@ python tools\ast\play.py 2 --carry
 
 The selected destination must not exist, and the prior episode save must
 exist. The source remains untouched. This is explicit cartridge carry, not a
-claim that the previous episode completed; native episode completion now terminates the desktop session and flushes
-committed SRAM before printing `AST episode completed.`. A successful ordinary
-quit is not that completion signal. On a development build, do not treat an
+claim that the previous episode completed; native episode completion now
+terminates the desktop session and flushes committed SRAM before printing
+`AST episode completed.`. A successful ordinary quit is not that completion
+signal. On a development build, do not treat an
 opening-only save as a completed episode. Re-running `play.py 2` loads its own
 existing save. Never delete an existing save to silence an error; use a
 separate private corpus directory for a new session.
@@ -146,11 +166,13 @@ continuous file, replace `--broadcast-map FILE` with `--broadcast-offset-ms N`,
 where N is the media position at broadcast minute six, measured from that
 recording. See [SoundLink playback](SOUNDLINK-PLAYBACK.md) for the alignment
 contract. Neither audio nor a packet schedule is inferred from the filename.
-Native SPC and gameplay input still run; missing programme audio is not
-filled with invented audio. Real recording alignment remains private work.
+Native SPC and gameplay input still run. The original radio mute latch
+suppresses only the external programme, without pausing its timeline. Missing
+programme audio is not filled with invented audio. Real recording alignment remains private work.
 For `--broadcast-packets FILE`, see [packet replay](BROADCAST-REPLAY.md).
-Until the explicit replay-save PR #177 is integrated, use `--read-only` with
-packet replay. Do not label synthetic packets as recovered historical data.
+Packet replay supports explicit native SRAM output; use `--read-only` if you
+do not want to update the selected save. Do not label synthetic packets as
+recovered historical data.
 
 ## 4. What to do if development gameplay stops
 

@@ -1261,8 +1261,17 @@ bool Ancilla_CheckSpriteCollision_Single(int k, int j) {  // 888dae
   if (sprite_defl_bits[j] & 0x10) {
     static const uint8 kAncilla_CheckSpriteColl_Dir[4] = {2, 3, 0, 1};
     ancilla_dir[k] &= 3;
-    if (ancilla_dir[k] == kAncilla_CheckSpriteColl_Dir[ancilla_dir[k]])
+    if (ZeldaAstOriginalCampaign()) {
+      // Original $88:8E08 compares against the target's facing. A blocked
+      // shot returns a contact without publishing a damage/projectile type.
+      if (sprite_D[j] >= 4) Die("Invalid original AST projectile-facing index");
+      if (ancilla_dir[k] == kAncilla_CheckSpriteColl_Dir[sprite_D[j]]) {
+        sprite_alert_flag = 3;
+        return true;
+      }
+    } else if (ancilla_dir[k] == kAncilla_CheckSpriteColl_Dir[ancilla_dir[k]]) {
       goto return_true_set_alert;
+    }
   }
 
   if (ancilla_type[k] == 5 || ancilla_type[k] == 0x1f) {
@@ -7816,7 +7825,7 @@ bool Bomb_CheckUndersideSpriteStatus(int k, Point16U *out_pt, uint8 *out_r10) { 
 }
 
 void Sprite_CreateDeflectedArrow(int k) {  // 9d8040
-  if (ZeldaAstOriginalCampaign()) Die("Unsupported original AST deflected arrow sprite lifecycle");
+  // Original $9D:8040 uses the same dynamic slot and ricochet state.
   ancilla_type[k] = 0;
   SpriteSpawnInfo info;
   int j = Sprite_SpawnDynamically(k, 0x1b, &info);

@@ -980,7 +980,8 @@ void GiantMoldorm_DrawSegment_AB(int k, int lookback) {
   cur_sprite_y = moldorm_y_lo[j] | moldorm_y_hi[j] << 8;
   oam_cur_ptr += 0x10;
   oam_ext_cur_ptr += 4;
-  Sprite_DrawMultiple(k, &kGiantMoldorm_SegA_Dmd[(sprite_subtype2[k] >> 1 & 1) * 4], 4, NULL);
+  const DrawMultipleData *tiles = ZeldaAstOriginalCampaign() ? Sprite_AstMoldormTiles(false) : kGiantMoldorm_SegA_Dmd;
+  Sprite_DrawMultiple(k, &tiles[(sprite_subtype2[k] >> 1 & 1) * 4], 4, NULL);
 }
 
 void GiantMoldorm_DrawSegment_C_OrTail(int k, int lookback) {
@@ -8783,6 +8784,11 @@ bool Sprite_AstRunZeldaOpening(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x1b) {
+    if (sprite_D[k] >= 4 || sprite_A[k] >= 4) Die("Invalid original AST arrow draw index");
+    Sprite_1B_Arrow(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xa1) {
     Sprite_AstAttendant(k);
     return;
@@ -8793,6 +8799,10 @@ void SpriteActive_Main(int k) {  // 869271
   }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xe9) {
     if (!Sprite_AstPotionShop(k)) Die("Unsupported original AST potion shop state");
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xb2) {
+    Sprite_B2_PlayerBee(k);
     return;
   }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xe3) {
@@ -8859,6 +8869,12 @@ void SpriteActive_Main(int k) {  // 869271
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xe4) {
     if (sprite_die_action[k] >= 2) Die("Invalid original AST key identity");
     Sprite_E4_SmallKey(k);
+    return;
+  }
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 9) {
+    if (sprite_D[k] >= 16 || sprite_ai_state[k] > 3)
+      Die("Invalid original AST Moldorm direction or state");
+    Sprite_09_GiantMoldorm(k);
     return;
   }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x53) {
@@ -8968,7 +8984,8 @@ void Sprite_09_GiantMoldorm(int k) {  // 869469
   }
 
   Sprite_CheckDamageFromLink(k);
-  bool low_health = (sprite_health[k] < 3);
+  bool original = ZeldaAstOriginalCampaign();
+  bool low_health = !original && (sprite_health[k] < 3);
   sprite_subtype2[k] += low_health ? 2 : 1;
   if (!(frame_counter & (low_health ? 3 : 7)))
     SpriteSfx_QueueSfx3WithPan(k, 0x31);
@@ -8988,7 +9005,7 @@ void Sprite_09_GiantMoldorm(int k) {  // 869469
     link_incapacitated_timer = 24;
     sprite_delay_aux1[k] = 48;
     // For some reason they forgot to or in the sfx.
-    sound_effect_2 = Sprite_CalculateSfxPan(k) | (enhanced_features0 & kFeatures0_MiscBugFixes ? 0x32 : 0);
+    sound_effect_2 = Sprite_CalculateSfxPan(k) | ((original || (enhanced_features0 & kFeatures0_MiscBugFixes)) ? 0x32 : 0);
   }
 
   int j = sprite_D[k] + low_health * 16;
@@ -9006,13 +9023,17 @@ void Sprite_09_GiantMoldorm(int k) {  // 869469
       if (++sprite_G[k] == 3)
         sprite_G[k] = 0, j = 2;
       sprite_ai_state[k] = j;
-      sprite_head_dir[k] = (GetRandomNumber() & 2) - 1;
-      sprite_delay_main[k] = (GetRandomNumber() & 31) + 32;
+      bool carry = j == 2;
+      sprite_head_dir[k] = ((original ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 2) - 1;
+      unsigned delay = (original ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 31;
+      sprite_delay_main[k] = delay + 32 + (original && carry);
     }
     break;
   case 1:  // spinning meander
     if (!sprite_delay_main[k]) {
-      sprite_delay_main[k] = (GetRandomNumber() & 15) + 8;
+      bool carry = false;
+      unsigned delay = (original ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 15;
+      sprite_delay_main[k] = delay + 8 + (original && carry);
       sprite_ai_state[k] = 0;
     } else if (!(sprite_delay_main[k] & 3)) {
       sprite_D[k] = (sprite_D[k] + sprite_head_dir[k]) & 0xf;
@@ -9027,6 +9048,7 @@ void Sprite_09_GiantMoldorm(int k) {  // 869469
         sprite_delay_main[k] = 48;
       } else {
         sprite_D[k] += sign8(dir) ? -1 : 1;
+        if (original) sprite_D[k] &= 15;
       }
     }
     break;
@@ -13992,23 +14014,26 @@ void SpriteDraw_ZirroBomb(int k) {  // 8dd606
   Sprite_DrawMultiple(k, &kBomberPellet_Dmd[(sprite_delay_main[k] >> 2) * 3], 3, NULL);
 }
 
-void PlayerBee_HoneInOnTarget(int j, int k) {  // 8dd631
+bool PlayerBee_HoneInOnTarget(int j, int k) {  // 8dd631
   if (sprite_type[j] != 0x88 && (sprite_flags[j] & 2))
-    return;
+    return sprite_type[j] >= 0x88;
   uint16 x = Sprite_GetX(j);
   uint16 y = Sprite_GetY(j);
   if ((uint16)(cur_sprite_x - x + 16) >= 24 ||
       (uint16)(cur_sprite_y - y - 8) >= 24)
-    return;
+    return true;
   if (sprite_type[j] == 0x75) {
     sprite_E[j] = k + 1;
-    return;
+    return true;
   }
   Ancilla_CheckDamageToSprite_preset(j, 1);
   sprite_F[j] = 15;
+  if (ZeldaAstOriginalCampaign() && sprite_type[j] == 0x56) {sprite_B[k]++;return true;}
   sprite_x_recoil[j] = sprite_x_vel[k] << 1;
   sprite_y_recoil[j] = sprite_y_vel[k] << 1;
   sprite_B[k]++;
+  // Original $8D:D470 leaves carry from ASL of the Y velocity.
+  return (sprite_y_vel[k] & 0x80) != 0;
 }
 
 void Pikit_Draw(int k) {  // 8dd6e6
@@ -18728,7 +18753,8 @@ void SpriteDraw_Moldorm_Head(int k) {  // 9dd993
     { 6,  6, 0x40a0, 2},
   };
   int t = (sprite_subtype2[k] >> 1 & 1) + (sprite_delay_aux1[k] & 2);
-  Sprite_DrawMultiple(k, &kGiantMoldorm_Head_Dmd[t * 4], 4, NULL);
+  const DrawMultipleData *tiles = ZeldaAstOriginalCampaign() ? Sprite_AstMoldormTiles(true) : kGiantMoldorm_Head_Dmd;
+  Sprite_DrawMultiple(k, &tiles[t * 4], 4, NULL);
 }
 
 void SpriteDraw_Moldorm_SegmentC(int k) {  // 9dda5f
@@ -18776,7 +18802,7 @@ void SpriteDraw_Moldorm_Eyeballs(int k, PrepOamCoordsRet *info) {  // 9ddb9e
   for (int i = 1; i >= 0; i--, oam++, r6 += 2) {
     uint16 x = info->x + kGiantMoldorm_Eye_X[r6 & 0xf];
     uint16 y = info->y + kGiantMoldorm_Eye_Y[r6 & 0xf];
-    SetOamHelper0(oam, x, y, kGiantMoldorm_Eye_Char[(r6 + r7) & 0xf], info->flags | kGiantMoldorm_Eye_Flags[(r6 + r7) & 0xf], 2);
+    SetOamHelper0(oam, x, y, (ZeldaAstOriginalCampaign() ? Sprite_AstMoldormEyeChars() : kGiantMoldorm_Eye_Char)[(r6 + r7) & 0xf], info->flags | kGiantMoldorm_Eye_Flags[(r6 + r7) & 0xf], 2);
   }
 }
 
@@ -20951,7 +20977,8 @@ void Sprite_Zazak_Main(int k) {  // 9e919f
       }
       sprite_delay_main[k] = 32;
     }
-    bool carry = true;
+    // Original wall branch reaches the RNG with C clear; timeout sets C.
+    bool carry = !sprite_wallcoll[k];
     sprite_head_dir[k] = kZazak_Dir2[sprite_D[k] * 2 + ((ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 1)];
     sprite_ai_state[k] = 0;
     if (++sprite_C[k] == 4) {
@@ -24801,11 +24828,87 @@ int Sprite_Find_EmptyBottle() {  // 9ede2e
 }
 
 void Bee_HandleInteractions(int k) {  // 9ede44
-  if (submodule_index == 2 && (dialogue_message_index == 0xc8 || dialogue_message_index == 0xca))
+  if (submodule_index == 2 && (ZeldaAstOriginalCampaign() ? dialogue_message_index == 0x49 || dialogue_message_index == 0x50 : dialogue_message_index == 0xc8 || dialogue_message_index == 0xca))
     sprite_delay_aux4[k] = 40;
 }
 
+// Original $9E:DCD8 companion follows the shared movement/draw operations,
+// but has broadcast-specific attack allowance and target selection.
+static void AstPlayerBee(int k) {
+  if (sprite_head_dir[k]>1) Die("Invalid original AST bee variant");
+  if (sprite_ai_state[k]==0) {
+    if (sprite_E[k]) return;
+    if (!((link_bottle_info[0]|link_bottle_info[1]|link_bottle_info[2]|link_bottle_info[3])&8))
+      Die("Unsupported original AST dormant gold bee spawn");
+    sprite_state[k]=0;return;
+  }
+  if (sprite_ai_state[k]==2) {
+    Bee_HandleInteractions(k);
+    if (Sprite_ReturnIfInactive(k)) return;
+    if (!choice_in_multiselect_box) {
+      int j=Sprite_Find_EmptyBottle();
+      if (j>=0) {
+        g_ram[0]=sprite_head_dir[k];
+        link_bottle_info[j]=7+sprite_head_dir[k];
+        Hud_RefreshIcon();sprite_state[k]=0;return;
+      }
+      Sprite_ShowMessageUnconditional(0x50);
+    }
+    sprite_delay_aux4[k]=64;sprite_ai_state[k]=1;return;
+  }
+  if (sprite_ai_state[k]!=1) Die("Invalid original AST bee state");
+  sprite_ignore_projectile[k]=1;
+  Bee_HandleZ(k);
+  SpriteDraw_SingleSmall(k);
+  Bee_HandleInteractions(k);
+  if (Sprite_ReturnIfInactive(k)) return;
+  Bee_Bzzt(k);
+  Sprite_MoveXY(k);
+  unsigned phase=k^frame_counter;
+  sprite_graphics[k]=(phase>>1)&1;
+  if (sprite_head_dir[k]) {
+    Sprite_AstSpawnSparkle(k,phase&1);
+    unsigned ep=g_ram[0x2b2];
+    if (!ep) {
+      if (g_ram[0xf359]!=1) sprite_B[k]=0;
+    } else if (ep==4) {
+      if (g_ram[0x1e0a]) {sprite_B[k]=19;sprite_floor[k]=link_is_on_lower_level;}
+      else if (g_ram[0x1ffff]>=20) sprite_B[k]=20;
+    }
+  }
+  unsigned limit=Sprite_AstBeeAttackLimit(sprite_head_dir[k]);
+  if (sprite_B[k]>=limit) {sprite_defl_bits[k]=64;return;}
+  if (sprite_delay_aux4[k]) return;
+  if (Sprite_CheckDamageFromLink(k)&kCheckDamageFromPlayer_Ne) {
+    Sprite_ShowMessageUnconditional(0x49);sprite_ai_state[k]++;return;
+  }
+  if (phase&3) return;
+  int j=(k*4)&15;
+  bool carry=false;
+  uint16 x=link_x_coord,y=link_y_coord;
+  // Original target scan also excludes projectile $0C, $88 and self.
+  for (unsigned n=0;n<16;n++,j=(j-1)&15) {
+    if (j==k || sprite_state[j]<9 || sprite_type[j]==0x0c || sprite_type[j]==0x88 || sprite_pause[j]) continue;
+    if (!(sprite_flags2[j]&0x80)) {
+      if (sprite_floor[k]!=sprite_floor[j] || sprite_flags4[j]&0x40 || sprite_ignore_projectile[j]) continue;
+    } else if (!sprite_head_dir[k] || !(sprite_bump_damage[j]&0x40)) continue;
+    carry=PlayerBee_HoneInOnTarget(j,k);
+    x=Sprite_GetX(j);y=Sprite_GetY(j);break;
+  }
+  // The exhausted scan returns carry clear. Target coordinate ADCs
+  // explicitly clear carry for each 16-bit addition.
+  unsigned dx=Sprite_AstBeeTargetOffset(Sprite_AstRandom(&carry)&3);
+  carry=(unsigned)(x&255)+dx>255 && (x>>8)==255;
+  unsigned dy=Sprite_AstBeeTargetOffset(Sprite_AstRandom(&carry)&3);
+  x+=dx;y+=dy;
+  if (phase&7) return;
+  ProjectSpeedRet pt=Sprite_ProjectSpeedTowardsLocation(k,x,y,32);
+  sprite_x_vel[k]=pt.x;sprite_y_vel[k]=pt.y;
+  sprite_oam_flags[k]=sprite_oam_flags[k]&~0x40|(sign8(pt.x)?0:0x40);
+}
+
 void Sprite_B2_PlayerBee(int k) {  // 9ede63
+  if (ZeldaAstOriginalCampaign()) {AstPlayerBee(k);return;}
   static const uint8 kGoodBee_Tab0[2] = {0xa, 0x14};
 
   switch (sprite_ai_state[k]) {
@@ -25799,8 +25902,7 @@ void NiceThiefWithGift(int k) {  // 9ef038
   if (Sprite_ReturnIfInactive(k))
     return;
   if (ZeldaAstOriginalCampaign()) {
-    if (sprite_ai_state[k] != 0) Die("AST gift clerk reward not ported");
-    if (!Sprite_AstGiftClerkIdle(k)) Die("AST gift clerk dialogue or contact not ported");
+    if (!Sprite_AstGiftClerkIdle(k)) Die("Unsupported original AST gift clerk operation");
     return;
   }
   Sprite_BehaveAsBarrier(k);

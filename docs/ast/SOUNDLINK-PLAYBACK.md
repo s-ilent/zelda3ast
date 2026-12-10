@@ -34,7 +34,12 @@ polls/minute); the 3660-tick synchronization allowance clamps at the minute
 boundary. The independent native clock is never driven by media. Playback
 streams a bounded 16 KiB PCM cache, uses integer linear sample interpolation,
 and saturating addition to native audio before the existing master volume.
-It preserves mono/stereo output and native bank transfers. It allows at most
+It preserves mono/stereo output and native bank transfers. The original
+radio-control latch ($2197 bit 7) mutes the external programme only. The
+callback retains both native and mixed PCM until submission, so mute changes
+between partial callbacks do not leak already mixed samples or remove native
+SPC. Programme time advances during radio mute; it is not a game pause.
+Samples already submitted to the device cannot be recalled. It allows at most
 100 ms of source lead relative to the latest game clock; a jump or lag beyond
 250 ms seeks to the new position. The existing SDL pause stops audio and game
 advancement. No repeat at EOF, no replacement track: outside supplied coverage
@@ -42,14 +47,19 @@ only native audio remains. Media I/O failures are terminal; selecting media
 requires enabled SDL audio. The user may still launch without media.
 
 This is a nominal offline programme clock, not physical BS-X timing parity.
-Track C's packet replay and radio mute interface are separate work; no historical
-packet stream, radio-control semantics, ending branch audio switching, video,
+Packet replay and the offline radio-control latch are available; no historical
+packet stream, physical receiver timing, ending branch audio switching, video,
 or verified real recording alignment is claimed. No source recordings are in
 Git. The real media must be privately supplied or acquired and aligned.
 
 ## Verification
 
     python3 tests/ast/run_soundlink_audio_test.py
+
+The ROM-free test compiles the actual desktop callback with deterministic PCM
+and a mock SDL sink. It checks mute changes between partial callbacks, the
+volume path, clipping, mapped gaps, timeline continuity and the native-only
+path. This is not an SDL device or real recording acceptance test.
 
 Compile the existing desktop save observer and run `run_desktop_save.py` with
 `--routes --audio-samples 512 --programme-kind japanese-recording` or

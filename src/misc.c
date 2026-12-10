@@ -331,8 +331,11 @@ static bool AstDungeonOperationSupported(void) {
   case 0: case 4: case 5: case 9: case 10: case 22: return true;
   case 1: return subsubmodule_index < 8;
   case 2: return subsubmodule_index < 16;
-  case 8: case 15: case 16: return subsubmodule_index < 2;
+  case 7: return subsubmodule_index < 18;
+  case 8: case 15: case 16: case 20: return subsubmodule_index < 2;
   case 14: return subsubmodule_index < 20;
+  case 18: case 19: return subsubmodule_index < 19;
+  case 23: return subsubmodule_index > 0 && subsubmodule_index <= 32;
   default: return false;
   }
 }
@@ -356,6 +359,13 @@ void Module_MainRouting() {  // 8080b5
   }
   if (ZeldaAstOriginalCampaign() && module == 7 && AstDungeonOperationSupported()) {
     Module07_Dungeon();
+    return;
+  }
+  // The original wire $0F is the boss-victory/return-to-overworld module,
+  // not the ALTTP Triforce room (canonical slot 19).
+  if (ZeldaAstOriginalCampaign() && module == 19) {
+    if (submodule_index >= countof(kModule_BossVictory)) Die("Invalid AST boss exit stage");
+    Module13_BossVictory_Pendant();
     return;
   }
   // Original closing iris for indoor exits and outdoor entrances.
@@ -389,6 +399,10 @@ void Module_MainRouting() {  // 8080b5
   }
   // Shared dialogue module works outdoors as well as indoors. The existing
   // inventory path remains indoor-only until outdoor menu handling is verified.
+  if (ZeldaAstOriginalCampaign() && module == 18) {
+    Module12_GameOver();
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && module == 14 &&
       (submodule_index == 2 || (submodule_index == 1 && player_is_indoors) ||
        submodule_index == 4 || submodule_index == 8 || submodule_index == 9)) {

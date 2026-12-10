@@ -16,12 +16,12 @@ def main(argv=None):
         split = argv.index('--')
         argv, extra = argv[:split], argv[split + 1:]
     parser = argparse.ArgumentParser(description=__doc__, epilog='Pass optional native broadcast arguments after --.')
-    parser.add_argument('episode', type=int, choices=range(1, 5))
+    parser.add_argument('episode', nargs='?', type=int, choices=range(1, 5), help='infer from --rom when omitted')
     parser.add_argument('--data', type=Path, default=ROOT / 'ast-corpus', help='private input/save directory; only the selected episode files are needed')
     parser.add_argument('--rom', type=Path, help='explicit original ROM path for the selected episode')
     parser.add_argument('--supplement', type=Path, help='explicit matching supplemental ROM path for the selected episode')
     parser.add_argument('--exe', type=Path, default=ROOT / ('bin/x64-Debug/zelda3.exe' if sys.platform == 'win32' else 'zelda3'))
-    parser.add_argument('--assets', type=Path, default=ROOT / 'zelda3_assets.dat')
+    parser.add_argument('--assets', type=Path, help='optional authenticated ALTTP asset pack for legacy development fallback')
     parser.add_argument('--config', type=Path, default=ROOT / 'zelda3.ini')
     parser.add_argument('--identity', type=int, choices=range(1, 8), default=1)
     parser.add_argument('--avatar', type=int, choices=(0, 1), default=0)
@@ -34,12 +34,36 @@ def main(argv=None):
     if len(extra) % 2 or any(key not in broadcast_options for key in extra[::2]):
         parser.error('Only native broadcast option/value pairs are accepted after --')
     w = args.episode
-    data, exe, assets, config = (p.resolve() for p in (args.data, args.exe, args.assets, args.config))
+    data, exe, config = (p.resolve() for p in (args.data, args.exe, args.config))
+    assets = args.assets.resolve() if args.assets else None
+    if w is None and args.rom is None:
+        parser.error('Choose an episode or supply --rom for automatic identification')
     original = args.rom.resolve() if args.rom else data / f'BS Zelda no Densetsu - Inishie no Sekiban - Dai-{w}-wa (Japan) (SoundLink).bs'
+    if args.rom:
+        for label, path in (('executable', exe), ('ROM', original)):
+            if not path.is_file():
+                parser.error(f'Missing {label}: {path}')
+        try:
+            info = subprocess.run([str(exe), '--rom-info', str(original)], stdout=subprocess.PIPE, text=True)
+        except OSError as error:
+            parser.error(f'Could not identify ROM: {error}')
+        fields = info.stdout.split()
+        if info.returncode or len(fields) != 2 or fields[1] not in ('1', '2', '3', '4'):
+            parser.error('Native ROM identification failed; see diagnostic above')
+        kind, detected = fields[0], int(fields[1])
+        if w is not None and w != detected:
+            parser.error(f'ROM belongs to episode {detected}, not episode {w}')
+        if kind != 'original':
+            parser.error(f'Identified {kind} episode {detected}; single-ROM restoration launch is not supported yet')
+        if original.stat().st_size != 0x100000:
+            parser.error('Recognized original payload, but native boot currently requires a headerless ROM')
+        w = detected
     supplement = args.supplement.resolve() if args.supplement else data / f'BS Zelda - Kodai no Sekiban (Week {w}).sfc'
-    for label, path in (('executable', exe), ('original SoundLink ROM', original), ('supplemental data ROM', supplement), ('base assets', assets), ('configuration', config)):
+    for label, path in (('executable', exe), ('original SoundLink ROM', original), ('supplemental data ROM', supplement), ('configuration', config)):
         if not path.is_file():
             parser.error(f'Missing {label}: {path}')
+    if assets is not None and not assets.is_file():
+        parser.error(f'Missing base assets: {assets}')
     saves = data / 'saves' / f'identity-{args.identity}-avatar-{args.avatar}'
     dest = saves / f'week-{w}.sram'
     source = dest if dest.exists() else None
@@ -53,7 +77,9 @@ def main(argv=None):
     # validates SRAM, checks identity/episode, and owns atomic persistence.
     command = [str(exe), '--config', str(config), '--campaign', 'ast', '--opening-preview',
                '--episode', str(w), '--rom', str(original), '--supplement', str(supplement),
-               '--assets', str(assets), '--identity', str(args.identity), '--avatar', str(args.avatar), '--modem', 'offline']
+               '--identity', str(args.identity), '--avatar', str(args.avatar), '--modem', 'offline']
+    if assets is not None:
+        command += ['--assets', str(assets)]
     command += ['--sram', str(source)] if source is not None else ['--fresh']
     if not args.read_only:
         try:

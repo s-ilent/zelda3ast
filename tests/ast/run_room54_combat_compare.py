@@ -3,6 +3,9 @@
 import csv, hashlib, json, resource, shutil, signal, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
+if not __debug__:
+    raise SystemExit("Assertions are required for differential probes")
+
 here = Path(__file__).resolve().parent
 source = here.parents[1]
 corpus = Path(sys.argv[1]).resolve()
@@ -47,7 +50,7 @@ with tempfile.TemporaryDirectory() as tmp:
                 path.write_bytes(data)
                 supplements.append(path)
     subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, check=True, stdout=subprocess.DEVNULL)
-    common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
+    common = ['cc', '-O1', '-UNDEBUG', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
     units = [str(p.relative_to(src)) for p in sorted((src / 'src').glob('*.c')) if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')]
     units += [str(p.relative_to(src)) for p in sorted((src / 'snes').glob('*.c'))]
     units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']

@@ -21,6 +21,16 @@ typedef enum AstRomResult {
 AstRomResult AstAuthenticateRoms(const uint8 *original, size_t original_size,
                                  const uint8 *supplement, size_t supplement_size,
                                  unsigned week);
+// Classify known payload revisions without enabling an unsupported launch.
+// A copier header is excluded from the identity of the payload only here;
+// the original boot authentication below the host remains headerless.
+typedef enum AstRomKind {
+  kAstRomUnknown,
+  kAstRomOriginal,
+  kAstRomReconstruction,
+  kAstRomRestoration,
+} AstRomKind;
+AstRomKind AstIdentifyRom(const uint8 *data, size_t size, unsigned *week);
 // Default unmodified asset pack generated from the verified US ALTTP ROM.
 enum { kAstBaseAssetSize = 683888 };
 bool AstAuthenticateBaseAssets(const uint8 *data, size_t size);

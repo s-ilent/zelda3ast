@@ -783,6 +783,16 @@ extern uint32 g_asset_sizes[kNumberOfAssets];
 extern MemBlk FindInAssetArray(int asset, int idx);
 // Caller owns the writable asset buffer for the runtime lifetime.
 bool ZeldaInstallAssetPack(uint8 *data, size_t length);
+// Missing base assets are unsupported operations, not zero-filled data.
+void NORETURN ZeldaMissingAsset(unsigned asset);
+static inline const uint8 *ZeldaAssetPtr(unsigned asset) {
+  if (asset >= kNumberOfAssets || !g_asset_ptrs[asset]) ZeldaMissingAsset(asset);
+  return g_asset_ptrs[asset];
+}
+static inline uint32 ZeldaAssetSize(unsigned asset) {
+  (void)ZeldaAssetPtr(asset);
+  return g_asset_sizes[asset];
+}
 ''' % len(assets))
 
   for i, (k, (tp, data)) in enumerate(assets.items()):
@@ -790,8 +800,8 @@ bool ZeldaInstallAssetPack(uint8 *data, size_t length);
       if tp == 'packed':
         print('#define %s(idx) FindInAssetArray(%d, idx)' % (k, i))
       else:
-        print('#define %s ((%s*)g_asset_ptrs[%d])' % (k, tp, i))
-        print('#define %s_SIZE (g_asset_sizes[%d])' % (k, i))
+        print('#define %s ((%s*)ZeldaAssetPtr(%d))' % (k, tp, i))
+        print('#define %s_SIZE (ZeldaAssetSize(%d))' % (k, i))
     key_sig += k.encode('utf8') + b'\0'
     all_data.append(data)
 

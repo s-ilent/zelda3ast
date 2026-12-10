@@ -622,7 +622,7 @@ void RecoverPositionAfterDrowning() {  // 829583
   subsubmodule_index = 0;
   overworld_screen_transition = 0;
   submodule_index = 0;
-  if (!link_health_current) {
+  if (!(ZeldaAstOriginalCampaign() ? g_ram[0xf36f] : link_health_current)) {
     mapbak_TM = TM_copy;
     mapbak_TS = TS_copy;
     saved_module_for_menu = main_module_index;
@@ -3255,6 +3255,8 @@ uint16 *BufferAndBuildMap16Stripes_X(uint16 *dst) {  // 82f3b9
     for (int j = 0; j < 16; j++) {
       int k = *tmp++;
       if (ZeldaAstOriginalCampaign()) {
+        // The original 16-bit ASL chain wraps the byte index at 64 KiB.
+        k = (uint16)(k * 8) / 8;
         if ((unsigned)k >= 4096) Die("AST stripe tile index out of range");
       } else {
         assert(k < 0xea8);
@@ -3292,6 +3294,8 @@ uint16 *BufferAndBuildMap16Stripes_Y(uint16 *dst) {  // 82f482
     for (int j = 0; j < 16; j++) {
       int k = *tmp++;
       if (ZeldaAstOriginalCampaign()) {
+        // The original 16-bit ASL chain wraps the byte index at 64 KiB.
+        k = (uint16)(k * 8) / 8;
         if ((unsigned)k >= 4096) Die("AST stripe tile index out of range");
       } else {
         assert(k < 0xea8);

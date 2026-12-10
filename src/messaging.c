@@ -604,7 +604,115 @@ draw:
   GameOverText_Draw();
 }
 
+// The original game reuses the iris, faint and fade animation, but
+// replaces the save menu with an automatic cartridge-save/reload path.
+static uint8 ast_recovery_health[21];
+static bool ast_recovery_ready;
+
+static void AstDeathPrepareReload(void) {
+  unsigned palace = BYTE(cur_palace_index_x2);
+  if (!ast_recovery_ready || g_ram[0xf36e] > 160 ||
+      (palace != 0xff && (palace > 26 || (palace & 1))))
+    Die("Invalid original AST death recovery state");
+  unsigned episode = WORD(g_ram[0x2b2]);
+  if (episode > 6 || (episode & 1)) Die("Invalid original AST death episode");
+  music_control = 0xf1;
+  if (player_is_indoors) Dungeon_FlagRoomData_Quadrants();
+  if (link_item_moon_pearl) ForceNonbunnyStatus();
+  g_ram[0xf3cc] = 0;
+  ForceNonbunnyStatus();
+  // Original $8C:91EA, not ALTTP's room-number speed setting.
+  link_is_in_deep_water = link_speed_setting = link_on_conveyor_belt = byte_7E0322 = 0;
+  flag_is_link_immobilized = palette_swap_flag = player_unk1 = link_give_damage = 0;
+  link_actual_vel_y = link_actual_vel_x = link_actual_vel_z = BYTE(link_z_coord) = 0;
+  draw_water_ripples_or_grass = byte_7E0316 = countdown_for_blink = 0;
+  link_player_handler_state = link_visibility_status = 0;
+  Ancilla_TerminateSelectInteractives(0);
+  Link_AstResetSceneProperties();
+  g_ram[0x112] = 0;
+  if (g_ram[0xf3ce] == 6 || g_ram[0xf3ce] == 10 || g_ram[0xf3ce] == 13) g_ram[0xf3ce] = 0;
+  death_var4 = g_ram[0xf36f] = ast_recovery_health[g_ram[0xf36e] >> 3];
+  if (palace != 0xff) g_ram[0xf37e + palace/2] = g_ram[0xf371];
+  Sprite_ResetAll();
+  WORD(g_ram[0xf3e5 + episode])++;
+  death_var5++;
+  if (player_is_indoors) {
+    if (palace != 0xff) death_var4 = 0;
+    else player_is_indoors = 0;
+  }
+  ZeldaAstCommitWorkingSave();
+  ZeldaSetMainModule(5);
+  submodule_index = subsubmodule_index = 0;
+}
+
+static void AstDeathRun(void) {
+  switch (submodule_index) {
+  case 0: submodule_index++; // fall through
+  case 1:
+    sound_effect_ambient_last_death = sound_effect_ambient_last;
+    music_control = 0xf1;
+    sound_effect_ambient = overworld_map_state = 5;
+    link_on_conveyor_belt = byte_7E0322 = link_cape_mode = 0;
+    mapbak_bg1_x_offset = palette_filter_countdown;
+    mapbak_bg1_y_offset = darkening_or_lightening_screen;
+    memcpy(mapbak_palette, aux_palette_buffer, 256);
+    memset(aux_palette_buffer + 32, 0, 192);
+    palette_filter_countdown = darkening_or_lightening_screen = 0;
+    bg1_x_offset = bg1_y_offset = 0;
+    mapbak_CGWSEL = WORD(CGWSEL_copy);
+    some_menu_ctr = 32;
+    hud_floor_changed_timer = 0;
+    Hud_FloorIndicator();
+    flag_update_hud_in_nmi++;
+    submodule_index++;
+    break;
+  case 2:
+    if (!--some_menu_ctr) {
+      IrisSpotlight_close();
+      WOBJSEL_copy = 0x30;
+      W34SEL_copy = 0;
+      submodule_index++;
+    }
+    break;
+  case 3:
+    GameOver_IrisWipe();
+    break;
+  case 4:
+    Death_PlayerSwoon();
+    break;
+  case 5:
+    if (some_menu_ctr) { some_menu_ctr--; break; }
+    PaletteFilter_RestoreBGSubstractiveStrict();
+    main_palette_buffer[0] = main_palette_buffer[32];
+    if (BYTE(darkening_or_lightening_screen) == 0xff) {
+      mosaic_level = mosaic_inc_or_dec = 0;
+      MOSAIC_copy = 3;
+      for (unsigned i=0; i<4; i++) if (link_bottle_info[i] == 6)
+        Die("Unsupported original AST bottled fairy revival");
+      index_of_changable_dungeon_objs[0] = index_of_changable_dungeon_objs[1] = 0;
+      submodule_index++;
+    }
+    break;
+  case 6:
+    palette_sp6r_indoors = 5;
+    HIBYTE(overworld_palette_aux_or_main) = 2;
+    Palette_Load_SpriteEnvironment_Dungeon();
+    Palette_Load_SpriteMain();
+    flag_update_cgram_in_nmi++;
+    submodule_index++;
+    Death_PlayerSwoon();
+    break;
+  case 7:
+    AstDeathPrepareReload();
+    break;
+  default:
+    Die("Unsupported original AST death submodule");
+  }
+  if (submodule_index != 7) LinkOam_Main();
+}
+
 void Module12_GameOver() {  // 89f290
+  if (ZeldaAstOriginalCampaign()) { AstDeathRun(); return; }
   kModule_Death[submodule_index]();
   if (submodule_index != 9)
     LinkOam_Main();
@@ -2127,61 +2235,99 @@ void CopySaveToWRAM() {  // 8ccfbb
   hud_palette = 0;
 }
 
-// Original Japanese dialogue: bank $9C:8000..C072, $FB terminators.
-// This is distinct from the sparse graphics directory at $7F:5B00.
+// Original and restored message streams use the same command-length table
+// in bank $9C, but the restored pointer builder and buffer loader read the
+// expanded stream from $BC. Extract actual operands, not a dormant copy of
+// the original stream. This is data compatibility, not restored boot support.
 static struct {
-  uint8 stream[0x4073];
+  uint8 stream[0x8000];
   uint16 pointers[366], choice_message[2];
-  bool ready;
+  unsigned message_count;
+  uint8 digit_base;
+  bool digit_shifted_store, ready;
 } ast_dialogue;
 
 bool ZeldaConfigureAstDialogue(const uint8 *rom, size_t size) {
   ast_dialogue.ready = false;
-  if (!rom || size != 0x100000) return false;
-  const uint8 *bank = rom + 0xe0000;
+  ast_recovery_ready = false;
+  if (!rom || (size != 0x100000 && size != 0x200000 && size != 0x400000)) return false;
+  bool original = size == 0x100000;
+  const uint8 *death = rom + 9 * 0x8000;
+  // $89:D261 LDA long,X reads the health-after-death table.
+  if (death[0x5261] != 0xbf || death[0x5264] != 0x89) return false;
+  unsigned recovery = WORD(death[0x5262]);
+  if (recovery < 0x8000 || recovery > 0x10000 - sizeof(ast_recovery_health)) return false;
+  memcpy(ast_recovery_health, death + recovery - 0x8000, sizeof(ast_recovery_health));
+  const uint8 *commands = rom + 0xe0000;
+  const uint8 *builder = commands + 0x4097;
+  const uint8 *text = rom + 14 * 0x8000;
+  const uint8 *loader = text + 0x192a;
+  if (memcmp(builder, "\x8b\x4b\xab\xc2\x30\xa9\x00\x80\x8f\xc0\x71\x7f\x85\x08\xa9", 15) ||
+      builder[16] != 0 || memcmp(builder + 17, "\x85\x0a", 2) ||
+      commands[0x40f1] != 0xc9 || memcmp(commands + 0x40f4, "\xd0\xb6\xe2\x30\xab\x6b", 6) ||
+      memcmp(loader, "\xc2\x30\xad\xf0\x1c\x0a\xaa\xbf\xc0\x71\x7f\x85\x04\xa9", 14) ||
+      loader[14] != builder[15] || loader[15] || memcmp(loader + 16, "\x85\x06", 2)) return false;
+  unsigned bank = builder[15], end = WORD(commands[0x40f2]);
+  if (bank != (original ? 0x9c : 0xbc) || end != (original ? 0xc073 : 0xfe5f)) return false;
+  size_t stream_offset = (bank & 0x7f) * 0x8000u, stream_size = end - 0x8000;
+  if (stream_offset + stream_size > size || stream_size > sizeof(ast_dialogue.stream)) return false;
+  const uint8 *stream = rom + stream_offset;
   static const uint8 lengths[] = {1,1,1,1,1,1,1,2,2,2,1};
-  if (memcmp(bank + 0x4073, lengths, sizeof(lengths))) return false;
+  if (memcmp(commands + 0x4073, lengths, sizeof(lengths))) return false;
   unsigned pos = 0, count = 1;
   ast_dialogue.pointers[0] = 0x8000;
-  while (pos < sizeof(ast_dialogue.stream)) {
-    unsigned cmd = bank[pos], n = lengths[cmd < 0xf6 ? 0 : cmd - 0xf5];
+  while (pos < stream_size) {
+    unsigned cmd = stream[pos], n = lengths[cmd < 0xf6 ? 0 : cmd - 0xf5];
     if (cmd == 0xfe) {
-      if (pos + 1 >= sizeof(ast_dialogue.stream)) return false;
-      unsigned ext = bank[pos + 1];
+      if (pos + 1 >= stream_size) return false;
+      unsigned ext = stream[pos + 1];
       if (ext < 0x67 || ext > 0x7f) return false;
-      n += bank[0x4016 + ext] >> 7;
+      n += commands[0x4016 + ext] >> 7;
     }
-    if (n > sizeof(ast_dialogue.stream) - pos) return false;
+    if (n > stream_size - pos) return false;
     pos += n;
     if (cmd == 0xfb) {
-      if (count >= 366) return false;
+      if (count >= countof(ast_dialogue.pointers)) return false;
       ast_dialogue.pointers[count++] = 0x8000 + pos;
     }
   }
-  if (count != 366 || ast_dialogue.pointers[365] != 0xc073) return false;
+  // The authenticated families have different message counts. Preserve the
+  // original count exactly; do not manufacture a missing restored message.
+  if (count != (original ? 366 : 365) || ast_dialogue.pointers[count - 1] != end) return false;
+  // Number glyphs are another actual relocated operand, not a text translation.
+  const uint8 *digits = text + 0x1b6f;
+  if (original) {
+    if (memcmp(digits, "\x09\xa0\x00\xeb\x9f\x00\x12\x7f", 8)) return false;
+    ast_dialogue.digit_base = digits[1];
+    ast_dialogue.digit_shifted_store = false;
+  } else {
+    if (memcmp(digits, "\x18\x69\x34\x00\xe8\x9f\x00\x12\x7f", 9)) return false;
+    ast_dialogue.digit_base = digits[2];
+    ast_dialogue.digit_shifted_store = true;
+  }
   // Original two-choice command: dispatch and indexed message operands.
-  const uint8 *text = rom + 14 * 0x8000;
   if (WORD(text[0x1d1c]) != 0xa1fc || text[0x2243] != 0xbd || text[0x2249] != 0xbd ||
       WORD(text[0x2244]) != 0xa1f8 || WORD(text[0x224a]) != 0xa1f9) return false;
   for (unsigned i = 0; i < 2; i++) {
     ast_dialogue.choice_message[i] = WORD(text[0x21f8 + 2*i]);
-    if (ast_dialogue.choice_message[i] >= 365) return false;
+    if (ast_dialogue.choice_message[i] >= count - 1) return false;
   }
-  memcpy(ast_dialogue.stream, bank, sizeof(ast_dialogue.stream));
-  ast_dialogue.ready = true;
+  memcpy(ast_dialogue.stream, stream, stream_size);
+  ast_dialogue.message_count = count - 1;
+  ast_dialogue.ready = ast_recovery_ready = true;
   return true;
 }
 
 void ZeldaAstBuildMessagePointers(void) {
   if (!ast_dialogue.ready) Die("AST message directory unavailable");
-  for (unsigned i = 0; i < 366; i++)
+  for (unsigned i = 0; i <= ast_dialogue.message_count; i++)
     WORD(g_ram[0x171c0 + i * 2]) = ast_dialogue.pointers[i];
 }
 
 // Original $8E:992A: preserve its mixed-width command/glyph buffer.
 // The stream cursor remains on the terminating $FB; the output gets $7F7F.
 void ZeldaAstLoadDialogueBuffer(void) {
-  if (!ast_dialogue.ready || dialogue_message_index >= 365) Die("Invalid AST message index");
+  if (!ast_dialogue.ready || dialogue_message_index >= ast_dialogue.message_count) Die("Invalid AST message index");
   unsigned start = WORD(g_ram[0x171c0 + dialogue_message_index * 2]);
   if (start != ast_dialogue.pointers[dialogue_message_index]) Die("AST message directory not initialized");
   const uint8 *src = ast_dialogue.stream + start - 0x8000;
@@ -2225,7 +2371,12 @@ void ZeldaAstLoadDialogueBuffer(void) {
           if (param >= 4) Die("Invalid AST dialogue number");
           unsigned v = dialogue_number[param >> 1];
           if (param & 1) v >>= 4;
-          WORD(dst[x]) = (0xa0 + (v & 15)) << 8; x += 2;
+          unsigned glyph = ast_dialogue.digit_base + (v & 15);
+          // Restored $8E:9B6F uses INX before its 16-bit store,
+          // leaving the preceding byte intact. Keep the actual overlap.
+          if (ast_dialogue.digit_shifted_store) WORD(dst[x+1]) = glyph;
+          else WORD(dst[x]) = glyph << 8;
+          x += 2;
         }
         y += 2;
       } else if (ext == 0x6e || (ext >= 0x77 && ext <= 0x7a)) {
@@ -3234,9 +3385,14 @@ void Death_PrepFaint() {  // 8ffa6f
   link_var30d = 0;
   some_animation_timer_steps = 0;
   some_animation_timer = 5;
-  link_hearts_filler = 0;
-  link_health_current = 0;
-  Link_ResetProperties_C();
+  if (ZeldaAstOriginalCampaign()) {
+    g_ram[0xf374] = g_ram[0xf36f] = 0;
+    Link_AstResetEndingProperties();
+  } else {
+    link_hearts_filler = 0;
+    link_health_current = 0;
+    Link_ResetProperties_C();
+  }
   player_on_somaria_platform = 0;
   draw_water_ripples_or_grass = 0;
   link_is_bunny_mirror = 0;

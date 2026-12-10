@@ -144,10 +144,20 @@ static void Parser(unsigned week) {
   assert(!AstBroadcastReplay_Init(NULL, raw, Size()) && !AstBroadcastReplay_Init(&r, NULL, Size()));
 }
 int main(int argc, char **argv) {
-  assert(argc == 3);
+  assert(argc == 3 || (argc == 4 && !strcmp(argv[3], "--invalid-retune")));
   FILE *f = fopen(argv[1], "rb"); assert(f && fread(rom, 1, sizeof(rom), f) == sizeof(rom) && fgetc(f) == EOF); fclose(f);
   unsigned week = atoi(argv[2]); assert(week >= 1 && week <= 4);
   Parser(week);
+  if (argc == 4) {
+    Header(week, kAstBroadcastSynthetic); Append(0, 1, 255, 255);
+    Init(6, 3600, 0, 0);
+    // An out-of-contract retune must not expose the foreign invalid clock.
+    Put(native_ram + 0x1fff7, 0x2344);
+    puts("invalid-retune fixture armed"); fflush(stdout);
+    AstBroadcastReplay_Poll(&replay, native_ram);
+    return 0;
+  }
+
   static const unsigned timers[] = {0, 1, 2, 3599, 3600, 3660, 65535};
   static const unsigned flags[] = {0, 1, 0x100, 0x101};
   for (unsigned mode=0; mode<11; mode++) for (unsigned minute=0; minute<60; minute+=3)
@@ -157,6 +167,23 @@ int main(int argc, char **argv) {
       Deliver(mode,(minute+3)%60,18,0); Step(); Step(); Deliver(0,minute,18,2); Step(); CheckAll();
     }
   printf("week=%u boundary_calls=%llu instructions=%llu\n",week,comparisons,instructions);
+  // The clock checks the transmission ID before it reads any payload bytes.
+  // Foreign packets may contain arbitrary time bytes, even with a clock header.
+  unsigned long long foreign_before = comparisons;
+  for (unsigned mode = 1; mode <= 2; mode++) for (unsigned v = 0; v < 256; v++) {
+    unsigned hour = (v * 73 + 19) & 255;
+    Header(week, kAstBroadcastSynthetic);
+    Append(0, mode, v, hour); Append(2, 0, 6, 18);
+    Init(5, 3, 0, 0);
+    Deliver(mode, v, hour, 0); Step();
+    assert(read_count == 3 && write_count == 0 && replay.pending && replay.cursor == 0);
+    Step();
+    assert(read_count == 3 && write_count == 0 && replay.pending && replay.cursor == 0);
+    Deliver(0, 6, 18, 2); Step(); CheckAll();
+    assert(replay.superseded == 1 && replay.acknowledged == 1 && !replay.pending);
+  }
+  printf("week=%u foreign_payload_calls=%llu\n", week, comparisons - foreign_before);
+
   // Full hour of logical polls, explicit synthetic timestamps. A foreign packet
   // remains pending until the next arrival replaces it. Invalid packets are acked.
   Header(week,kAstBroadcastReconstruction);

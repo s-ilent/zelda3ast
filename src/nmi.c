@@ -232,7 +232,7 @@ void NMI_DoUpdates() {
 
 static void NMI_DoUpdatesInternal(bool cold) {  // 8089e0
   if (!nmi_disable_core_updates) {
-    const uint8 *player_graphics = kLinkGraphics;
+    const uint8 *player_graphics;
     unsigned player_base = 0x8000;
     if (cold) {
       player_graphics = g_ram;
@@ -240,6 +240,8 @@ static void NMI_DoUpdatesInternal(bool cold) {  // 8089e0
     } else if (ZeldaAstOriginalCampaign()) {
       if (g_ram[0x1e7e] != 0x90 && g_ram[0x1e7e] != 0x98) Die("Invalid AST avatar graphics bank");
       player_graphics = ast_avatar_graphics[g_ram[0x1e7e] == 0x98];
+    } else {
+      player_graphics = kLinkGraphics;
     }
     memcpy(&g_zenv.vram[0x4100], &player_graphics[dma_source_addr_0 - player_base], 0x40);
     memcpy(&g_zenv.vram[0x4120], &player_graphics[dma_source_addr_1 - player_base], 0x40);
@@ -316,6 +318,10 @@ static void NMI_DoUpdatesInternal(bool cold) {  // 8089e0
   }
 
   if (nmi_update_tilemap_dst) {
+    if (ZeldaAstOriginalCampaign()) {
+      dma_write(g_zenv.dma, 0x4300, 1);
+      dma_write(g_zenv.dma, 0x4301, 0x18);
+    }
     memcpy(&g_zenv.vram[nmi_update_tilemap_dst * 256], &g_ram[0x10000 + nmi_update_tilemap_src], 0x200);
     nmi_update_tilemap_dst = 0;
   }
@@ -351,6 +357,10 @@ static void NMI_DoUpdatesInternal(bool cold) {  // 8089e0
 }
 
 void NMI_UploadTilemap() {  // 808cb0
+  if (ZeldaAstOriginalCampaign()) {
+    dma_write(g_zenv.dma, 0x4300, 1);
+    dma_write(g_zenv.dma, 0x4301, 0x18);
+  }
   memcpy(&g_zenv.vram[kNmiVramAddrs[BYTE(nmi_load_target_addr)] << 8], &g_ram[0x1000], 0x800);
 
   *(uint16 *)&g_ram[0x1000] = 0;

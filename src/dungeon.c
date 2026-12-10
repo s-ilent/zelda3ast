@@ -2268,8 +2268,8 @@ static uint16 ast_room_chest_masks[6];
 static uint16 ast_harmful_pits[kAstRoomCount];
 static unsigned ast_harmful_pit_count;
 static unsigned ast_chest_directory, ast_chest_bytes;
-static uint8 ast_boss_from[8], ast_boss_to[8], ast_boss_limit[4];
-static uint16 ast_boss_exit_tiles[4];
+static uint8 ast_boss_from[8], ast_boss_to[8], ast_boss_limit[4], ast_boss_prize_mask[9];
+static uint16 ast_boss_exit_tiles[4], ast_common_tile_offsets[11], ast_curtain_tile_offsets[4];
 // Original door image offsets are +8 bytes relative to the ALTTP table.
 static uint16 ast_door_tiles[6442];
 static unsigned ast_room_block_bytes, ast_room_torch_bytes;
@@ -2296,6 +2296,16 @@ bool ZeldaConfigureAstDungeonRooms(const uint8 *rom, size_t size) {
   ast_room_ready = false;
   ast_floor_ready = false;
   if (!rom || size != 0x100000) return false;
+  // Original $81:D22A selects the four 4x4 sword-cut curtain images.
+  const uint8 *curtain = rom + AstRoomOffset(0x81d22a);
+  if (curtain[0] != 0xbf || curtain[3] != 0x81 || memcmp(curtain+4, "\xa8\xa6\x08", 3)) return false;
+  unsigned curtain_tab = AstRoomRead(curtain+1, 2);
+  if (curtain_tab < 0x8000 || curtain_tab > 0xfff8) return false;
+  for (unsigned i = 0; i < 4; i++) {
+    unsigned off = AstRoomRead(rom + AstRoomOffset(0x810000 | curtain_tab) + 2*i, 2);
+    if ((off&1) || off > sizeof(ast_door_tiles)-32) return false;
+    ast_curtain_tile_offsets[i] = off;
+  }
   // Original $87:94EB scans an episode-specific list of damaging pits.
   // The other rooms route to the header's destination, not ALTTP's list.
   const uint8 *pit = rom + AstRoomOffset(0x8794eb);
@@ -2324,14 +2334,25 @@ bool ZeldaConfigureAstDungeonRooms(const uint8 *rom, size_t size) {
     if (!ast_boss_limit[i] || ast_boss_limit[i] > countof(ast_boss_from) || (i && ast_boss_limit[i] <= ast_boss_limit[i-1])) return false;
   for (unsigned i = 0; i < countof(ast_boss_from); i++)
     if (ast_boss_from[i] >= kAstRoomCount || ast_boss_to[i] >= kAstRoomCount) return false;
+  // Original boss shutter tag $15 checks the relocated episode prize byte.
+  const uint8 *prize = rom + AstRoomOffset(0x81c5c5);
+  if (memcmp(prize, "\xad\x0c\x04\x4a\xaa\xaf\x7c\xf3\x7e\x3f", 10) || prize[12] != 0x81)
+    return false;
+  unsigned prize_tab = AstRoomRead(prize + 10, 2);
+  if (prize_tab < 0x8000 || prize_tab > 0x10000 - sizeof(ast_boss_prize_mask)) return false;
+  memcpy(ast_boss_prize_mask, rom + AstRoomOffset(0x810000 | prize_tab), sizeof(ast_boss_prize_mask));
   // The last palace replaces two 2x2 tiles rather than entering the iris.
   // Use the original common-tile descriptor, not an ALTTP tile index.
   const uint8 *tile_op = rom + AstRoomOffset(0x81dd87);
   if (tile_op[0] != 0xbf || tile_op[3] != 0x81) return false;
   unsigned tile_tab = AstRoomRead(tile_op+1,2);
   if (tile_tab < 0x8000 || tile_tab > 0xffea) return false;
-  unsigned tile_off = AstRoomRead(rom + AstRoomOffset(0x810000 | tile_tab) + 20,2);
-  if (tile_off > sizeof(ast_door_tiles)-8 || (tile_off&1)) return false;
+  for (unsigned i = 0; i < countof(ast_common_tile_offsets); i++) {
+    unsigned off = AstRoomRead(rom + AstRoomOffset(0x810000 | tile_tab) + i * 2, 2);
+    if (off > sizeof(ast_door_tiles)-8 || (off&1)) return false;
+    ast_common_tile_offsets[i] = off;
+  }
+  unsigned tile_off = ast_common_tile_offsets[10];
   for (unsigned i = 0; i < 4; i++) ast_boss_exit_tiles[i] = AstRoomRead(rom + AstRoomOffset(0x809ce5) + tile_off + 2*i,2);
   const uint8 *header = rom + AstRoomOffset(0x81b67f);
   const uint8 *pal = rom + AstRoomOffset(0x81b6c8);
@@ -2517,7 +2538,7 @@ void Sprite_HandlePushedBlocks_One(int i) {
 }
 
 void Object_Draw_DoorLeft_3x4(uint16 src, int door) {
-  const uint16 *s = SrcPtr(src);
+  const uint16 *s = DungeonRoomTileSrc(src);
   uint16 *dst = &dung_bg2[dung_door_tilemap_address[door] >> 1];
   for (int i = 0; i < 3; i++) {
     dst[XY(0, 0)] = s[0];
@@ -2529,7 +2550,7 @@ void Object_Draw_DoorLeft_3x4(uint16 src, int door) {
 }
 
 void Object_Draw_DoorRight_3x4(uint16 src, int door) {
-  const uint16 *s = SrcPtr(src);
+  const uint16 *s = DungeonRoomTileSrc(src);
   uint16 *dst = &dung_bg2[dung_door_tilemap_address[door] >> 1];
   for (int i = 0; i < 3; i++) {
     dst[XY(1, 0)] = s[0];
@@ -4744,6 +4765,22 @@ void Dungeon_FlipCrystalPegAttribute() {  // 81c22a
   }
 }
 
+// AST adds three original room tags beyond the shared ALTTP table.
+static void Dungeon_RunRoomTag(int k) {
+  unsigned tag = dung_hdr_tag[k];
+  if (ZeldaAstOriginalCampaign()) {
+    switch (tag) {
+    case 0x40: RoomTag_TorchPuzzleDoor(k); return;
+    case 0x41:
+      if (dung_flag_statechange_waterpuzzle) RoomTag_OperateChestReveal(k);
+      return;
+    case 0x42: RoomTag_TorchPuzzleChest(k); return;
+    }
+  }
+  if (tag >= countof(kDungTagroutines)) Die("Unsupported dungeon room tag");
+  kDungTagroutines[tag](k);
+}
+
 void Dungeon_HandleRoomTags() {  // 81c2fd
   if (!flag_skip_call_tag_routines) {
     Dungeon_DetectStaircase();
@@ -4756,9 +4793,9 @@ void Dungeon_HandleRoomTags() {  // 81c2fd
       return;
 
     g_ram[14] = 0;
-    kDungTagroutines[dung_hdr_tag[0]](0);
+    Dungeon_RunRoomTag(0);
     g_ram[14] = 1;
-    kDungTagroutines[dung_hdr_tag[1]](1);
+    Dungeon_RunRoomTag(1);
   }
   flag_skip_call_tag_routines = 0;
 }
@@ -4924,6 +4961,17 @@ void RoomTag_RoomTrigger_BlockDoor(int k) {  // 81c4e7
 
 // Used for bosses
 void RoomTag_PrizeTriggerDoorDoor(int k) {  // 81c508
+  if (ZeldaAstOriginalCampaign()) {
+    unsigned palace = BYTE(cur_palace_index_x2) >> 1;
+    if (!ast_room_ready || palace >= countof(ast_boss_prize_mask)) Die("Invalid original AST boss shutter palace");
+    if (g_ram[0xf37c] & ast_boss_prize_mask[palace]) {
+      dung_flag_trapdoors_down = dung_cur_door_pos = door_animation_step_indicator = 0;
+      // Original $81:C5E2 special final-room branch retains the current submodule.
+      if (!(g_ram[0x2b2] == 6 && BYTE(dungeon_room_index) == 0x25)) submodule_index = 5;
+      dung_hdr_tag[k] = 0;
+    }
+    return;
+  }
   int t = savegame_is_darkworld ? link_has_crystals : link_which_pendants;
   if (t & kDungeonCrystalPendantBit[BYTE(cur_palace_index_x2) >> 1]) {
     dung_flag_trapdoors_down = 0;
@@ -4995,7 +5043,7 @@ void RoomTag_TorchPuzzleDoor(int k) {  // 81c629
   for (int i = 0; i < 16; i++)
     if (dung_object_tilemap_pos[i] & 0x8000)
       j++;
-  int down = (j < 4);
+  int down = j < (ZeldaAstOriginalCampaign() && dung_hdr_tag[k] == 0x40 ? 2 : 4);
   if (down != dung_flag_trapdoors_down) {
     dung_flag_trapdoors_down = down;
     dung_cur_door_pos = 0;
@@ -5105,6 +5153,8 @@ void RoomTag_TriggerChest(int k) {  // 81c7cc
 }
 
 void RoomTag_OperateChestReveal(int k) {  // 81c7d8
+  if (ZeldaAstOriginalCampaign() && (!dung_num_chests_x2 || (dung_num_chests_x2 & 1) || dung_num_chests_x2 > 12))
+    Die("Invalid original AST chest reveal count");
   dung_hdr_tag[k] = 0;
   vram_upload_offset = 0;
   WORD(overworld_map_state) = 0;
@@ -5116,7 +5166,7 @@ void RoomTag_OperateChestReveal(int k) {  // 81c7d8
     WORD(dung_bg2_attr_table[pos + XY(0, 1)]) = attr;
     attr += 0x101;
 
-    const uint16 *src = SrcPtr(0x149c);
+    const uint16 *src = DungeonRoomTileSrc(0x149c);
     dung_bg2[pos + XY(0, 0)] = src[0];
     dung_bg2[pos + XY(0, 1)] = src[1];
     dung_bg2[pos + XY(1, 0)] = src[2];
@@ -5155,7 +5205,7 @@ void RoomTag_TorchPuzzleChest(int k) {  // 81c8ae
   for (int i = 0; i < 16; i++)
     if (dung_object_tilemap_pos[i] & 0x8000)
       j++;
-  if (j >= 4)
+  if (j >= (ZeldaAstOriginalCampaign() && dung_hdr_tag[k] == 0x42 ? 2 : 4))
     RoomTag_OperateChestReveal(k);
 }
 
@@ -5497,6 +5547,18 @@ done:
   return true;
 }
 
+// $81:D2A4 invokes the original four-stripe builder, then uses its
+// advanced DP address for panning, including vertical packets.
+static void Dungeon_AstSwordContactUpload(unsigned addr) {
+  if ((addr & 1) || addr + 390 >= 0x4000)
+    Die("Invalid original AST sword-door stripe address");
+  Dungeon_PrepOverlayDma_nextPrep(0, addr);
+  addr += ((addr & 0x3f) >= 0x3a) ? 8 : 512;
+  WORD(g_ram[8]) = addr;
+  sound_effect_1 = 30 | CalculateSfxPan_Arbitrary((addr & 0x7f) * 2);
+  nmi_copy_packets_flag = 1;
+}
+
 void Dungeon_ProcessTorchesAndDoors() {  // 81ce70
   static const int16 kDungLinkOffs1X[] = { 0, 0, -1, 17 };
   static const int16 kDungLinkOffs1Y[] = { 7, 24, 8, 8 };
@@ -5512,6 +5574,9 @@ void Dungeon_ProcessTorchesAndDoors() {  // 81ce70
   }
 
   if (!flag_is_link_immobilized) {
+    // Original $81:CF76 retains the facing byte in DP $08. The sword
+    // contact path below consumes it even for non-slashable doors.
+    if (ZeldaAstOriginalCampaign()) WORD(g_ram[8]) = link_direction_facing;
     int dir = link_direction_facing >> 1;
     int pos = ((link_y_coord + kDungLinkOffs1Y[dir]) & 0x1f8) << 3;
     pos |= ((link_x_coord + kDungLinkOffs1X[dir]) & 0x1f8) >> 3;
@@ -5614,12 +5679,28 @@ not_openable:
     WriteAttr2(pos + XY(0, 1), 0x202);
     static const uint16 kSrcTiles1[] = { 0x7ea, 0x80a, 0x80a, 0x82a };
     addr = (pos - XY(1, 1)) * 2;
+    if (ZeldaAstOriginalCampaign()) {
+      if (!ast_room_ready || addr < 0 || addr + 390 >= 0x4000)
+        Die("Invalid original AST curtain address");
+      RoomDraw_Object_Nx4(4, ast_door_tiles + ast_curtain_tile_offsets[attr & 3] / 2, &dung_bg2[addr >> 1]);
+      Dungeon_AstSwordContactUpload(addr);
+      return;
+    }
     RoomDraw_Object_Nx4(4, SrcPtr(kSrcTiles1[attr & 3]), &dung_bg2[addr >> 1]);
   } else {
     dung_cur_door_pos = pos;
-    int k = attr & 0xf;
+    int k = (ZeldaAstOriginalCampaign() ? dung_bg2_attr_table[pos] : attr) & 0xf;
 
     uint8 door_type = door_type_and_slot[k];
+    if (ZeldaAstOriginalCampaign()) {
+      // $81:D260 tests the unmasked slot, then masks bit zero of the type.
+      // Its non-$32 branch jumps to the common stripe builder at $81:D2A4
+      // instead of returning. DP $08 is intentionally inherited.
+      if ((door_type & 0xfe) == kDoorType_Slashable)
+        Die("Unsupported original AST slashable door graphics");
+      Dungeon_AstSwordContactUpload(WORD(g_ram[8]));
+      return;
+    }
     if (door_type != kDoorType_Slashable)
       return;
     sound_effect_2 = 27;
@@ -6147,7 +6228,14 @@ void Dungeon_UpdateTileMapWithCommonTile(int x, int y, uint8 v) {  // 81e7a9
 void Dungeon_PrepSpriteInducedDma(int x, int y, uint8 v) {  // 81e7df
   static const uint16 kPrepSpriteInducedDma_Srcs[10] = { 0xe0, 0xade, 0x5aa, 0x198, 0x210, 0x218, 0x1f3a, 0xeaa, 0xeb2, 0x140 };
   int pos = ((y + 1) & 0x1f8) << 3 | (x & 0x1f8) >> 3;
-  const uint16 *src = SrcPtr(kPrepSpriteInducedDma_Srcs[v >> 1]);
+  const uint16 *src;
+  if (ZeldaAstOriginalCampaign()) {
+    if (!ast_room_ready || (v & 1) || (v >> 1) >= countof(ast_common_tile_offsets))
+      Die("Unsupported original AST common tile selector");
+    src = ast_door_tiles + ast_common_tile_offsets[v >> 1] / 2;
+  } else {
+    src = SrcPtr(kPrepSpriteInducedDma_Srcs[v >> 1]);
+  }
   uint16 *dst = &vram_upload_data[vram_upload_offset >> 1];
   dst[0] = Dungeon_MapVramAddr(pos + 0);
   dst[3] = Dungeon_MapVramAddr(pos + 64);
@@ -6744,7 +6832,7 @@ void DrawDoorToTileMap_North(int door, int r4_door) {  // 81fad7
 }
 
 void Object_Draw_DoorUp_4x3(uint16 src, int door) {  // 81fae3
-  const uint16 *s = SrcPtr(src);
+  const uint16 *s = DungeonRoomTileSrc(src);
   uint16 *dst = &dung_bg2[dung_door_tilemap_address[door] >> 1];
   for (int i = 0; i < 4; i++) {
     dst[XY(0, 0)] = s[0];
@@ -6790,7 +6878,7 @@ void DrawDoorToTileMap_South(int door, int r4_door) {  // 81fb8e
 }
 
 void Object_Draw_DoorDown_4x3(uint16 src, int door) {  // 81fb9b
-  const uint16 *s = SrcPtr(src);
+  const uint16 *s = DungeonRoomTileSrc(src);
   uint16 *dst = &dung_bg2[dung_door_tilemap_address[door] >> 1];
   for (int i = 0; i < 4; i++) {
     dst[XY(0, 1)] = s[0];
@@ -7574,6 +7662,15 @@ void Module07_07_0F_FallingFadeIn() {  // 828ea1
   if (BYTE(darkening_or_lightening_screen))
     return;
   HIBYTE(tiledetect_which_y_pos[0]) = HIBYTE(link_y_coord) + (BYTE(link_y_coord) >= BYTE(tiledetect_which_y_pos[0]));
+  if (ZeldaAstOriginalCampaign()) {
+    // Original $82:8F4F/$8F5E branches both return at $8F70.
+    if ((BYTE(cur_palace_index_x2) == 6 && BYTE(dungeon_room_index) == 0x36) ||
+        (BYTE(cur_palace_index_x2) == 12 && BYTE(dungeon_room_index) == 0x21))
+      return;
+    dung_cur_floor--;
+    Dungeon_PlayBlipAndCacheQuadrantVisits();
+    return;
+  }
   Dungeon_SetBossMusicUnorthodox();
   if (BYTE(dungeon_room_index) == 0x89 || BYTE(dungeon_room_index) == 0x4f)
     return;
@@ -7605,7 +7702,7 @@ void Module07_07_10_LandLinkFromFalling() {  // 828ee0
 void Module07_07_11_CacheRoomAndSetMusic() {  // 828efa
   if (overworld_map_state == 5) {
     ResetThenCacheRoomEntryProperties();
-    Dungeon_PlayMusicIfDefeated();
+    if (!ZeldaAstOriginalCampaign()) Dungeon_PlayMusicIfDefeated();
     Graphics_LoadChrHalfSlot();
   }
 }

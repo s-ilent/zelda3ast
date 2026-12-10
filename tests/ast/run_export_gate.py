@@ -20,8 +20,8 @@ import zipfile
 # The export allowlist must be known before importing authenticated modules.
 A_PROBES = ('original_overworld_loading_reconcile_probe', 'original_overworld_transition_probe',
             'original_overworld_scroll_transition_probe', 'original_overworld_entrance_probe',
-            'original_overworld_reentry_reconcile_probe', 'original_overworld_actor_probe', 'original_custom_actor_probe', 'original_buzzblob_active_probe', 'original_weather_route_chain_probe', 'original_witch_idle_probe', 'original_ledge_hop_probe', 'original_oam_prep_probe', 'original_crab_active_probe', 'original_palette_rows_probe', 'original_vertical_hop_probe', 'original_swimming_probe', 'original_waterfall_probe', 'original_room_actor_prep_probe','original_fairy_movement_probe','original_fairy_active_probe','original_cached_exit_probe','original_waterdrop_probe','original_potion_prep_probe','original_potion_active_probe','original_armos_active_probe','original_octorok_prep_probe','original_octorok_active_probe','original_no_prize_death_probe','original_intraroom_stairs_probe','original_spiral_stairs_probe','original_locked_door_probe')
-A_WRAPPED = ('original_overworld_loading_reconcile_probe', 'original_overworld_reentry_reconcile_probe','original_spiral_stairs_probe','original_locked_door_probe')
+            'original_overworld_reentry_reconcile_probe', 'original_overworld_actor_probe', 'original_custom_actor_probe', 'original_buzzblob_active_probe', 'original_weather_route_chain_probe', 'original_witch_idle_probe', 'original_ledge_hop_probe', 'original_oam_prep_probe', 'original_crab_active_probe', 'original_palette_rows_probe', 'original_vertical_hop_probe', 'original_swimming_probe', 'original_waterfall_probe', 'original_room_actor_prep_probe','original_fairy_movement_probe','original_fairy_active_probe','original_cached_exit_probe','original_waterdrop_probe','original_potion_prep_probe','original_potion_active_probe','original_armos_active_probe','original_octorok_prep_probe','original_octorok_active_probe','original_no_prize_death_probe','original_intraroom_stairs_probe','original_spiral_stairs_probe','original_locked_door_probe','original_interroom_stairs_probe','original_falling_transition_probe','original_room_puzzle_probe','original_sword_door_probe','original_boss_return_probe','original_floor_hud_probe')
+A_WRAPPED = ('original_overworld_loading_reconcile_probe', 'original_overworld_reentry_reconcile_probe','original_spiral_stairs_probe','original_locked_door_probe','original_interroom_stairs_probe','original_falling_transition_probe','original_room_puzzle_probe','original_sword_door_probe','original_boss_return_probe')
 
 SOURCE_DIRS = ('assets', 'other', 'snes', 'src', 'third_party')
 PROBES = ('original_overworld_properties_probe', 'original_overworld_exit_probe',
@@ -192,7 +192,7 @@ def main():
             save_report()
             run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, stdout=subprocess.DEVNULL)
             assets = src / 'zelda3_assets.dat'
-            common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
+            common = ['cc', '-O1', '-UNDEBUG', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
             def build_objects(root, objdir, flags):
                 objdir.mkdir()
                 units = [str(p.relative_to(root)) for p in sorted((root / 'src').glob('*.c')) if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')] + [str(p.relative_to(root)) for p in sorted((root / 'snes').glob('*.c'))] + ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']

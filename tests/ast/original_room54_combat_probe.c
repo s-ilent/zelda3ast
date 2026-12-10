@@ -29,12 +29,12 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 // read by the native callback. The fixture is not physical PPU timing.
 static uint8 samples[2];
 static unsigned native_samples, reference_samples;
-static bool patrol, moving_attack, progression, broadcast;
+static bool patrol, moving_attack, progression, broadcast, bow_route;
 static unsigned patrol_seed;
 static uint8 PatrolSample(unsigned index) { return (uint8)(index * 73 + patrol_seed); }
 static uint8 SampleCounter(void *unused) {
   if (patrol) return PatrolSample(native_samples++);
-  if ((progression || broadcast) && native_samples >= 2) return (uint8)(native_samples++ * 73 + 29);
+  if ((progression || broadcast || bow_route) && native_samples >= 2) return (uint8)(native_samples++ * 73 + 29);
   assert(native_samples < 2);
   return samples[native_samples++];
 }
@@ -43,7 +43,7 @@ uint8_t __wrap_ppu_read(Ppu *p, uint8_t adr) {
   if (adr == 0x3c && patrol) return PatrolSample(reference_samples++);
   if (adr == 0x3c && reference_samples < 2)
     return samples[reference_samples++];
-  if (adr == 0x3c && (progression || broadcast)) return (uint8)(reference_samples++ * 73 + 29);
+  if (adr == 0x3c && (progression || broadcast || bow_route)) return (uint8)(reference_samples++ * 73 + 29);
   return __real_ppu_read(p, adr);
 }
 static unsigned ScoreGoal(void) {
@@ -60,9 +60,13 @@ int main(int argc, char **argv) {
   unsigned potion_kind = potion ? atoi(argv[5]+7) : 0;
   assert(!potion || potion_kind==3 || potion_kind==4 || potion_kind==5 || potion_kind==9);
   bool power_expiry = !strcmp(argv[5], "power-expiry");
+  bow_route = !strcmp(argv[5], "bow-route");
   bool acquisition = !strcmp(argv[5], "acquisition");
-  bool bomb_route = !strcmp(argv[5], "bomb-route");
-  progression = bomb_route || acquisition || !strcmp(argv[5], "progression");
+  bool basement_route = !strcmp(argv[5], "basement-route");
+  bool stalfos_route = basement_route || !strcmp(argv[5], "stalfos-route");
+  bool bomb_route = stalfos_route || !strcmp(argv[5], "bomb-route");
+  bool recovery = !strcmp(argv[5], "death-recovery");
+  progression = bomb_route || recovery || acquisition || !strcmp(argv[5], "progression");
   moving_attack = !strcmp(argv[5], "moving-attack");
   patrol = moving_attack || !strncmp(argv[5], "patrol-", 7);
   if (patrol) {
@@ -72,7 +76,7 @@ int main(int argc, char **argv) {
   bool contact = patrol || !strcmp(argv[5], "contact");
   bool no_source = !strcmp(argv[5], "no-source");
   unsigned expected_drop_mask = 0, expected_score = 0;
-  if (broadcast || potion || power_expiry || progression || !strcmp(argv[5], "sword")) {
+  if (bow_route || broadcast || potion || power_expiry || progression || !strcmp(argv[5], "sword")) {
     samples[0] = samples[1] = 255; expected_drop_mask = 3; expected_score = 6;
   } else if (!strcmp(argv[5], "right-only")) {
     samples[0] = 0; samples[1] = 1; expected_drop_mask = 2; expected_score = 5;
@@ -85,10 +89,14 @@ int main(int argc, char **argv) {
   assert(argc==6 || boundary_test);
   size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
   unsigned week=atoi(argv[3]); assert(os==0x100000 && week==1);
-  assert(ZeldaInstallAssetPack(assets,as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
-  assert(Sprite_ConfigureAst(orig,os,week,false));
-  assert(ZeldaConfigureAstCampaign(orig,os,week)); assert(ZeldaAstOriginalCampaign());
-  size_t fs; supplement=ReadWholeFile(argv[4],&fs); assert(ZeldaConfigureAstDungeonFloors(supplement,fs));
+  if (!assets || !ZeldaInstallAssetPack(assets,as)) abort();
+  ZeldaInitializeAst();
+  if (!g_zenv.sram || g_zenv.sram_size != 0x4000) abort();
+  ZeldaSetLanguage(NULL);
+  if (!Sprite_ConfigureAst(orig,os,week,false) ||
+      !ZeldaConfigureAstCampaign(orig,os,week) || !ZeldaAstOriginalCampaign()) abort();
+  size_t fs; supplement=ReadWholeFile(argv[4],&fs);
+  if (!supplement || !ZeldaConfigureAstDungeonFloors(supplement,fs)) abort();
   static const unsigned starts[]={0xcee6,0xdd8a,0xe0a0,0xe721}, ends[]={0xd1ba,0xe05e,0xe374,0xe9f5};
   unsigned start=starts[week-1], end=ends[week-1];
   uint8 ref_ram[0x20000]; Snes *sn=snes_init(ref_ram); original_map=true; cart_load(sn->cart,1,orig,os,0x4000);
@@ -135,8 +143,12 @@ int main(int argc, char **argv) {
     g_ram[0xf360]=ref_ram[0xf360]=0x35;g_ram[0xf361]=ref_ram[0xf361]=0x42;g_ram[0xf362]=ref_ram[0xf362]=0;
     g_ram[0xf363]=ref_ram[0xf363]=0x35;g_ram[0xf364]=ref_ram[0xf364]=0x42;g_ram[0xf365]=ref_ram[0xf365]=0;
     g_ram[0x202]=ref_ram[0x202]=f;g_ram[0x203]=ref_ram[0x203]=0;
-    if(bomb_route){ // Warm-save bomb ownership and selection; use only input after initialization.
+    if (bow_route) { // Warm-save bow selection; no injection after initialization.
+      g_ram[0x202]=ref_ram[0x202]=1;
+    }
+    if(bomb_route || recovery){ // Warm-save bomb ownership; controller-only after initialization.
       g_ram[0xf342]=ref_ram[0xf342]=4;g_ram[0x202]=ref_ram[0x202]=3;
+      if(stalfos_route) g_ram[0xf36f]=ref_ram[0xf36f]=80;
     }
     if(power_expiry) WORD(g_ram[0x2b6])=WORD(ref_ram[0x2b6])=512;
     if(potion){
@@ -200,7 +212,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=broadcast ? (ether?810:1010) : bomb_route ? 3070 : potion || power_expiry ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
+    unsigned last_frame=basement_route ? 10950 : stalfos_route ? 7300 : bow_route ? 1200 : recovery ? 3150 : broadcast ? (ether?810:1010) : bomb_route ? 3070 : potion || power_expiry ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -215,13 +227,20 @@ int main(int argc, char **argv) {
     unsigned chest_score=0, potion_frame=0, potion_return=0, potion_walk=0;
     unsigned expired=0, spark_first=0, spark_last=0;
     unsigned bomb_placed=0, wall_opened=0, debris_started=0, debris_retired=0, passage_crossed=0;
+    unsigned stalfos_hit=0, stalfos_death=0, stalfos_prize=0, stalfos_retired=0, stalfos_exit=0, stalfos_control=0;
     if(power_expiry) assert(WORD(g_ram[0x2b6])>0);
+    unsigned bow_shots=0, bow_fired=0, bow_hit=0, bow_drop=0, bow_collect=0;
+    unsigned bow_wall_ticks=0, bow_flight_ticks=0;
+    uint8 initial_arrows=g_ram[0xf379];
     unsigned spell_start=0, spell_end=0, spell_walk=0, spell_affected=0;
+    unsigned died=0, saved=0, recovered=0, recovery_walk=0;
+    uint16 initial_deaths=WORD(g_ram[0xf3e5]);
     uint8 initial_keys=g_ram[0xf371];
     uint8 initial_health=g_ram[0xf36f];
     uint16 initial_damage=WORD(g_ram[0xf3ed]);
     for(unsigned frame=1;frame<=last_frame+boundary_test;frame++) {
-    assert(g_ram[0x10]==3 || ((acquisition || potion) && g_ram[0x10]==0xa));
+    assert(g_ram[0x10]==3 || ((acquisition || potion || stalfos_route) && g_ram[0x10]==0xa) ||
+        (recovery && (g_ram[0x10]==0xe || g_ram[0x10]==1)));
     uint16 input=frame<19 ? 0 : frame<60 ? 0x10 : frame<145 ? 0x40 :
         frame<195 ? 0x10 : frame==195 ? 0x100 : frame<230 ? 0 :
         frame==230 ? 0x100 : frame<260 ? 0 : frame<265 ? 0x40 :
@@ -242,6 +261,13 @@ int main(int argc, char **argv) {
         frame<1737 ? 0x80 : frame<1951 ? 0x10 : frame==1951 || frame==1986 ? 0x100 :
         frame<2020 ? 0 : frame<2038 ? 0x10 : frame<2049 ? 0x40 : frame<2600 ? 0x10 : 0x20;
     }
+    if (bow_route && frame>=460) {
+      // Aim at the original room's western Popo, fire and collect its drop.
+      // Later two shots deliberately hit walls and expire during normal play.
+      input=frame<468?0x40:frame==469?0x10:frame==470?2:
+        frame>=530&&frame<577?0x10:frame>=577&&frame<581?0x80:
+        frame==660||frame==900?2:frame>=870&&frame<880?0x80:0;
+    }
     if (power_expiry && frame>655) input=0;
     if (potion && frame>655)
       input=frame==660 ? 2 : frame>=820 && frame<835 ? 0x20 : 0;
@@ -250,6 +276,111 @@ int main(int argc, char **argv) {
       // retreat, then cross the passage after the debris retires.
       input=frame<2500?0x10:frame<2558?0x40:frame<2607?0x10:frame==2609?2:
         frame>=2618&&frame<2650?0x80:frame>=2860&&frame<2970?0x40:0;
+    }
+    if(stalfos_route && frame>=3070) {
+      // Frozen controller replay through room $43: chest, Stalfos fight,
+      // prize retirement, eastern shutter and transition to room $44.
+      // The attack sequence was recorded from controller decisions, not
+      // native/reference state injection. Apply identical inputs to both.
+      static const struct {uint16 until, input;} replay[] = {
+        {3410, 0x40},
+        {3450, 0x0},
+        {3490, 0x20},
+        {3500, 0x0},
+        {3520, 0x40},
+        {3530, 0x0},
+        {3550, 0x10},
+        {3552, 0x0},
+        {3553, 0x100},
+        {3750, 0x0},
+        {3751, 0x100},
+        {3850, 0x0},
+        {3884, 0x20},
+        {3890, 0x0},
+        {3900, 0x80},
+        {3910, 0x0},
+        {3930, 0x10},
+        {3932, 0x0},
+        {3933, 0x100},
+        {4150, 0x0},
+        {4151, 0x100},
+        {4260, 0x0},
+        {4276, 0x20},
+        {4280, 0x0},
+        {4310, 0x40},
+        {4320, 0x0},
+        {4385, 0x10},
+        {4390, 0x0},
+        {4420, 0x80},
+        {4430, 0x0},
+        {4720, 0x10},
+        {4760, 0x0},
+        {4803, 0x40},
+        {4810, 0x0},
+        {4827, 0x20},
+        {4835, 0x0},
+        {4836, 0x10},
+        {4837, 0x0},
+        {4838, 0x100},
+        {5050, 0x0},
+        {5051, 0x100},
+        {5101, 0x0},
+        {5115, 0x80},
+        {5116, 0x0},
+        {5117, 0x1},
+        {5150, 0x0},
+        {5164, 0x80},
+        {5165, 0x0},
+        {5166, 0x1},
+        {5210, 0x0},
+        {5211, 0x1},
+        {5250, 0x0},
+        {5251, 0x1},
+        {5290, 0x0},
+        {5291, 0x1},
+        {5601, 0x0},
+        {5613, 0x40},
+        {5618, 0x20},
+        {5620, 0x40},
+        {5622, 0x20},
+        {5623, 0x0},
+        {5625, 0x40},
+        {5627, 0x20},
+        {5628, 0x0},
+        {5630, 0x40},
+        {5632, 0x20},
+        {5633, 0x0},
+        {5635, 0x40},
+        {5637, 0x20},
+        {5638, 0x0},
+        {5640, 0x40},
+        {5653, 0x20},
+        {5654, 0x0},
+        {5655, 0x20},
+        {5660, 0x0},
+        {5661, 0x1},
+        {5662, 0x20},
+        {5665, 0x0},
+        {5672, 0x40},
+        {6301, 0x0},
+        {6315, 0x20},
+        {6440, 0x40},
+        {6601, 0x0},
+        {6603, 0x20},
+        {6605, 0x0},
+        {6800, 0x40},
+        {6901, 0x0},
+        {7140, 0x80},
+        {7301, 0x0},
+      };
+      input=0;
+      for(unsigned j=0;j<sizeof(replay)/sizeof(replay[0]);j++)
+        if(frame<replay[j].until){input=replay[j].input;break;}
+    }
+    if(recovery && frame>=2486) {
+      // The same real dungeon route; intentionally remain close to the bomb.
+      input=frame<2500?0x10:frame<2548?0x40:frame<2560?0x10:frame==2562?2:
+          frame>=3020&&frame<3040?0x10:0;
     }
     if (acquisition && frame>=2486) {
       // Same naturally navigated dungeon route, then approach the real
@@ -261,6 +392,55 @@ int main(int argc, char **argv) {
       if (frame==2611) chest_score=WORD(g_ram[0xf3f5]) | ((unsigned)g_ram[0xf3f7]<<16);
     }
     if (broadcast && frame>=470) input = (ether ? frame>=650 && frame<675 : frame>=845 && frame<860) ? 0x20 : 0;
+    if(basement_route) {
+      // Frozen controller input only, captured from the natural basement route.
+      static const struct {uint16 until, input;} replay[] = {
+        {19, 0x0}, {60, 0x10}, {145, 0x40}, {195, 0x10}, {196, 0x100},
+        {230, 0x0}, {231, 0x100}, {260, 0x0}, {265, 0x40}, {470, 0x10},
+        {473, 0x1}, {560, 0x0}, {578, 0x10}, {586, 0x40}, {606, 0x80},
+        {620, 0x10}, {644, 0x40}, {656, 0x0}, {711, 0x20}, {771, 0x80},
+        {801, 0x20}, {802, 0x100}, {837, 0x0}, {838, 0x100}, {867, 0x0},
+        {901, 0x20}, {949, 0x40}, {1101, 0x20}, {1111, 0x40}, {1160, 0x20},
+        {1320, 0x80}, {1451, 0x10}, {1473, 0x20}, {1489, 0x80}, {1651, 0x10},
+        {1652, 0x100}, {1686, 0x0}, {1687, 0x100}, {1720, 0x0}, {1737, 0x80},
+        {1951, 0x10}, {1952, 0x100}, {1986, 0x0}, {1987, 0x100}, {2020, 0x0},
+        {2038, 0x10}, {2049, 0x40}, {2500, 0x10}, {2558, 0x40}, {2607, 0x10},
+        {2609, 0x0}, {2610, 0x2}, {2618, 0x0}, {2650, 0x80}, {2860, 0x0},
+        {2970, 0x40}, {3070, 0x0}, {3410, 0x40}, {3450, 0x0}, {3490, 0x20},
+        {3500, 0x0}, {3520, 0x40}, {3530, 0x0}, {3550, 0x10}, {3552, 0x0},
+        {3553, 0x100}, {3750, 0x0}, {3751, 0x100}, {3850, 0x0}, {3884, 0x20},
+        {3890, 0x0}, {3900, 0x80}, {3910, 0x0}, {3930, 0x10}, {3932, 0x0},
+        {3933, 0x100}, {4150, 0x0}, {4151, 0x100}, {4260, 0x0}, {4276, 0x20},
+        {4280, 0x0}, {4310, 0x40}, {4320, 0x0}, {4385, 0x10}, {4390, 0x0},
+        {4420, 0x80}, {4430, 0x0}, {4720, 0x10}, {4760, 0x0}, {4803, 0x40},
+        {4810, 0x0}, {4827, 0x20}, {4835, 0x0}, {4836, 0x10}, {4837, 0x0},
+        {4838, 0x100}, {5050, 0x0}, {5051, 0x100}, {5101, 0x0}, {5115, 0x80},
+        {5116, 0x0}, {5117, 0x1}, {5150, 0x0}, {5164, 0x80}, {5165, 0x0},
+        {5166, 0x1}, {5210, 0x0}, {5211, 0x1}, {5250, 0x0}, {5251, 0x1},
+        {5290, 0x0}, {5291, 0x1}, {5601, 0x0}, {5613, 0x40}, {5618, 0x20},
+        {5620, 0x40}, {5622, 0x20}, {5623, 0x0}, {5625, 0x40}, {5627, 0x20},
+        {5628, 0x0}, {5630, 0x40}, {5632, 0x20}, {5633, 0x0}, {5635, 0x40},
+        {5637, 0x20}, {5638, 0x0}, {5640, 0x40}, {5653, 0x20}, {5654, 0x0},
+        {5655, 0x20}, {5660, 0x0}, {5661, 0x1}, {5662, 0x20}, {5665, 0x0},
+        {5672, 0x40}, {6301, 0x0}, {6315, 0x20}, {6440, 0x40}, {6601, 0x0},
+        {6603, 0x20}, {6605, 0x0}, {6800, 0x40}, {6901, 0x0}, {7140, 0x80},
+        {7301, 0x0}, {7426, 0x80}, {7430, 0x0}, {7600, 0x10}, {7701, 0x0},
+        {7727, 0x80}, {7730, 0x0}, {7800, 0x10}, {8001, 0x0}, {8124, 0x80},
+        {8180, 0x20}, {8280, 0x80}, {8501, 0x0}, {8513, 0x20}, {8650, 0x80},
+        {8801, 0x0}, {8830, 0x80}, {8837, 0x0}, {8839, 0x20}, {8840, 0x0},
+        {8841, 0x1}, {8847, 0x0}, {8848, 0x20}, {8859, 0x80}, {8860, 0x0},
+        {8861, 0x1}, {8868, 0x0}, {8885, 0x80}, {8900, 0x0}, {8901, 0x1},
+        {8907, 0x0}, {8908, 0x80}, {8930, 0x20}, {8940, 0x0}, {8941, 0x1},
+        {8952, 0x0}, {8953, 0x20}, {8976, 0x80}, {8980, 0x0}, {8981, 0x1},
+        {8986, 0x0}, {8990, 0x80}, {9018, 0x20}, {9020, 0x0}, {9021, 0x1},
+        {9026, 0x0}, {9031, 0x20}, {9073, 0x80}, {9089, 0x0}, {10201, 0x80},
+        {10233, 0x10}, {10400, 0x80}, {10601, 0x0}, {10639, 0x20}, {10640, 0x0},
+        {10641, 0x100}, {10675, 0x0}, {10676, 0x100}, {10720, 0x0}, {10750, 0x20},
+        {10951, 0x0},
+      };
+      for(unsigned j=0;j<sizeof(replay)/sizeof(replay[0]);j++)
+        if(frame<replay[j].until){input=replay[j].input;break;}
+    }
     uint16 reversed=0,bits=input;
     for(unsigned i=0;i<16;i++,bits>>=1)reversed=(reversed<<1)|(bits&1);
     sn->portAutoRead[0]=reversed;
@@ -293,12 +473,45 @@ int main(int argc, char **argv) {
     }
     ZeldaRunFrameInternal(input,1);
     if (boundary_test && frame==last_frame+1) return 2;
+    if (bow_route) {
+      if (g_ram[0xf379]!=initial_arrows-bow_shots) {
+        assert(g_ram[0xf379]==initial_arrows-bow_shots-1);
+        if(!bow_fired)bow_fired=frame;
+        bow_shots++;
+      }
+      for(int k=0;k<5;k++) {
+        if(ancilla_type[k]==9)bow_flight_ticks++;
+        if(ancilla_type[k]==10 && ancilla_S[k]==0 && !bow_hit)bow_hit=frame;
+        if(ancilla_type[k]==10 && ancilla_S[k]==255)bow_wall_ticks++;
+      }
+      if(bow_hit && !bow_drop && sprite_type[0]>=0xd9 && sprite_type[0]<=0xdb && sprite_state[0]==9)bow_drop=frame;
+      if(bow_drop && !bow_collect && !sprite_state[0])bow_collect=frame;
+    }
+    if(stalfos_route && frame>=5100){
+      if(!stalfos_hit && dungeon_room_index==0x43 && sprite_type[0]==0xa7 && sprite_hit_timer[0])stalfos_hit=frame;
+      if(!stalfos_death && dungeon_room_index==0x43 && sprite_type[0]==0xa7 && sprite_state[0]==6)stalfos_death=frame;
+      if(stalfos_death && !stalfos_prize && dungeon_room_index==0x43 && sprite_state[0]==9 && sprite_type[0]!=0xa7)stalfos_prize=frame;
+      if(stalfos_prize && !stalfos_retired && dungeon_room_index==0x43 && !sprite_state[0])stalfos_retired=frame;
+      if(stalfos_retired && !stalfos_exit && dungeon_room_index==0x44)stalfos_exit=frame;
+      if(stalfos_exit && !stalfos_control && main_module_index==3 && !submodule_index)stalfos_control=frame;
+    }
     if(bomb_route && frame>=2486){
       if(!bomb_placed && ancilla_type[1]==7){bomb_placed=frame;assert(g_ram[0xf342]==3);}
       if(!wall_opened && (dung_door_opened&0x2000)){wall_opened=frame;assert(bomb_placed);}
       if(!debris_started && ancilla_type[1]==8){debris_started=frame;assert(wall_opened);}
       if(debris_started && !debris_retired && !ancilla_type[1])debris_retired=frame;
       if(!passage_crossed && debris_retired && link_x_coord<0x900)passage_crossed=frame;
+    }
+    if(recovery){
+      if(!died && main_module_index==0xe){died=frame;assert(!g_ram[0xf36f]);}
+      if(died && !saved && main_module_index==1){
+        saved=frame;assert(g_ram[0xf36f]==48 && WORD(g_ram[0xf3e5])==(uint16)(initial_deaths+1));
+        assert(WORD(s[0x23e5])==WORD(g_ram[0xf3e5]) && (WORD(s[2])^WORD(s[4]))==0xffff);
+      }
+      if(saved && !recovered && main_module_index==3 && !submodule_index){
+        recovered=frame;assert(dungeon_room_index==0x54 && g_ram[0xf36f]==48);
+      }
+      if(recovered && !recovery_walk && frame>=3020 && (link_y_coord!=prev_y||link_x_coord!=prev_x)) recovery_walk=frame;
     }
     if (progression && frame > 655) {
       // Original pot at tilemap byte offset $0C30 conceals a toggle plate.
@@ -395,15 +608,38 @@ int main(int argc, char **argv) {
     if(vram){unsigned n=0;for(unsigned i=0;i<0x8000;i++)if(g_zenv.ppu->vram[i]!=sn->ppu->vram[i]){if(n++<30)fprintf(stderr,"VRAM %04x %04x %04x\n",i,g_zenv.ppu->vram[i],sn->ppu->vram[i]);}fprintf(stderr,"VRAM diff words %u\n",n);}
     unsigned cgram=memcmp(g_zenv.ppu->cgram,sn->ppu->cgram,sizeof(sn->ppu->cgram))!=0;
     unsigned oam=memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam))!=0;
-    printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam || ((acquisition || bomb_route) && extra)) return 1;
+    printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam || ((acquisition || bomb_route || recovery || bow_route) && extra)) return 1;
     }
     assert(lifted && thrown && broken && scroll && shutter);
-    if (broadcast) {
+    if (bow_route) {
+      fprintf(stderr,"BOW_FINAL,%u,%u,%u,%u,%u,%u,%u,%u\n",bow_shots,bow_fired,bow_hit,bow_drop,bow_collect,bow_flight_ticks,bow_wall_ticks,g_ram[0xf379]);
+      assert(bow_shots==3 && bow_fired==487 && bow_hit==498 && bow_drop==526 && bow_collect==568);
+      assert(bow_flight_ticks && bow_wall_ticks && g_ram[0xf379]==initial_arrows-3);
+      for (int k=0;k<5;k++)assert(ancilla_type[k]!=9 && ancilla_type[k]!=10);
+      assert(hit_mask==1 && dead_mask==1 && drop_mask==1 && collected_mask==1 && ScoreGoal()==initial_score+5 && DisplayedScore()==ScoreGoal());
+      assert(main_module_index==3 && !submodule_index);
+    } else if (recovery) {
+      fprintf(stderr,"RECOVERY_FINAL,%u,%u,%u,%u,%04x,%u,%u\n",died,saved,recovered,recovery_walk,dungeon_room_index,g_ram[0xf36f],g_ram[0xf342]);
+      assert(died && died<saved && saved<recovered && recovered<recovery_walk);
+      assert(main_module_index==3 && !submodule_index && g_ram[0xf36f]==48 && g_ram[0xf342]==3);
+      assert(g_ram[0xf371]==initial_keys-1 && WORD(g_ram[0xf3e5])==(uint16)(initial_deaths+1));
+    } else if (broadcast) {
       assert(spell_start==(ether?482:481) && spell_end==(ether?640:840));
       assert(spell_walk>spell_end && spell_affected==3 && main_module_index==3 && !submodule_index);
       assert(link_player_handler_state==kPlayerState_Ground && !flag_custom_spell_anim_active);
       if (!ether) assert(sprite_type[0]!=0x4f && sprite_state[1]==0);
       fprintf(stderr,"BROADCAST_FINAL,%s,%u,%u,%u,%u,%u,%u\n",argv[5],last_frame,spell_start,spell_end,spell_walk,spell_affected,native_samples);
+    } else if (basement_route) {
+      assert(stalfos_hit && stalfos_hit<=stalfos_death && stalfos_death<stalfos_prize && stalfos_prize<stalfos_retired && stalfos_retired<stalfos_exit && stalfos_exit<stalfos_control);
+      assert(dungeon_room_index==0x53 && main_module_index==3 && !submodule_index);
+      assert(g_ram[0xf371]==1 && link_x_coord==0x0740 && link_y_coord==0x0ac0);
+      fprintf(stderr,"BASEMENT_ROUTE_FINAL,%u,%04x,%04x,%04x,%u\n",last_frame,dungeon_room_index,link_x_coord,link_y_coord,g_ram[0xf371]);
+    } else if (stalfos_route) {
+      fprintf(stderr,"STALFOS_ROUTE_FINAL,%u,%u,%u,%u,%u,%u,%04x,%04x,%04x,%u,%u\n",stalfos_hit,stalfos_death,stalfos_prize,stalfos_retired,stalfos_exit,stalfos_control,dungeon_room_index,link_x_coord,link_y_coord,submodule_index,g_ram[0xf371]);
+      assert(stalfos_hit && stalfos_hit<=stalfos_death && stalfos_death<stalfos_prize && stalfos_prize<stalfos_retired && stalfos_retired<stalfos_exit && stalfos_exit<stalfos_control);
+      assert(dungeon_room_index==0x44 && main_module_index==3 && !submodule_index);
+      assert(link_x_coord==0x083d && link_y_coord==0x0878 && g_ram[0xf342]==3 && g_ram[0xf371]==0);
+      assert(hit_mask==3 && dead_mask==3 && collected_mask==3);
     } else if (bomb_route) {
       fprintf(stderr,"BOMB_ROUTE_FINAL,%u,%u,%u,%u,%u,%u,%04x,%04x,%04x,%02x\n",arrived_frame,bomb_placed,wall_opened,debris_started,debris_retired,passage_crossed,dungeon_room_index,link_x_coord,link_y_coord,g_ram[0xf342]);
       assert(arrived_frame && arrived_frame<bomb_placed && bomb_placed<wall_opened && wall_opened<debris_started && debris_started<debris_retired && debris_retired<passage_crossed);

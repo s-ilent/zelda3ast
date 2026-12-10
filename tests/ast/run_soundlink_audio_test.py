@@ -40,3 +40,15 @@ with tempfile.TemporaryDirectory() as t:
     subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-I.',
                     'src/ast_soundlink.c', 'src/ast_rom.c', 'tests/ast/ast_soundlink_test.c', '-o', str(exe)], cwd=ROOT, check=True)
     subprocess.run([str(exe), str(msu), str(wav), str(ramp), str(bad), str(mapped), str(amap), str(corrupt), str(malformed)], check=True)
+
+    # Exercise the actual desktop callback, including the partial-block path.
+    # Generate an include from the source instead of duplicating the mixer.
+    main = (ROOT / 'src/main.c').read_text()
+    start = main.index('static SDL_mutex *g_audio_mutex;')
+    end = main.index('// State for sdl renderer', start)
+    (root / 'desktop_audio_callback.inc').write_text(main[start:end])
+    callback = root / 'desktop-programme-mute-test'
+    subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+                    '-I.', '-I' + str(root), 'src/ast_soundlink.c', 'src/ast_rom.c',
+                    'tests/ast/desktop_programme_mute_test.c', '-o', str(callback)], cwd=ROOT, check=True)
+    subprocess.run([str(callback), str(ramp), str(mapped), str(amap)], check=True)
