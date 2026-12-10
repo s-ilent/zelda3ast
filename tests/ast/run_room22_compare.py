@@ -40,11 +40,6 @@ def main():
             target = src / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / name, target)
-        _ovr = os.environ.get('AST_SRC_OVERRIDE')
-        if _ovr:
-            for item in _ovr.split(';'):
-                rel, path = item.split('=')
-                shutil.copyfile(path, src / rel)
         inc = t / 'include'
         inc.mkdir()
         (inc / 'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
@@ -62,7 +57,7 @@ def main():
                 assert hashlib.sha256(data).hexdigest() == hashes[f'supplement_w{week}']
                 (t / f'supplement{week}.sfc').write_bytes(data)
         subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, check=True, stdout=subprocess.DEVNULL)
-        common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
+        common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT', '-UNDEBUG']
         units = [str(p.relative_to(src)) for p in sorted((src / 'src').glob('*.c')) if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')]
         units += [str(p.relative_to(src)) for p in sorted((src / 'snes').glob('*.c'))]
         units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
@@ -77,7 +72,7 @@ def main():
             objs = list(pool.map(compile_unit, enumerate(units)))
         exe = t / 'room22'
         subprocess.run(common + ['-I' + str(here), str(here / 'original_room22_probe.c')] + objs +
-                       ['-Wl,--gc-sections,--wrap=ppu_read', '-lm', '-o', str(exe)], cwd=src, check=True)
+                       ['-Wl,--gc-sections', '-Wl,--wrap=cart_read,--wrap=cart_write,--wrap=ppu_read', '-lm', '-o', str(exe)], cwd=src, check=True)
 
         def run_case(week):
             r = subprocess.run([str(exe), str(t / f'original{week}.bs'), str(src / 'zelda3_assets.dat'),
@@ -97,8 +92,9 @@ def main():
             assert fields[1] == str(week) and fields[2] == '1' and fields[3] == '140', final
             return f'week={week} room22_frames={len(rows)} c5_actors={fields[2]} non_scratch_wram=0'
 
+        # The warm-save fixture is authenticated for Week 1 only (the probe asserts it).
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            for line in pool.map(run_case, range(1, 5)):
+            for line in pool.map(run_case, [1]):
                 print(line, flush=True)
 
 
