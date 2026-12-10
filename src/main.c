@@ -584,6 +584,9 @@ int main(int argc, char** argv) {
       lastTick = SDL_GetTicks();
       if (device)
         SDL_PauseAudioDevice(device, audiopaused);
+      // SDL device transitions may block. Re-anchor AST after the device
+      // transition, not before it, so that delay is not paid back as game time.
+      if (g_ast_preview) lastTick = SDL_GetTicks();
     }
 
     if (g_paused) {
@@ -687,7 +690,9 @@ int main(int argc, char** argv) {
         }
 //        printf("Sleeping %d\n", delta);
         SDL_Delay(delta);
-      } else if (curTick - lastTick > 500) {
+      } else if (g_ast_preview || curTick - lastTick > 500) {
+        // AST broadcast time follows logical frames, not a backlog of host
+        // deadlines. Discard missed deadlines after a slow present or save.
         lastTick = curTick;
       }
     }

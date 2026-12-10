@@ -197,7 +197,11 @@ PC. Windows execution is not established merely by generating this procedure.
 For private automated Linux SDL acceptance, pass `-` instead of the asset-pack
 path to `tests/ast/run_desktop_save.py` and `tests/ast/run_desktop_routes.py`.
 This omits `--assets` from every native invocation, including terminal carry.
-The existing explicit pack-backed test commands are unchanged. The optional
+The existing explicit pack-backed test commands are unchanged. With `--routes
+--audio-samples 512 --pause-route`, add `--resume-stall` to delay the actual
+SDL audio-device resume by 180 ms. The existing real-time pacing assertion
+must still pass; the native AST host discards missed frame deadlines rather
+than advancing the broadcast clock in a catch-up burst. The optional
 warm-entrance differential dungeon replay also supports:
 
 ```sh
