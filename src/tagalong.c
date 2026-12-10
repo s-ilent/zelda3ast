@@ -266,7 +266,15 @@ static void Follower_AstMain(void) {
   if (!g_ram[0xf3ce]) return;
   if (!ast_follower_ready || g_ram[0xf3ce] != 1 || g_ram[0xf3d5] ||
       tagalong_var1 >= 20 || tagalong_var2 >= 20 || link_is_on_lower_level >= 4 ||
-      sort_sprites_setting >= 2 || byte_7E02D7 >= 3) Die("AST: unsupported follower operation");
+      sort_sprites_setting >= 2 || byte_7E02D7 >= 3) {
+    if (!ast_follower_ready) Die("AST follower: not configured");
+    if (g_ram[0xf3ce] != 1) Die("AST follower: type");
+    if (g_ram[0xf3d5]) Die("AST follower: state $F3D5");
+    if (tagalong_var1 >= 20 || tagalong_var2 >= 20) Die("AST follower: history index");
+    if (link_is_on_lower_level >= 4) Die("AST follower: player floor");
+    if (sort_sprites_setting >= 2) Die("AST follower: sprite sorting");
+    Die("AST follower: ripple index");
+  }
   bool moving = AstFollowerCanMove();
   if (moving && (g_ram[0x2b8] == 2 || link_x_vel || link_y_vel)) {
     if (g_ram[0x2b8] == 2) g_ram[0x2b8]--;

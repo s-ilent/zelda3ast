@@ -201,7 +201,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=140;
+    unsigned last_frame=400;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -227,7 +227,7 @@ int main(int argc, char **argv) {
     for(unsigned frame=1;frame<=last_frame+boundary_test;frame++) {
     assert(g_ram[0x10]==3 || ((acquisition || potion) && g_ram[0x10]==0xa) ||
         (recovery && (g_ram[0x10]==0xe || g_ram[0x10]==1)));
-    uint16 input=0;  // movement exploration is tracked separately: it reaches a follower guard
+    uint16 input=frame<20 ? 0 : frame<100 ? 0x10 : frame<180 ? 0x40 : frame<260 ? 0x10 : frame<340 ? 0x80 : frame<380 ? 0x100 : 0;
         frame<195 ? 0x10 : frame==195 ? 0x100 : frame<230 ? 0 :
         frame==230 ? 0x100 : frame<260 ? 0 : frame<265 ? 0x40 :
         (contact ? frame<499 : frame<470) ? 0x10 :

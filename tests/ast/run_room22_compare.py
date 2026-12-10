@@ -82,14 +82,14 @@ def main():
             (out / f'week{week}.stderr').write_text(r.stderr)
             r.check_returncode()
             rows = [line.split(',') for line in r.stdout.strip().splitlines()[1:]]
-            assert len(rows) == 140, (week, len(rows))
+            assert len(rows) == 400, (week, len(rows))
             # columns: week,id,fixture,frame,steps,raw,out,extra,sram,vram,cgram,oam,...
             for row in rows:
                 assert row[6] == '0' and row[8] == '0' and row[9] == '0' and row[10] == '0' and row[11] == '0', (week, row[:12])
             final = [l for l in r.stderr.splitlines() if l.startswith('ROOM22_FINAL,')]
             assert len(final) == 1, (week, final)
             fields = final[0].split(',')
-            assert fields[1] == str(week) and fields[2] == '1' and fields[3] == '140', final
+            assert fields[1] == str(week) and fields[2] == '1' and fields[3] == '400', final
             keys = [l for l in r.stderr.splitlines() if l.startswith('KEYS_FINAL,')]
             assert keys == ['KEYS_FINAL,256,0'], (week, keys)
             return f'week={week} room22_frames={len(rows)} c5_actors={fields[2]} non_scratch_wram=0'
