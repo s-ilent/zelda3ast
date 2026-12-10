@@ -13,7 +13,7 @@ import tempfile
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('build', type=Path, help='directory with zelda3, orig1..4.rom, supp1..4.rom')
-    p.add_argument('assets', type=Path)
+    p.add_argument('assets', type=Path, help='authenticated ALTTP asset pack, or - for no pack')
     p.add_argument('probe', type=Path, help='compiled desktop_route_probe.so')
     p.add_argument('results', type=Path)
     p.add_argument('--weeks', nargs='+', type=int, choices=range(1, 5), default=list(range(1, 5)))
@@ -26,7 +26,8 @@ def main():
         p.error('--wall-clock requires --crossing')
     if args.crossing:
         args.weeks = [4]
-    build, assets, probe, results = (x.resolve() for x in (args.build, args.assets, args.probe, args.results))
+    build, probe, results = (x.resolve() for x in (args.build, args.probe, args.results))
+    asset_args = [] if args.assets == Path('-') else ['--assets', str(args.assets.resolve(strict=True))]
     results.mkdir(parents=True, exist_ok=True)
     if not __debug__:
         raise RuntimeError('Do not disable assertions')
@@ -48,7 +49,7 @@ def main():
                 env.pop(key, None)
         command = [str(build/'zelda3'), '--campaign', 'ast', '--opening-preview', '--episode', str(w),
                    '--rom', str(build/f'orig{w}.rom'), '--supplement', str(build/f'supp{w}.rom'),
-                   '--assets', str(assets), '--identity', str(identity), '--avatar', str(avatar), '--modem', 'offline', '--fresh']
+                   *asset_args, '--identity', str(identity), '--avatar', str(avatar), '--modem', 'offline', '--fresh']
         # Each invocation has its own config and empty working directory.
         with tempfile.TemporaryDirectory(prefix='ast-sdl-route-') as tmp:
             (Path(tmp)/'zelda3.ini').write_text(config)
@@ -82,7 +83,7 @@ def main():
     if not args.audio and not args.wall_clock:
         for a, b in zip(rows[::2], rows[1::2]):
             assert {k: v for k, v in a.items() if k != 'input'} == {k: v for k, v in b.items() if k != 'input'}, (a, b)
-    name = ('wall-' if args.wall_clock else '') + ('audio-' if args.audio else '') + ('crossing-' if args.crossing else 'routes-') + ''.join(map(str, args.weeks)) + '.json'
+    name = ('no-assets-' if not asset_args else '') + ('wall-' if args.wall_clock else '') + ('audio-' if args.audio else '') + ('crossing-' if args.crossing else 'routes-') + ''.join(map(str, args.weeks)) + '.json'
     (results/name).write_text(json.dumps(rows, indent=2)+'\n')
     for route in sorted(set(x['route'] for x in rows)):
         r = [x for x in rows if x['route'] == route]

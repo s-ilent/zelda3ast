@@ -29,7 +29,7 @@ def main():
     parser.add_argument('desktop', type=Path)
     parser.add_argument('observer', type=Path)
     parser.add_argument('corpus', type=Path)
-    parser.add_argument('assets', type=Path)
+    parser.add_argument('assets', type=Path, help='authenticated ALTTP asset pack, or - for no pack')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--routes', action='store_true', help='drive normal room exit, outdoor movement and re-entry before clean exit')
     parser.add_argument('--audio-samples', type=int, choices=(512, 2048), help='paced startup audio and reload subset')
@@ -59,7 +59,10 @@ def main():
         parser.error('--audio-samples requires --routes')
     if args.jobs < 1:
         parser.error('--jobs must be positive')
-    exe, observer, assets = (p.resolve(strict=True) for p in (args.desktop, args.observer, args.assets))
+    exe, observer = (p.resolve(strict=True) for p in (args.desktop, args.observer))
+    asset_args = [] if args.assets == Path('-') else ['--assets', str(args.assets.resolve(strict=True))]
+    if not asset_args:
+        print('Testing without the ALTTP asset pack', flush=True)
     hashes = json.loads(Path(__file__).with_name('input-hashes.json').read_text())
     with tempfile.TemporaryDirectory(prefix='ast-desktop-save-') as directory:
         root = Path(directory)
@@ -83,7 +86,7 @@ def main():
                            AST_TEST_EPISODE='1', AST_TEST_SRAM=str(snapshot))
                 command = [str(exe), '--config', str(root / 'completion.ini'), '--campaign', 'ast', '--opening-preview',
                            '--episode', str(w), '--rom', str(root / f'original{w}.rom'), '--supplement', str(root / f'supplement{w}.rom'),
-                           '--assets', str(assets), '--identity', '1', '--avatar', str(a), '--modem', 'offline']
+                           *asset_args, '--identity', '1', '--avatar', str(a), '--modem', 'offline']
                 command += ['--sram', str(source)] if source else ['--fresh']
                 if not readonly:
                     command += ['--save-out', str(output)]
@@ -190,7 +193,7 @@ def main():
             if conflict:
                 assert output
                 env['AST_TEST_' + conflict.upper() + '_OUTPUT'] = str(output)
-            command = [str(exe), '--campaign', 'ast', mode, '--episode', str(w), '--rom', str(root / f'original{w}.rom'), '--supplement', str(root / f'supplement{w}.rom'), '--assets', str(assets), '--identity', str(i), '--avatar', str(a), '--modem', 'offline']
+            command = [str(exe), '--campaign', 'ast', mode, '--episode', str(w), '--rom', str(root / f'original{w}.rom'), '--supplement', str(root / f'supplement{w}.rom'), *asset_args, '--identity', str(i), '--avatar', str(a), '--modem', 'offline']
             if args.explicit_config:
                 command[1:1] = ['--config', config_name]
             command += ['--sram', str(source)] if source else ['--fresh']

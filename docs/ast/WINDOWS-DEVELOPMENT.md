@@ -193,3 +193,17 @@ or recreated programme audio only with measured timing. Record actual compiler,
 SDK, SDL version, source commit, output hash and any failures. All private-ROM
 full regression gates still run in the agent environment, not on the maintainer's
 PC. Windows execution is not established merely by generating this procedure.
+
+For private automated Linux SDL acceptance, pass `-` instead of the asset-pack
+path to `tests/ast/run_desktop_save.py` and `tests/ast/run_desktop_routes.py`.
+This omits `--assets` from every native invocation, including terminal carry.
+The existing explicit pack-backed test commands are unchanged. The optional
+warm-entrance differential dungeon replay also supports:
+
+```sh
+python3 tests/ast/run_basement_progression_compare.py PRIVATE_CORPUS PRIVATE_RESULTS --without-base-assets
+```
+
+It extracts only the original and supplemental Week 1 ROMs; its 22,420
+logical frames exercise earned keys, the large chest and basement lock with
+no asset pack installed. It is not a full cold-start or desktop acceptance test.
