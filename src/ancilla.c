@@ -830,7 +830,7 @@ void Ancilla_ExecuteOne(uint8 type, int k) {  // 88833c
     if (player_is_indoors && ZeldaGetMainModule() == 7) {
       switch (type) {
       case 5: case 6: case 7: case 8: case 9: case 10: case 0x0d: case 0x3c: // boomerang, wall clink, bomb, arrows, sparkle
-      case 0x16: case 0x17: case 0x18: case 0x19: case 0x1b: case 0x20: case 0x21: case 0x26: case 0x2a: case 0x2b: case 0x2f: case 0x41: break;
+      case 0x16: case 0x17: case 0x18: case 0x19: case 0x1b: case 0x20: case 0x21: case 0x26: case 0x29: case 0x2a: case 0x2b: case 0x2f: case 0x41: break;
       default: Die("Unsupported original AST auxiliary object handler");
       }
     }
@@ -4039,6 +4039,10 @@ void ObjectSplash_Draw(int k) {  // 88ca22
 }
 
 void Ancilla29_MilestoneItemReceipt(int k) {  // 88ca8c
+  bool original = ZeldaAstOriginalCampaign();
+  if (original && (!ast_receipt_update_ready || (unsigned)k >= 5 ||
+      ancilla_item_to_link[k] >= 80 || ast_receipt_render.sizes[ancilla_item_to_link[k]] != 2))
+    Die("Unsupported original AST falling prize graphic");
   if (ancilla_item_to_link[k] != 0x10 && ancilla_item_to_link[k] != 0x0f) {
     if (dung_savegame_state_bits & 0x4000) {
       ancilla_type[k] = 0;
@@ -4052,8 +4056,10 @@ void Ancilla29_MilestoneItemReceipt(int k) {  // 88ca8c
       if (byte_7E04C2 == 1) {
         if (ancilla_item_to_link[k] == 0x20) {
           sound_effect_ambient = 0x0f;
+          if (original) g_ram[0x72] = 0x28;
           DecodeAnimatedSpriteTile_variable(0x28);
         } else {
+          if (original) g_ram[0x72] = 0x23;
           DecodeAnimatedSpriteTile_variable(0x23);
         }
       }
@@ -4074,7 +4080,8 @@ void Ancilla29_MilestoneItemReceipt(int k) {  // 88ca8c
     }
   }
 
-  if (ancilla_item_to_link[k] == 0x20)
+  // Original $88:C86D is RTS: unlike ALTTP it never spawns this sparkle.
+  if (!original && ancilla_item_to_link[k] == 0x20)
     AncillaAdd_OccasionalSparkle(k);
 
   if (submodule_index == 0) {
@@ -4087,7 +4094,8 @@ void Ancilla29_MilestoneItemReceipt(int k) {  // 88ca8c
         link_player_handler_state = 0;
       }
       item_receipt_method = 3;
-      Link_ReceiveItem(ancilla_item_to_link[k], 0);
+      if (original) ZeldaAstReceiveItem(ancilla_item_to_link[k], 0);
+      else Link_ReceiveItem(ancilla_item_to_link[k], 0);
       return;
     }
 
@@ -4106,7 +4114,18 @@ void Ancilla29_MilestoneItemReceipt(int k) {  // 88ca8c
 
   Point16U pt;
   Ancilla_PrepAdjustedOamCoord(k, &pt);
-  OamEnt *oam = Ancilla_ReceiveItem_Draw(k, pt.x, pt.y - ancilla_z[k]);
+  OamEnt *oam;
+  if (original) {
+    // $88:C4BF draws the one-tile prize using original receipt tables.
+    unsigned palette = ast_receipt_render.palettes[ancilla_item_to_link[k]];
+    if (palette & 0x80) palette = ancilla_arr4[k];
+    oam = GetOamCurPtr();
+    AstReceiptOam((uint8 *)oam, bytewise_extended_oam + (oam-oam_buf),
+                  pt.x, (uint16)(pt.y - ancilla_z[k]), 0x24, (palette << 1) | 0x30, 2);
+    oam++;
+  } else {
+    oam = Ancilla_ReceiveItem_Draw(k, pt.x, pt.y - ancilla_z[k]);
+  }
 
   if (sign8(--ancilla_aux_timer[k])) {
     ancilla_aux_timer[k] = 9;
@@ -4114,11 +4133,17 @@ void Ancilla29_MilestoneItemReceipt(int k) {  // 88ca8c
       ancilla_L[k] = 0;
   }
 
+  if (original) g_ram[0x72] = ancilla_L[k];
   int t;
   if (ancilla_z[k] == 0) {
     t = (dungeon_room_index == 6) ? ancilla_L[k] + 4 : 0;
   } else {
     t = ancilla_z[k] < 0x20 ? 1 : 2;
+  }
+  if (original) {
+    uint16 x = pt.x + (t == 2 ? 4 : 8);
+    g_ram[0x74] = 0;
+    g_ram[0x75] = (uint16)(x + 0x80) < 0x180 ? (x >> 8) & 1 : 0;
   }
   AncillaDraw_Shadow(oam, t, pt.x, pt.y + 12, 0x20);
 }

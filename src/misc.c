@@ -1,4 +1,5 @@
 #include "misc.h"
+#include "nmi.h"
 #include "ast_item_receipt.h"
 #include "audio.h"
 
@@ -484,9 +485,9 @@ void NMI_PrepareSprites() {  // 8085fc
       bytewise_extended_oam[0 + 4 * i] << 0;
   }
 
-  dma_source_addr_3 = kLinkDmaSources1[link_dma_graphics_index >> 1];
+  dma_source_addr_3 = ZeldaAstOriginalCampaign() ? ZeldaAstAvatarDmaSource(0, link_dma_graphics_index) : kLinkDmaSources1[link_dma_graphics_index >> 1];
   dma_source_addr_0 = dma_source_addr_3 + 0x200;
-  dma_source_addr_4 = kLinkDmaSources2[link_dma_graphics_index >> 1];
+  dma_source_addr_4 = ZeldaAstOriginalCampaign() ? ZeldaAstAvatarDmaSource(1, link_dma_graphics_index) : kLinkDmaSources2[link_dma_graphics_index >> 1];
   dma_source_addr_1 = dma_source_addr_4 + 0x200;
   dma_source_addr_5 = kLinkDmaSources3[link_dma_var1 >> 1];
   dma_source_addr_2 = kLinkDmaSources3[link_dma_var2 >> 1];

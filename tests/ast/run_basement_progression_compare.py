@@ -22,6 +22,8 @@ def main():
     parser.add_argument('results', type=Path)
     parser.add_argument('--manifest', type=Path, help='authenticated export manifest rather than Git checkout')
     parser.add_argument('--without-base-assets', action='store_true', help='do not extract or install the ALTTP asset pack')
+    parser.add_argument('--progression', choices=('basement', 'helper', 'bow'), default='basement',
+                        help='select an existing frozen controller route and milestone contract')
     parser.add_argument('--jobs', type=int, default=4)
     args = parser.parse_args()
     assert __debug__ and args.jobs > 0
@@ -68,7 +70,7 @@ def main():
             subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, check=True, stdout=subprocess.DEVNULL)
         else:
             assert not (src / 'zelda3_assets.dat').exists() and not (src / 'zelda3.sfc').exists()
-        common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
+        common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT', '-UNDEBUG']
         units = [str(p.relative_to(src)) for p in sorted((src / 'src').glob('*.c')) if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')]
         units += [str(p.relative_to(src)) for p in sorted((src / 'snes').glob('*.c'))]
         units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
@@ -80,20 +82,36 @@ def main():
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             objs = list(pool.map(compile_unit, enumerate(units)))
         route = t / 'basement-route'
-        subprocess.run(common + ['-I' + str(here), str(here / 'original_basement_progression_probe.c')] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(route)], cwd=src, check=True)
+        defines = []
+        if args.progression in ('helper', 'bow'):
+            defines += ['-DAST_EYEGORE_PROGRESSION', '-DAST_HELPER_PROGRESSION']
+        if args.progression == 'bow':
+            defines.append('-DAST_BOW_APPROACH_PROGRESSION')
+        subprocess.run(common + defines + ['-I' + str(here), str(here / 'original_basement_progression_probe.c')] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(route)], cwd=src, check=True)
         r = subprocess.run([str(route), str(t / 'original1.bs'), '-' if args.without_base_assets else str(src / 'zelda3_assets.dat'), '1', str(t / 'supplement1.sfc')], capture_output=True, text=True, timeout=480)
         (out / 'basement-route.stdout').write_text(r.stdout)
         (out / 'basement-route.stderr').write_text(r.stderr)
         r.check_returncode()
         rows = list(csv.DictReader(r.stdout.splitlines()))
-        assert len(rows) == 22420
+        frames = {'basement': 22420, 'helper': 25966, 'bow': 26424}[args.progression]
+        assert len(rows) == frames
         assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
-        # Exact milestone order and frame numbers are asserted by the C probe.
-        summary = r.stderr.strip().split(',')
-        assert len(summary) == 9 and summary[0] == 'BASEMENT_FINAL'
-        assert list(map(int, summary[1:8])) == [22420, 7951, 10674, 16682, 21502, 22296, 2]
-        assert int(summary[8]) > 0
-        print('basement-route: PASS, 22420 logical frames', flush=True)
+        # Preserve the existing milestones from the corresponding frozen route.
+        if args.progression == 'basement':
+            summary = r.stderr.strip().split(',')
+            assert len(summary) == 9 and summary[0] == 'BASEMENT_FINAL'
+            assert list(map(int, summary[1:8])) == [22420, 7951, 10674, 16682, 21502, 22296, 2]
+            assert int(summary[8]) > 0
+        elif args.progression == 'helper':
+            assert r.stderr.splitlines() == [
+                'HELPER_FINAL,25966,25193,25193,25201,25560,168091713',
+                'EYEGORE_FINAL,25966,23872,23919,24997,25115,168091713']
+        else:
+            assert r.stderr.splitlines() == [
+                'BOW_APPROACH_FINAL,26424,25622,25765,26035,26178,22,170816093',
+                'HELPER_FINAL,26424,25193,25193,25201,25560,170816093',
+                'EYEGORE_FINAL,26424,23872,23919,24997,25115,170816093']
+        print(f'{args.progression}-route: PASS, {frames} logical frames', flush=True)
 
 
 

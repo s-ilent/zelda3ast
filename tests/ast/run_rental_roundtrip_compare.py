@@ -15,7 +15,7 @@ import zipfile
 
 from run_export_gate import copy_verified, git_hash
 from rental_roundtrip_route import rental_roundtrip_source, validate_rental_roundtrip
-from full_gate_cases import validate_map_rows
+from full_gate_cases import MAP_CASES_PER_WEEK, validate_map_rows
 
 
 def main():
@@ -102,10 +102,10 @@ def main():
                 from collections import Counter
                 rows=list(csv.DictReader(r.stdout.splitlines()))
                 validate_map_rows(rows, week, f'east-map-w{week}')
-                assert not r.stderr and len(rows)==8382
+                assert not r.stderr and len(rows)==MAP_CASES_PER_WEEK
                 assert all(int(x['week'])==week and int(x['steps'])>0 and all(int(x[k])==0 for k in ('wram_outside_scratch','sram','vram','cgram','oam')) for x in rows)
                 stages=Counter(x['stage'] for x in rows)
-                assert stages==dict(spotlight=4608,screen=880,screen_upload=880,overlay=384,overlay_upload=384,chain_screen=330,chain_upload=330,one=128,event=128,four=110,tilemap=110,upload=110)
+                assert stages==dict(spotlight=4608,screen=1024,screen_upload=1024,overlay=384,overlay_upload=384,chain_screen=384,chain_upload=384,one=128,event=128,four=128,tilemap=128,upload=128)
                 for screen in range(7,48,8):
                     for stage,n in [('four',2),('tilemap',2),('upload',2),('screen',16),('screen_upload',16),('chain_screen',6),('chain_upload',6)]:
                         assert [int(x['fixture']) for x in rows if int(x['screen'])==screen and x['stage']==stage]==list(range(n))

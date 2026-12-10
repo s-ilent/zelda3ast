@@ -208,6 +208,9 @@ warm-entrance differential dungeon replay also supports:
 python3 tests/ast/run_basement_progression_compare.py PRIVATE_CORPUS PRIVATE_RESULTS --without-base-assets
 ```
 
-It extracts only the original and supplemental Week 1 ROMs; its 22,420
-logical frames exercise earned keys, the large chest and basement lock with
-no asset pack installed. It is not a full cold-start or desktop acceptance test.
+It extracts only the original and supplemental Week 1 ROMs; its default
+22,420 logical frames exercise earned keys, the large chest and basement lock
+with no asset pack installed. Add `--progression helper` (25,966 frames) or
+`--progression bow` (26,424 frames) for the existing extended controller
+routes, with their unchanged milestone assertions. These are warm-entrance
+differential routes, not full cold-start or desktop acceptance tests.

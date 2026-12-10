@@ -155,7 +155,12 @@ static const struct { uint16 count, input; } kReplay[] = {
   {1,0x0001}, {23,0x0000}, {31,0x0010}, {29,0x0080}, {30,0x0010}, {40,0x0080},
   {63,0x0010},
 #ifdef AST_HELPER_PROGRESSION
+#ifdef AST_BOW_APPROACH_PROGRESSION
+  {444,0x0010},
+  {60,0x0000}, {1,0x0008}, {80,0x0000}, {1,0x0080}, {15,0x0000}, {1,0x0080}, {15,0x0000}, {1,0x0008}, {80,0x0000}, {35,0x0040}, {60,0x0010}, {38,0x0000}, {1,0x0002}, {55,0x0000}, {1,0x0002}, {65,0x0000}, {50,0x0080}, {1,0x0010}, {24,0x0000}, {1,0x0002}, {105,0x0000}, {24,0x0040}, {150,0x0010},
+#else
   {850,0x0010},
+#endif
 #endif
 #endif
 };
@@ -208,6 +213,11 @@ int main(int argc, char **argv) {
     g_ram[0xf35a]=ref_ram[0xf35a]=f%4;
     g_ram[0xf35b]=ref_ram[0xf35b]=0; // original shield loader uses a word index
     g_ram[0xf354]=ref_ram[0xf354]=f%3; // valid glove palette index
+#ifdef AST_BOW_APPROACH_PROGRESSION
+    // Unowned equipment and bottles must be valid before opening the menu.
+    for(unsigned i=0xf355;i<=0xf358;i++)g_ram[i]=ref_ram[i]=0;
+    for(unsigned i=0xf35c;i<=0xf35f;i++)g_ram[i]=ref_ram[i]=0;
+#endif
     // Explicit valid original inventory/HUD/route state on both sides;
     // the warm-save fuzz fixtures are not valid inventories as a whole.
     for(unsigned i=0;i<20;i++)g_ram[0xf340+i]=ref_ram[0xf340+i]=0;
@@ -285,6 +295,9 @@ int main(int argc, char **argv) {
     unsigned helper_room=0, helper_active=0, bombos_start=0, bombos_end=0;
 #endif
 #endif
+#ifdef AST_BOW_APPROACH_PROGRESSION
+    unsigned menu_frame=0, bow_frame=0, red_dead=0, green_dead=0, approach_health=0;
+#endif
     unsigned long long total_steps=0;
     for (unsigned r=0; r<sizeof(kReplay)/sizeof(kReplay[0]); r++) {
       for (unsigned j=0; j<kReplay[r].count; j++) {
@@ -313,6 +326,16 @@ int main(int argc, char **argv) {
         ZeldaRunFrameInternal(input,1);
         assert(native_samples==reference_samples);
         total_steps+=steps;
+#ifdef AST_BOW_APPROACH_PROGRESSION
+        if (frame==25560) approach_health=g_ram[0xf36f];
+        if (frame>25560) {
+          assert(g_ram[0xf36f]==approach_health);
+          if (!menu_frame && main_module_index==0x0a) menu_frame=frame;
+          if (!bow_frame && menu_frame && main_module_index==3 && hud_cur_item==1 && current_item_y==3) bow_frame=frame;
+          if (!red_dead && bow_frame && sprite_type[0]==0x84 && sprite_state[0]==6) red_dead=frame;
+          if (!green_dead && red_dead && sprite_type[1]==0x83 && sprite_state[1]==6) green_dead=frame;
+        }
+#endif
         if (dungeon_room_index==0x52 && !submodule_index && !spiral_frame) spiral_frame=frame;
         if (dungeon_room_index==0x53) {
           if (!key_frame && prior_keys==0 && g_ram[0xf371]==1) key_frame=frame;
@@ -353,8 +376,15 @@ int main(int argc, char **argv) {
     }
 #ifdef AST_EYEGORE_PROGRESSION
 #ifdef AST_HELPER_PROGRESSION
+#ifdef AST_BOW_APPROACH_PROGRESSION
+    assert(frame==26424 && menu_frame>bombos_end && bow_frame>menu_frame && red_dead>bow_frame && green_dead>red_dead);
+    assert(dungeon_room_index==0x41 && submodule_index==5 && link_x_coord==0x0278 && link_y_coord==0x08c0);
+    assert(approach_health==0x16 && g_ram[0xf379]==5 && sprite_type[0]==0xe1 && sprite_state[1]==0);
+    fprintf(stderr,"BOW_APPROACH_FINAL,%u,%u,%u,%u,%u,%u,%llu\n",frame,menu_frame,bow_frame,red_dead,green_dead,approach_health,total_steps);
+#else
     assert(frame==25966 && helper_room>north && helper_active>=helper_room && bombos_start>=helper_active && bombos_end>bombos_start);
     assert(dungeon_room_index==0x41 && !submodule_index && link_player_handler_state==kPlayerState_Ground);
+#endif
     fprintf(stderr,"HELPER_FINAL,%u,%u,%u,%u,%u,%llu\n",frame,helper_room,helper_active,bombos_start,bombos_end,total_steps);
 #else
     assert(frame==25116);

@@ -55,7 +55,6 @@ int main(int argc, char **argv) {
   puts("week,screen,stage,fixture,steps,wram_outside_scratch,sram,vram,cgram,oam");
   for (unsigned all = 0; all <= 1; all++) for (unsigned sc = 0; sc < 64; sc++) {
     // Four quadrants use linear directory offsets 0, 1, 8, 9.
-    if (all && sc + 9 >= 64) continue;
     for (unsigned f = 0; f < 2; f++) {
       snes_reset(sn, true); ppu_reset(g_zenv.ppu);
       for (unsigned i = 0; i < 0x20000; i++) g_ram[i] = f ? (uint8)(i * 13 + 7) : 0;
@@ -104,7 +103,6 @@ int main(int argc, char **argv) {
   // Isolated original module-08 screen-build caller. Legal entrances,
   // event bits 2 and 5 and both small/large maps.
   for (unsigned sc = 0; sc < 64; sc++) {
-    if (sc + 9 >= 64) continue;
     for (unsigned f = 0; f < 16; f++) {
       snes_reset(sn, true); ppu_reset(g_zenv.ppu);
       for (unsigned i = 0; i < 0x20000; i++) g_ram[i] = f & 1 ? (uint8)(i * 13 + 7) : 0;
@@ -150,7 +148,6 @@ int main(int argc, char **argv) {
     steps = RunReference(sn, 0x80, 0x8f8a, 0x9030, 0x30, 0, 0, &minsp);
     NMI_UpdateSubscreenOverlay();
     if (!Compare(sn, ref_ram, minsp, week, sc, f, "overlay_upload", steps)) return 1;
-    if (sc + 9 >= 64) continue;
     // Continue the same independently advanced fixture without reseeding.
     steps = RunReference(sn, 0x82, 0xe219, 0xe224, 0x30, 0, 0, &minsp);
     Module08_02_LoadAndAdvance();
