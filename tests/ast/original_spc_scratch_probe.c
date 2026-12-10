@@ -105,6 +105,70 @@ static void CheckPitch(void) {
       }
 }
 
+// Original signed fixed-point divide $0ed1-$0eec rotates the sign
+// into live $12. Verify the result and retained low seven bits.
+static void CheckDivision(void) {
+  unsigned before = compares;
+  for (int a = -255; a <= 255; ++a)
+    for (unsigned b = 1; b <= 255; ++b) {
+      uint8 scratch = (uint8)(a * 73 + b * 19);
+      apu->ram[0x12] = native->ttt = scratch;
+      apu->spc->pc = 0x0ed1;
+      apu->spc->a = (uint8)a;
+      apu->spc->x = b;
+      apu->spc->c = a >= 0;
+      apu->spc->sp = 0xcd;
+      apu->ram[0x1ce] = 0x73;
+      apu->ram[0x1cf] = 0x08;
+      unsigned n = 0;
+      while (apu->spc->pc != 0x0873 && n++ < 64) spc_runOpcode(apu->spc);
+      assert(apu->spc->pc == 0x0873);
+      uint16 result = SpcDivHelper(native, a, b);
+      assert(result == (apu->spc->a | apu->spc->y << 8));
+      assert(apu->ram[0x12] == native->ttt);
+      compares++;
+    }
+  printf("division scratch comparisons=%u\n", compares - before);
+  assert(compares - before == 130305);
+}
+
+// Direct original stereo volume writer ($0f97 through RTS) leaves
+// $10/$11 at the input pan and $12 at the voice register plus two.
+static void CheckVolume(void) {
+  unsigned before = compares;
+  for (unsigned voice = 0; voice < 8; ++voice)
+    for (unsigned pan = 0; pan <= 20; ++pan)
+      for (unsigned frac = 0; frac < 256; ++frac) {
+        unsigned volume = (pan << 8) | frac;
+        uint8 level = (uint8)(pan * 17 + frac * 31);
+        uint8 phase = (uint8)((frac & 3) << 6);
+        Channel *c = &native->channel[voice];
+        c->final_volume = apu->ram[0x321 + voice * 2] = level;
+        c->pan_flag_with_phase_invert = apu->ram[0x351 + voice * 2] = phase;
+        native->cur_chan_bit = native->is_chan_on = 0;
+        WORD(apu->ram[0x10]) = volume;
+        apu->ram[0x12] = native->ttt = 0xff;
+        apu->spc->pc = 0x0f97;
+        apu->spc->x = voice * 2;
+        apu->spc->sp = 0xcd;
+        apu->ram[0x1ce] = 0x73;
+        apu->ram[0x1cf] = 0x08;
+        apu->hist.count = hist.count = 0;
+        unsigned n = 0;
+        while (apu->spc->pc != 0x0873 && n++ < 256) spc_runOpcode(apu->spc);
+        assert(apu->spc->pc == 0x0873);
+        WriteVolumeToDsp(native, c, volume);
+        assert(apu->ram[0x12] == native->ttt);
+        assert(WORD(apu->ram[0x10]) == native->temp_accum);
+        assert(apu->hist.count == hist.count);
+        assert(!memcmp(apu->hist.addr, hist.addr, hist.count));
+        assert(!memcmp(apu->hist.val, hist.val, hist.count));
+        compares++;
+      }
+  printf("volume scratch comparisons=%u\n", compares - before);
+  assert(compares - before == 43008);
+}
+
 int main(int argc, char **argv) {
   assert(argc == 2);
   FILE *f = fopen(argv[1], "rb");
@@ -122,14 +186,22 @@ int main(int argc, char **argv) {
   printf("scratch comparisons=%u\n", compares);
   Init();
   CheckContinuous();
+  Init();
+  CheckDivision();
+  Init();
+  CheckVolume();
   printf("total comparisons=%u\n", compares);
-  assert(compares == 139264);
+  assert(compares == 312577);
   SpcPlayer_Initialize(native);
   assert(!native->original_ast);
   native->lfsr_value = 0x1234;
   native->temp_accum = 0x2345;
   native->addr0 = 0x3456;
   native->addr1 = 0x4567;
+  native->ttt = 0xa5;
+  (void)SpcDivHelper(native, -37, 9);
+  WriteVolumeToDsp(native, &native->channel[0], 0x0a00);
+  assert(native->ttt == 0xa5);
   WritePitch(native, &native->channel[0], 0x3000);
   Spc_Loop_Part1(native);
   assert(native->lfsr_value == 0x1234 && native->temp_accum == 0x2345 &&

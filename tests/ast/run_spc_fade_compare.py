@@ -41,7 +41,7 @@ def main():
                 raise RuntimeError(f'week {w} failed ({r.returncode}): {r.stderr}')
             if args.stress_seed is None:
                 assert 'indexed reads=4800 mapped targets=3360' in r.stdout.splitlines()
-                assert 'fade iterations=24576 ' in r.stdout
+                assert 'fade iterations=32768 ' in r.stdout
                 reject = subprocess.run([str(exe), str(p), '--unsupported-io'],
                                         capture_output=True, text=True, timeout=120)
                 assert reject.returncode != 0 and reject.stdout.strip() == 'unsupported I/O fixture armed'

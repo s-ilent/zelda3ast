@@ -165,8 +165,11 @@ static void Not_Implemented() {
   printf("Not Implemented\n");
 }
 
-static uint16 SpcDivHelper(int a, uint8 b) {
+static uint16 SpcDivHelper(SpcPlayer *p, int a, uint8 b) {
   int org_a = a;
+  // Original $0ED1-$0ED4 complements subtraction carry and rotates
+  // the sign into $12, retaining the other seven bits. SFX may alias it.
+  if (p->original_ast) p->ttt = (p->ttt >> 1) | ((a & 0x100) ? 0x80 : 0);
   if (a & 0x100)
     a = -a;
   int q = b ? (a & 0xff) / b : 0xff;
@@ -206,6 +209,12 @@ static void WriteVolumeToDsp(SpcPlayer *p, Channel *c, uint16 volume) {
   static const uint8 kVolumeTable[22] = {0, 1, 3, 7, 13, 21, 30, 41, 52, 66, 81, 94, 103, 110, 115, 119, 122, 124, 125, 126, 127, 127};
   if (p->is_chan_on & p->cur_chan_bit)
     return;
+  if (p->original_ast) {
+    // $0F97-$0FD4 starts at the voice register and increments $12
+    // after each stereo write. Two pan complements restore $10/$11.
+    p->ttt = c->index * 16 + 2;
+    p->temp_accum = volume;
+  }
   for (int i = 0; i < 2; i++) {
     int j = volume >> 8;
     uint8 t;
@@ -306,9 +315,9 @@ static void Channel_SetInstrument(SpcPlayer *p, Channel *c, uint8 instrument) {
   c->instrument_pitch_base = ip[4] << 8 | ip[5];
 }
 
-static void ComputePitchAdd(Channel *c, uint8 pitch) {
+static void ComputePitchAdd(SpcPlayer *p, Channel *c, uint8 pitch) {
   c->pitch_target = pitch & 0x7f;
-  c->pitch_add_per_tick = SpcDivHelper(c->pitch_target - (c->pitch >> 8), c->pitch_slide_length);
+  c->pitch_add_per_tick = SpcDivHelper(p, c->pitch_target - (c->pitch >> 8), c->pitch_slide_length);
 }
 
 static void PitchSlideToNote_Check(SpcPlayer *p, Channel *c) {
@@ -322,7 +331,7 @@ static void PitchSlideToNote_Check(SpcPlayer *p, Channel *c) {
   c->pattern_order_ptr_for_chan++;
   c->pitch_slide_delay_left = p->ram[c->pattern_order_ptr_for_chan++];
   c->pitch_slide_length = p->ram[c->pattern_order_ptr_for_chan++];
-  ComputePitchAdd(c, p->ram[c->pattern_order_ptr_for_chan++] + p->global_transposition + c->channel_transposition);
+  ComputePitchAdd(p, c, p->ram[c->pattern_order_ptr_for_chan++] + p->global_transposition + c->channel_transposition);
 }
 
 static const uint8 kEffectByteLength[27] = {1, 1, 2, 3, 0, 1, 2, 1, 2, 1, 1, 3, 0, 1, 2, 3, 1, 3, 3, 0, 1, 3, 0, 3, 3, 3, 1};
@@ -341,7 +350,7 @@ static void HandleEffect(SpcPlayer *p, Channel *c, uint8 effect) {
   case 0xe2:
     c->pan_num_ticks = arg;
     c->pan_target_value = p->ram[c->pattern_order_ptr_for_chan++];
-    c->pan_add_per_tick = SpcDivHelper(c->pan_target_value - (c->pan_value >> 8), arg);
+    c->pan_add_per_tick = SpcDivHelper(p, c->pan_target_value - (c->pan_value >> 8), arg);
     break;
   case 0xe3: // vibrato on
     c->vibrato_delay_ticks = arg;
@@ -360,7 +369,7 @@ static void HandleEffect(SpcPlayer *p, Channel *c, uint8 effect) {
   case 0xe6:
     p->master_volume_fade_ticks = arg;
     p->master_volume_fade_target = p->ram[c->pattern_order_ptr_for_chan++];
-    p->master_volume_fade_add_per_tick = SpcDivHelper(p->master_volume_fade_target - (p->master_volume >> 8), arg);
+    p->master_volume_fade_add_per_tick = SpcDivHelper(p, p->master_volume_fade_target - (p->master_volume >> 8), arg);
     break;
   case 0xe7:
     p->tempo = arg << 8;
@@ -368,7 +377,7 @@ static void HandleEffect(SpcPlayer *p, Channel *c, uint8 effect) {
   case 0xe8:
     p->tempo_fade_num_ticks = arg;
     p->tempo_fade_final = p->ram[c->pattern_order_ptr_for_chan++];
-    p->tempo_fade_add = SpcDivHelper(p->tempo_fade_final - (p->tempo >> 8), arg);
+    p->tempo_fade_add = SpcDivHelper(p, p->tempo_fade_final - (p->tempo >> 8), arg);
     break;
   case 0xe9:
     p->global_transposition = arg;
@@ -390,7 +399,7 @@ static void HandleEffect(SpcPlayer *p, Channel *c, uint8 effect) {
   case 0xee:
     c->volume_fade_ticks = arg;
     c->volume_fade_target = p->ram[c->pattern_order_ptr_for_chan++];
-    c->volume_fade_addpertick = SpcDivHelper(c->volume_fade_target - (c->channel_volume >> 8), arg);
+    c->volume_fade_addpertick = SpcDivHelper(p, c->volume_fade_target - (c->channel_volume >> 8), arg);
     break;
   case 0xef:
     c->pattern_start_ptr = p->ram[c->pattern_order_ptr_for_chan++] << 8 | arg;
@@ -434,13 +443,13 @@ static void HandleEffect(SpcPlayer *p, Channel *c, uint8 effect) {
     p->echo_volume_fade_ticks = arg;
     p->echo_volume_fade_target_left = p->ram[c->pattern_order_ptr_for_chan++];
     p->echo_volume_fade_target_right = p->ram[c->pattern_order_ptr_for_chan++];
-    p->echo_volume_fade_add_left = SpcDivHelper(p->echo_volume_fade_target_left - (p->echo_volume_left >> 8), arg);
-    p->echo_volume_fade_add_right = SpcDivHelper(p->echo_volume_fade_target_right - (p->echo_volume_right >> 8), arg);
+    p->echo_volume_fade_add_left = SpcDivHelper(p, p->echo_volume_fade_target_left - (p->echo_volume_left >> 8), arg);
+    p->echo_volume_fade_add_right = SpcDivHelper(p, p->echo_volume_fade_target_right - (p->echo_volume_right >> 8), arg);
     break;
   case 0xf9:
     c->pitch_slide_delay_left = arg;
     c->pitch_slide_length = p->ram[c->pattern_order_ptr_for_chan++];
-    ComputePitchAdd(c, p->ram[c->pattern_order_ptr_for_chan++] + p->global_transposition + c->channel_transposition);
+    ComputePitchAdd(p, c, p->ram[c->pattern_order_ptr_for_chan++] + p->global_transposition + c->channel_transposition);
     break;
   case 0xfa:
     p->percussion_base_id = arg;
@@ -721,7 +730,7 @@ label_a:
     p->master_volume_fade_ticks = 0x80;
     p->pause_music_ctr = 0x80;
     p->master_volume_fade_target = 0;
-    p->master_volume_fade_add_per_tick = SpcDivHelper(0 - (p->master_volume >> 8), 0x80);
+    p->master_volume_fade_add_per_tick = SpcDivHelper(p, 0 - (p->master_volume >> 8), 0x80);
 
     goto handle_cmd_00;
   } else if (a == 0xf2) {
@@ -819,7 +828,7 @@ static void PlayNote(SpcPlayer *p, Channel *c, uint8 note) {
     c->pitch_slide_delay_left = c->pitch_envelope_delay;
     if (!c->pitch_envelope_direction)
       c->pitch -= c->pitch_envelope_slide_value << 8;
-    ComputePitchAdd(c, (c->pitch >> 8) + c->pitch_envelope_slide_value);
+    ComputePitchAdd(p, c, (c->pitch >> 8) + c->pitch_envelope_slide_value);
   }
   WritePitch(p, c, c->pitch);
 }
@@ -888,6 +897,8 @@ static void Sfx_ChannelTick(SpcPlayer *p, Channel *c, bool is_continue) {
     if (!(cmd & 0x80)) {
       c->sfx_note_length = cmd;
       cmd = SfxReadByte(p, ++p->sfx_sound_ptr_cur);
+      // $163A stores the next SFX byte in $10 before checking bit 7.
+      if (p->original_ast) p->temp_accum = (p->temp_accum & 0xff00) | cmd;
       if (!(cmd & 0x80)) {
         if (p->port1_active & p->current_bit) {
           if (cmd == 0 || !p->channel_67_volume) {
@@ -928,6 +939,8 @@ static void Sfx_ChannelTick(SpcPlayer *p, Channel *c, bool is_continue) {
       Dsp_Write(p, reg + V0ADSR2, ip[6]);
       Dsp_Write(p, reg + V0GAIN, ip[7]);
       c->instrument_pitch_base = ip[8] << 8;
+      // $175E-$176B counts eight instrument DSP writes down in $12.
+      if (p->original_ast) p->ttt = 0;
       p->sfx_sound_ptr_cur++;
     } else if (cmd == 0xf9 || cmd == 0xf1) {
       if (cmd == 0xf9) {
@@ -936,7 +949,7 @@ static void Sfx_ChannelTick(SpcPlayer *p, Channel *c, bool is_continue) {
       }
       c->pitch_slide_delay_left = SfxReadByte(p, ++p->sfx_sound_ptr_cur);
       c->pitch_slide_length = SfxReadByte(p, ++p->sfx_sound_ptr_cur);
-      ComputePitchAdd(c, SfxReadByte(p, ++p->sfx_sound_ptr_cur));
+      ComputePitchAdd(p, c, SfxReadByte(p, ++p->sfx_sound_ptr_cur));
       c->sfx_note_length_left = c->sfx_note_length;
       goto note_continue;
     } else if (cmd == 0xff) {
