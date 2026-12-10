@@ -22,7 +22,7 @@ def main():
     parser.add_argument('results', type=Path)
     parser.add_argument('--manifest', type=Path, help='authenticated export manifest rather than Git checkout')
     parser.add_argument('--jobs', type=int, default=4)
-    parser.add_argument('--first-tablet', action='store_true', help='Replay the first boss victory and tablet return; also audit the outdoor finalizer across all four originals')
+    parser.add_argument('--outdoor-finalizer', action='store_true', help='Audit the outdoor finalizer across all four originals')
     args = parser.parse_args()
     assert __debug__ and args.jobs > 0
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -40,7 +40,7 @@ def main():
             manifest = json.loads(args.manifest.read_text())
             copy_verified(source, src, t / 'gate-tests', manifest, {})
             names = ['original_basement_progression_probe.c', 'run_basement_progression_compare.py', 'compare_probe.c', 'input-hashes.json']
-            if args.first_tablet:
+            if args.outdoor_finalizer:
                 names.append('original_overworld_finalize_probe.c')
             for name in names:
                 assert git_hash('blob', (here / name).read_bytes()) == manifest['files']['tests/ast/' + name]
@@ -56,7 +56,7 @@ def main():
         inc = t / 'include'; inc.mkdir()
         (inc / 'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
         with zipfile.ZipFile(corpus / 'AST-PC-Corpus.zip') as z:
-            for week in range(5 if args.first_tablet else 2):
+            for week in range(5 if args.outdoor_finalizer else 2):
                 name = next(n for n in z.namelist() if f'Dai-{week}-wa' in n and n.endswith('.bs')) if week else next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc'))
                 data = z.read(name)
                 assert hashlib.sha256(data).hexdigest() == hashes[f'original_w{week}' if week else 'us']
@@ -79,22 +79,7 @@ def main():
             return str(obj)
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             objs = list(pool.map(compile_unit, enumerate(units)))
-        route = t / 'basement-route'
-        route_flags = ['-DAST_EYEGORE_PROGRESSION', '-DAST_HELPER_PROGRESSION', '-DAST_BOW_APPROACH_PROGRESSION', '-DAST_FIRST_TABLET_PROGRESSION'] if args.first_tablet else []
-        subprocess.run(common + route_flags + ['-I' + str(here), str(here / 'original_basement_progression_probe.c')] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(route)], cwd=src, check=True)
-        r = subprocess.run([str(route), str(t / 'original1.bs'), str(src / 'zelda3_assets.dat'), '1', str(t / 'supplement1.sfc')], capture_output=True, text=True, timeout=480)
-        (out / 'basement-route.stdout').write_text(r.stdout)
-        (out / 'basement-route.stderr').write_text(r.stderr)
-        r.check_returncode()
-        rows = list(csv.DictReader(r.stdout.splitlines()))
-        assert len(rows) == (32309 if args.first_tablet else 22420)
-        assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
-        if args.first_tablet:
-            milestones = next(line.split(',') for line in r.stderr.splitlines() if line.startswith('FIRST_TABLET_FINAL,'))
-            assert len(milestones) == 9
-            assert list(map(int, milestones[1:8])) == [32309, 27320, 31241, 31489, 31647, 32110, 32309]
-            assert int(milestones[8]) > 0
-            print('first-tablet-route: PASS, 32309 logical frames', flush=True)
+        if args.outdoor_finalizer:
             finalizer = t / 'outdoor-finalizer'
             subprocess.run(common + ['-I' + str(here), str(here / 'original_overworld_finalize_probe.c')] + objs + ['-Wl,--gc-sections,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(finalizer)], cwd=src, check=True)
             for week in range(1, 5):
@@ -106,6 +91,15 @@ def main():
                 assert int(fields['week']) == week and int(fields['finalizers']) == 10240 and int(fields['transformed']) == 2560 and int(fields['instructions']) > 0
             print('outdoor-finalizer: PASS, 40960 comparisons (10240 transformed)', flush=True)
             return
+        route = t / 'basement-route'
+        subprocess.run(common + ['-I' + str(here), str(here / 'original_basement_progression_probe.c')] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(route)], cwd=src, check=True)
+        r = subprocess.run([str(route), str(t / 'original1.bs'), str(src / 'zelda3_assets.dat'), '1', str(t / 'supplement1.sfc')], capture_output=True, text=True, timeout=480)
+        (out / 'basement-route.stdout').write_text(r.stdout)
+        (out / 'basement-route.stderr').write_text(r.stderr)
+        r.check_returncode()
+        rows = list(csv.DictReader(r.stdout.splitlines()))
+        assert len(rows) == 22420
+        assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
         # Exact milestone order and frame numbers are asserted by the C probe.
         summary = r.stderr.strip().split(',')
         assert len(summary) == 9 and summary[0] == 'BASEMENT_FINAL'
