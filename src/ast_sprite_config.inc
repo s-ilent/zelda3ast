@@ -24,6 +24,8 @@ static struct {
   uint8 shop_rooms[13], rental_sword[3], rental_shovel[4];
   uint8 rental_draw_parent[32], rental_draw_offer[56];
   uint8 attendant_draw[16 * 16], attendant_idle_graphics[2];
+  uint8 helper_rooms[8], helper_screens[6];
+  uint16 helper_dx[8], helper_dy[8];
   uint16 attendant_hidden_x[2], attendant_hidden_y[2], attendant_message[4];
   uint16 rental_message[8], rental_shovel_feedback[4];
   uint8 potion_mask[4];
@@ -298,6 +300,24 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    // Original D3 is the broadcast dungeon helper, not ALTTP Stal.
+    const uint8 *helper_wrap = rom + AstRomOffset(0x869125);
+    if (helper_wrap[0] != 0x22 || helper_wrap[3] != 0x9f || helper_wrap[4] != 0x60) return false;
+    unsigned helper_pc = AstRead16(helper_wrap + 1);
+    if (helper_pc < 0x802e || helper_pc > 0xff50) return false;
+    const uint8 *helper = rom + AstRomOffset(0x9f0000 | helper_pc);
+    if (memcmp(helper, "\x8b\x4b\xab\x20", 4) || AstRead16(helper+4) != helper_pc+8 ||
+        memcmp(helper+6, "\xab\x6b\xfe\xa0\x0b\x9e\xc0\x0d", 8) ||
+        helper[0x20] != 0xd9 || AstRead16(helper+0x21) != helper_pc-46 ||
+        helper[0x4e] != 0x79 || AstRead16(helper+0x4f) != helper_pc-38 ||
+        helper[0x56] != 0x79 || AstRead16(helper+0x57) != helper_pc-22 ||
+        helper[0x71] != 0xd9 || AstRead16(helper+0x72) != helper_pc-6) return false;
+    memcpy(ast_sprites.helper_rooms, helper-46, 8);
+    memcpy(ast_sprites.helper_screens, helper-6, 6);
+    for (unsigned i=0; i<8; i++) {
+      ast_sprites.helper_dx[i] = AstRead16(helper-38+2*i);
+      ast_sprites.helper_dy[i] = AstRead16(helper-22+2*i);
+    }
     // Original $9E:DAA1/$DAD5 shared initializer and release operands.
     const uint8 *bee = rom + AstRomOffset(0x9edaa1);
     const uint8 *release = rom + AstRomOffset(0x9edb1b);
