@@ -55,10 +55,18 @@ int main(int argc,char **argv) {
   supplement=ReadWholeFile(argv[4],&fs);assert(ZeldaConfigureAstDungeonFloors(supplement,fs));
   uint8 ref_ram[0x20000];Snes *sn=snes_init(ref_ram);cart_load(sn->cart,1,rom,rs,0x4000);sn->astReference=true;
   const uint8 *op=rom+0x6165,*limit=rom+(op[1]|op[2]<<8)-0x8000,*from=rom+(op[9]|op[10]<<8)-0x8000,*to=rom+(op[15]|op[16]<<8)-0x8000;
-  unsigned chains=0,ticks=0,loads=0;unsigned long long instructions=0;
+  unsigned chains=0,ticks=0,loads=0,in_place=0;unsigned long long instructions=0;
   for(unsigned room=0;room<144;room++) {
     int match=limit[week-1];while(match&&from[match-1]!=room)--match;if(!match)continue;
-    for(unsigned f=0;f<8;f++) {
+    // Use the original ordinary exit table ($82:D384) to select the
+    // current episode's exterior destinations. Earlier cumulative entries
+    // retain their original iris-chain tests even when no longer active.
+    bool current=match>(week==1?0:limit[week-2]), has_exit=false;
+    for(unsigned i=0;i<31;i++)
+      has_exit |= (rom[0x15384+2*i] | rom[0x15385+2*i]<<8)==to[match-1];
+    bool final_palace=current && !has_exit;
+    if(final_palace) assert(to[match-1]==room);
+    for(unsigned f=0;f<(final_palace?16:8);f++) {
       snes_reset(sn,true);ppu_reset(g_zenv.ppu);memset(g_ram,0,sizeof ref_ram);memset(g_zenv.sram,0,0x4000);memset(sn->cart->ram,0,0x4000);
       dungeon_room_index=dungeon_room_index_prev=dungeon_room_index2=room;player_is_indoors=1;main_module_index=3;
       WORD(g_ram[0x2b2])=(week-1)*2;
@@ -69,13 +77,21 @@ int main(int argc,char **argv) {
       RunTo(sn,0x82c1b9,0x82c1ef,0,0x34,0x1ff);RunTo(sn,0x8eafa8,0x8eafd6,0,0x34,0x1ff);RunTo(sn,0x81b962,0x81b985,0,0x34,0x1ff);
       Dungeon_LoadAndDrawRoom();Dungeon_LoadCustomTileAttr();Dungeon_LoadAttributeTable();
       memset(g_ram+0x100,0,0x100);memset(ref_ram+0x100,0,0x100);
-      SET(cur_palace_index_x2,2+(f&1)*4);SET(link_x_coord,(room&15)*512+0x70+((f&2)?32:0));SET(link_y_coord,(room>>4)*512+0x70+((f&4)?32:0));
+      SET(cur_palace_index_x2,f>=8?8:2+(f&1)*4);SET(link_x_coord,(room&15)*512+0x70+((f&2)?32:0));SET(link_y_coord,(room>>4)*512+0x70+((f&4)?32:0));
       SET(BG2HOFS_copy2,(room&15)*512);SET(BG2VOFS_copy2,(room>>4)*512);SET(BG1HOFS_copy2,BG2HOFS_copy2);SET(BG1VOFS_copy2,BG2VOFS_copy2);
       SET(link_direction_facing,2);SET(link_z_coord,0xffff);SET(link_sword_type,1+(f&1));SET(INIDISP_copy,15);SET(TM_copy,0x16);SET(TS_copy,1);SET(flag_is_link_immobilized,1);
       SET(dung_savegame_state_bits,0x8000);SET(link_is_on_lower_level,0);SET(g_ram[0xf36e],48);SET(g_ram[0xf36f],48);SET(g_ram[0xf370],128);
       SET(g_ram[0xf371],f&3);SET(link_player_handler_state,0);SET(g_ram[0xf37b],0x40);SET(link_force_hold_sword_up,1);
       unsigned low=0x1ff;instructions+=CallLong(sn,0x80e150,&low);assert(ZeldaAstPrepareBossExit());
-      assert(dungeon_room_index==to[match-1]&&main_module_index==0x0f&&saved_module_for_menu==4);
+      assert(dungeon_room_index==to[match-1]);
+      if(f>=8) {
+        // The actual last palace replaces two floor tiles and refills health/
+        // magic rather than returning through the ordinary exterior loader.
+        assert(main_module_index==3 && !submodule_index && !subsubmodule_index);
+        if(!Compare(sn,low)){fprintf(stderr,"in-place w=%u room=%02x f=%u\n",week,room,f);return 1;}
+        in_place++;continue;
+      }
+      assert(main_module_index==0x0f&&saved_module_for_menu==4);
       if(!Compare(sn,low)){fprintf(stderr,"prepare w=%u room=%02x f=%u\n",week,room,f);return 1;}
       assert(!submodule_index&&!subsubmodule_index);unsigned mask=0;
       for(unsigned tick=0;main_module_index==0xf;tick++) {
@@ -84,10 +100,9 @@ int main(int argc,char **argv) {
         if(!Compare(sn,low)){fprintf(stderr,"stage w=%u room=%02x f=%u tick=%u stage=%u native=%u ref=%u\n",week,room,f,tick,stage,submodule_index,ref_ram[0x11]);return 1;}
       }
       assert(mask==63&&main_module_index==4&&!submodule_index&&!subsubmodule_index&&dungeon_room_index==to[match-1]);chains++;
-      // Both W1 bosses have ordinary outdoor return destinations. Later
-      // cumulative table entries can refer to inactive earlier-week rooms;
-      // their destination/iris handoff is tested above, not the loader.
-      if(week==1) {
+      // Continue every newly introduced ordinary return through the three
+      // original outdoor loader stages without reseeding.
+      if(current && has_exit) {
         for(unsigned load=0;load<3;load++) {
           assert(main_module_index==4 && submodule_index==load);
           instructions+=CallLong(sn,0x8283a2,&low);Module_MainRouting();loads++;
@@ -97,5 +112,5 @@ int main(int argc,char **argv) {
       }
     }
   }
-  printf("week=%u chains=%u ticks=%u loads=%u instructions=%llu\n",week,chains,ticks,loads,instructions);snes_free(sn);return 0;
+  printf("week=%u chains=%u ticks=%u loads=%u in_place=%u instructions=%llu\n",week,chains,ticks,loads,in_place,instructions);snes_free(sn);return 0;
 }
