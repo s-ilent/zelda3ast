@@ -90,6 +90,8 @@ def main():
             assert len(final) == 1, (week, final)
             fields = final[0].split(',')
             assert fields[1] == str(week) and fields[2] == '1' and fields[3] == '140', final
+            keys = [l for l in r.stderr.splitlines() if l.startswith('KEYS_FINAL,')]
+            assert keys == ['KEYS_FINAL,256,0'], (week, keys)
             return f'week={week} room22_frames={len(rows)} c5_actors={fields[2]} non_scratch_wram=0'
 
         # The warm-save fixture is authenticated for Week 1 only (the probe asserts it).

@@ -8538,6 +8538,13 @@ void SaveDungeonKeys() {  // 82a1c7
   uint8 idx = cur_palace_index_x2;
   if (idx == 0xff)
     return;
+  if (ZeldaAstOriginalCampaign()) {
+    // Original $82:A002: skip $FF, no palace-2 alias, key count from $7E:F371 and
+    // the per-palace array at $7E:F37E. The inherited ALTTP fields ($F36F current
+    // keys, $F37C array) hold health and other data in AST.
+    g_ram[0xF37E + (idx >> 1)] = g_ram[0xF371];
+    return;
+  }
   if (idx == 2)
     idx = 0;
   link_keys_earned_per_dungeon[idx >> 1] = link_num_keys;

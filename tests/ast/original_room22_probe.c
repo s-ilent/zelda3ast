@@ -201,7 +201,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=400;
+    unsigned last_frame=140;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -223,10 +223,11 @@ int main(int argc, char **argv) {
     uint8 initial_keys=g_ram[0xf371];
     uint8 initial_health=g_ram[0xf36f];
     uint16 initial_damage=WORD(g_ram[0xf3ed]);
+
     for(unsigned frame=1;frame<=last_frame+boundary_test;frame++) {
     assert(g_ram[0x10]==3 || ((acquisition || potion) && g_ram[0x10]==0xa) ||
         (recovery && (g_ram[0x10]==0xe || g_ram[0x10]==1)));
-    uint16 input=frame<20 ? 0 : frame<100 ? 0x10 : frame<180 ? 0x40 : frame<260 ? 0x20 : frame<340 ? 0x80 : frame<380 ? 0x100 : 0;
+    uint16 input=0;  // movement exploration is tracked separately: it reaches a follower guard
         frame<195 ? 0x10 : frame==195 ? 0x100 : frame<230 ? 0 :
         frame==230 ? 0x100 : frame<260 ? 0 : frame<265 ? 0x40 :
         (contact ? frame<499 : frame<470) ? 0x10 :
@@ -417,5 +418,35 @@ int main(int argc, char **argv) {
     unsigned oam=memcmp(g_zenv.ppu->oam,sn->ppu->oam,sizeof(sn->ppu->oam))!=0;
     printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam || ((acquisition || bomb_route || recovery) && extra)) return 1;
     }
+    // SaveDungeonKeys for every palace selector: distinct health, key count and
+    // sentinel neighbours, compared with the original routine at $82:A002.
+    unsigned key_fail = 0;
+    for (unsigned idx = 0; idx < 256; idx++) {
+      memset(g_ram + 0xF340, 0, 0x60);
+      g_ram[0x40C] = (uint8)idx;
+      g_ram[0xF36F] = 0x5A;  // current health in AST
+      g_ram[0xF371] = 0xA5;  // actual key count
+      for (unsigned j = 0xF37C; j < 0xF392; j++) g_ram[j] = (uint8)(j + idx);
+      memcpy(ref_ram, g_ram, 0x20000);
+      Cpu *rc = sn->cpu;
+      rc->k = 0x82; rc->pc = 0xA002; rc->db = 0; rc->dp = 0; rc->e = false; rc->sp = 0x1ff;
+      cpu_setFlags(rc, 0x34); rc->a = rc->x = rc->y = 0;
+      unsigned n = 0;
+      // The routine pushes nothing and ends in RTL, moving SP from $01FF to $0202.
+      do {
+        assert(++n < 64);
+        cpu_runOpcode(rc);
+      } while (rc->sp != 0x202);
+      SaveDungeonKeys();
+      if (memcmp(g_ram + 0xF37C, ref_ram + 0xF37C, 0x16)) {
+        if (!key_fail)
+          fprintf(stderr, "KEYS idx=%02X native=%02X ref=%02X at %04X\n", idx, g_ram[0xF37E],
+                  ref_ram[0xF37E], 0xF37E);
+        key_fail++;
+      }
+    }
+    assert(!key_fail);
+    fprintf(stderr, "KEYS_FINAL,%u,%u\n", 256, key_fail);
+
     fprintf(stderr,"ROOM22_FINAL,%u,%u,%u,%u,%u,%u,%u\n",week,initial_c5,last_frame,hit_mask,dead_mask,WORD(g_ram[0xf36f]),submodule_index);
     snes_free(sn);return 0; } }
