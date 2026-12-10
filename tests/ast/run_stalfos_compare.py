@@ -98,6 +98,15 @@ def main():
         assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
         assert r.stderr.splitlines() == ['STALFOS_ROUTE_FINAL,5665,5671,5712,6238,7033,7115,0044,083d,0878,0,0', 'REWARD_FINAL,stalfos-route,3,3,6,99,0,0', 'ROOM54_FINAL,stalfos-route,7300,6,1,1,1,1,1,3,3,22,2']
         print('stalfos-route: PASS, 7300 logical frames', flush=True)
+        r = subprocess.run([str(route), str(t / 'original1.bs'), str(src / 'zelda3_assets.dat'), '1', str(t / 'supplement1.sfc'), 'basement-route'], capture_output=True, text=True, timeout=480)
+        (out / 'basement-route.stdout').write_text(r.stdout)
+        (out / 'basement-route.stderr').write_text(r.stderr)
+        r.check_returncode()
+        rows = list(csv.DictReader(r.stdout.splitlines()))
+        assert len(rows) == 10950
+        assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
+        assert 'BASEMENT_ROUTE_FINAL,10950,0053,0740,0ac0,1' in r.stderr.splitlines()
+        print('basement-route: PASS, 10950 logical frames, acquired key', flush=True)
 
 
 if __name__ == '__main__':

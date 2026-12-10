@@ -62,7 +62,8 @@ int main(int argc, char **argv) {
   bool power_expiry = !strcmp(argv[5], "power-expiry");
   bow_route = !strcmp(argv[5], "bow-route");
   bool acquisition = !strcmp(argv[5], "acquisition");
-  bool stalfos_route = !strcmp(argv[5], "stalfos-route");
+  bool basement_route = !strcmp(argv[5], "basement-route");
+  bool stalfos_route = basement_route || !strcmp(argv[5], "stalfos-route");
   bool bomb_route = stalfos_route || !strcmp(argv[5], "bomb-route");
   bool recovery = !strcmp(argv[5], "death-recovery");
   progression = bomb_route || recovery || acquisition || !strcmp(argv[5], "progression");
@@ -211,7 +212,7 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
-    unsigned last_frame=stalfos_route ? 7300 : bow_route ? 1200 : recovery ? 3150 : broadcast ? (ether?810:1010) : bomb_route ? 3070 : potion || power_expiry ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
+    unsigned last_frame=basement_route ? 10950 : stalfos_route ? 7300 : bow_route ? 1200 : recovery ? 3150 : broadcast ? (ether?810:1010) : bomb_route ? 3070 : potion || power_expiry ? 850 : progression ? 2900 : moving_attack ? 800 : patrol ? 1200 : contact ? 533 : no_source ? 519 : 655;
     if (patrol || (!contact && !no_source)) Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned drop_mask=0, collected_mask=0, initial_score=ScoreGoal();
     bool landed=false, walked_after_landing=false;
@@ -391,6 +392,55 @@ int main(int argc, char **argv) {
       if (frame==2611) chest_score=WORD(g_ram[0xf3f5]) | ((unsigned)g_ram[0xf3f7]<<16);
     }
     if (broadcast && frame>=470) input = (ether ? frame>=650 && frame<675 : frame>=845 && frame<860) ? 0x20 : 0;
+    if(basement_route) {
+      // Frozen controller input only, captured from the natural basement route.
+      static const struct {uint16 until, input;} replay[] = {
+        {19, 0x0}, {60, 0x10}, {145, 0x40}, {195, 0x10}, {196, 0x100},
+        {230, 0x0}, {231, 0x100}, {260, 0x0}, {265, 0x40}, {470, 0x10},
+        {473, 0x1}, {560, 0x0}, {578, 0x10}, {586, 0x40}, {606, 0x80},
+        {620, 0x10}, {644, 0x40}, {656, 0x0}, {711, 0x20}, {771, 0x80},
+        {801, 0x20}, {802, 0x100}, {837, 0x0}, {838, 0x100}, {867, 0x0},
+        {901, 0x20}, {949, 0x40}, {1101, 0x20}, {1111, 0x40}, {1160, 0x20},
+        {1320, 0x80}, {1451, 0x10}, {1473, 0x20}, {1489, 0x80}, {1651, 0x10},
+        {1652, 0x100}, {1686, 0x0}, {1687, 0x100}, {1720, 0x0}, {1737, 0x80},
+        {1951, 0x10}, {1952, 0x100}, {1986, 0x0}, {1987, 0x100}, {2020, 0x0},
+        {2038, 0x10}, {2049, 0x40}, {2500, 0x10}, {2558, 0x40}, {2607, 0x10},
+        {2609, 0x0}, {2610, 0x2}, {2618, 0x0}, {2650, 0x80}, {2860, 0x0},
+        {2970, 0x40}, {3070, 0x0}, {3410, 0x40}, {3450, 0x0}, {3490, 0x20},
+        {3500, 0x0}, {3520, 0x40}, {3530, 0x0}, {3550, 0x10}, {3552, 0x0},
+        {3553, 0x100}, {3750, 0x0}, {3751, 0x100}, {3850, 0x0}, {3884, 0x20},
+        {3890, 0x0}, {3900, 0x80}, {3910, 0x0}, {3930, 0x10}, {3932, 0x0},
+        {3933, 0x100}, {4150, 0x0}, {4151, 0x100}, {4260, 0x0}, {4276, 0x20},
+        {4280, 0x0}, {4310, 0x40}, {4320, 0x0}, {4385, 0x10}, {4390, 0x0},
+        {4420, 0x80}, {4430, 0x0}, {4720, 0x10}, {4760, 0x0}, {4803, 0x40},
+        {4810, 0x0}, {4827, 0x20}, {4835, 0x0}, {4836, 0x10}, {4837, 0x0},
+        {4838, 0x100}, {5050, 0x0}, {5051, 0x100}, {5101, 0x0}, {5115, 0x80},
+        {5116, 0x0}, {5117, 0x1}, {5150, 0x0}, {5164, 0x80}, {5165, 0x0},
+        {5166, 0x1}, {5210, 0x0}, {5211, 0x1}, {5250, 0x0}, {5251, 0x1},
+        {5290, 0x0}, {5291, 0x1}, {5601, 0x0}, {5613, 0x40}, {5618, 0x20},
+        {5620, 0x40}, {5622, 0x20}, {5623, 0x0}, {5625, 0x40}, {5627, 0x20},
+        {5628, 0x0}, {5630, 0x40}, {5632, 0x20}, {5633, 0x0}, {5635, 0x40},
+        {5637, 0x20}, {5638, 0x0}, {5640, 0x40}, {5653, 0x20}, {5654, 0x0},
+        {5655, 0x20}, {5660, 0x0}, {5661, 0x1}, {5662, 0x20}, {5665, 0x0},
+        {5672, 0x40}, {6301, 0x0}, {6315, 0x20}, {6440, 0x40}, {6601, 0x0},
+        {6603, 0x20}, {6605, 0x0}, {6800, 0x40}, {6901, 0x0}, {7140, 0x80},
+        {7301, 0x0}, {7426, 0x80}, {7430, 0x0}, {7600, 0x10}, {7701, 0x0},
+        {7727, 0x80}, {7730, 0x0}, {7800, 0x10}, {8001, 0x0}, {8124, 0x80},
+        {8180, 0x20}, {8280, 0x80}, {8501, 0x0}, {8513, 0x20}, {8650, 0x80},
+        {8801, 0x0}, {8830, 0x80}, {8837, 0x0}, {8839, 0x20}, {8840, 0x0},
+        {8841, 0x1}, {8847, 0x0}, {8848, 0x20}, {8859, 0x80}, {8860, 0x0},
+        {8861, 0x1}, {8868, 0x0}, {8885, 0x80}, {8900, 0x0}, {8901, 0x1},
+        {8907, 0x0}, {8908, 0x80}, {8930, 0x20}, {8940, 0x0}, {8941, 0x1},
+        {8952, 0x0}, {8953, 0x20}, {8976, 0x80}, {8980, 0x0}, {8981, 0x1},
+        {8986, 0x0}, {8990, 0x80}, {9018, 0x20}, {9020, 0x0}, {9021, 0x1},
+        {9026, 0x0}, {9031, 0x20}, {9073, 0x80}, {9089, 0x0}, {10201, 0x80},
+        {10233, 0x10}, {10400, 0x80}, {10601, 0x0}, {10639, 0x20}, {10640, 0x0},
+        {10641, 0x100}, {10675, 0x0}, {10676, 0x100}, {10720, 0x0}, {10750, 0x20},
+        {10951, 0x0},
+      };
+      for(unsigned j=0;j<sizeof(replay)/sizeof(replay[0]);j++)
+        if(frame<replay[j].until){input=replay[j].input;break;}
+    }
     uint16 reversed=0,bits=input;
     for(unsigned i=0;i<16;i++,bits>>=1)reversed=(reversed<<1)|(bits&1);
     sn->portAutoRead[0]=reversed;
@@ -579,6 +629,11 @@ int main(int argc, char **argv) {
       assert(link_player_handler_state==kPlayerState_Ground && !flag_custom_spell_anim_active);
       if (!ether) assert(sprite_type[0]!=0x4f && sprite_state[1]==0);
       fprintf(stderr,"BROADCAST_FINAL,%s,%u,%u,%u,%u,%u,%u\n",argv[5],last_frame,spell_start,spell_end,spell_walk,spell_affected,native_samples);
+    } else if (basement_route) {
+      assert(stalfos_hit && stalfos_hit<=stalfos_death && stalfos_death<stalfos_prize && stalfos_prize<stalfos_retired && stalfos_retired<stalfos_exit && stalfos_exit<stalfos_control);
+      assert(dungeon_room_index==0x53 && main_module_index==3 && !submodule_index);
+      assert(g_ram[0xf371]==1 && link_x_coord==0x0740 && link_y_coord==0x0ac0);
+      fprintf(stderr,"BASEMENT_ROUTE_FINAL,%u,%04x,%04x,%04x,%u\n",last_frame,dungeon_room_index,link_x_coord,link_y_coord,g_ram[0xf371]);
     } else if (stalfos_route) {
       fprintf(stderr,"STALFOS_ROUTE_FINAL,%u,%u,%u,%u,%u,%u,%04x,%04x,%04x,%u,%u\n",stalfos_hit,stalfos_death,stalfos_prize,stalfos_retired,stalfos_exit,stalfos_control,dungeon_room_index,link_x_coord,link_y_coord,submodule_index,g_ram[0xf371]);
       assert(stalfos_hit && stalfos_hit<=stalfos_death && stalfos_death<stalfos_prize && stalfos_prize<stalfos_retired && stalfos_retired<stalfos_exit && stalfos_exit<stalfos_control);

@@ -26,3 +26,7 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus / 'AST-PC-Corp
         p = t / 'original.bs'
         p.write_bytes(rom)
         subprocess.run([str(exe), str(p), str(week)], check=True)
+        negative = subprocess.run([str(exe), str(p), str(week), '--invalid-retune'],
+                                  capture_output=True, text=True)
+        assert negative.returncode != 0 and negative.stdout.strip() == 'invalid-retune fixture armed'
+

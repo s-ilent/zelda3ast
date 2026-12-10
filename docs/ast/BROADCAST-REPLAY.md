@@ -47,9 +47,11 @@ A foreign packet remains pending; a subsequent arrival supersedes it under
 this explicit replay policy. This is not an assertion about receiver FIFO
 hardware. No packet is invented during a gap. The existing original clock
 countdown, including its 3660 synchronization and 3600 rollover periods, is
-unchanged. A valid accepted packet with minute >=60 or hour >=24 is rejected
-by the replay loader as outside the supported native time domain; the
-original raw decoder itself is unchanged.
+unchanged. A clock-shaped packet on the selected channel with minute >=60 or hour >=24
+is rejected by the replay loader as outside the supported native time domain.
+Foreign transmissions are opaque, even if they happen to contain a clock-like
+header. An out-of-contract receiver retune that would expose an invalid clock
+value fails closed before decoding. The original raw decoder itself is unchanged.
 
 ## Native host
 

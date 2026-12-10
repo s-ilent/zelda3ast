@@ -79,6 +79,12 @@ static uint32_t ReplayReadPoll(const uint8_t *p) {
   return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+// A clock-shaped payload can reach the decoder only on the selected channel.
+static bool ReplayInvalidClock(uint8_t status, const uint8_t *p) {
+  return !(status & 12) && p[5] == 1 && p[6] == 1 && !(p[7] | p[8] | p[9]) &&
+         (p[11] >= 60 || p[12] >= 24);
+}
+
 bool AstBroadcastReplay_Init(AstBroadcastReplay *out, const uint8_t *bytes, size_t size) {
   if (!out || !bytes || size < kAstBroadcastReplayHeader ||
       memcmp(bytes, "ASTPKT1\n", 8) ||
@@ -97,8 +103,8 @@ bool AstBroadcastReplay_Init(AstBroadcastReplay *out, const uint8_t *bytes, size
     // The original accepts arbitrary time bytes. A playable replay must not
     // supply an out-of-range minute to the 60-entry native schedule. Rejected
     // packets remain legal fixtures, including arbitrary rejected payloads.
-    if (!(r[6] & 12) && p[5] == 1 && p[6] == 1 && !(p[7] | p[8] | p[9]) &&
-        (p[11] >= 60 || p[12] >= 24)) return false;
+    // Foreign transmissions are opaque to this receiver. Preserve all bytes.
+    if (ReadWord(r + 4) == ReadWord(bytes + 10) && ReplayInvalidClock(r[6], p)) return false;
   }
   AstBroadcastReplay result = {0};
   result.data = bytes + kAstBroadcastReplayHeader;
@@ -161,6 +167,11 @@ void AstBroadcastReplay_Poll(AstBroadcastReplay *r, uint8_t *ram) {
       r->next++; r->offered++;
     }
   }
+  // Explicit replay is configured for a selected channel at boot. If a caller
+  // retunes the WRAM receiver outside that contract, never feed a formerly
+  // foreign out-of-domain clock value into the native schedule.
+  if (r->pending && r->transmission == ReadWord(ram + 0x1fff7) &&
+      ReplayInvalidClock(r->status, r->packet)) abort();
   AstBroadcastIo io = AstBroadcastReplay_Io(r);
   AstBroadcast_PollClock(ram, &io);
   r->polls++;
