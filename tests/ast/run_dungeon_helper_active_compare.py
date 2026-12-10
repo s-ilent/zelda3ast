@@ -125,6 +125,33 @@ def main():
         assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
         assert r.stderr.splitlines() == ['BOW_APPROACH_FINAL,26424,25622,25765,26035,26178,22,170816093', 'HELPER_FINAL,26424,25193,25193,25201,25560,170816093', 'EYEGORE_FINAL,26424,23872,23919,24997,25115,170816093']
         print('bow-route: PASS, 26424 logical frames', flush=True)
+        clear = t / 'armos-clear'
+        subprocess.run(common + ['-DAST_EYEGORE_PROGRESSION', '-DAST_HELPER_PROGRESSION',
+                        '-DAST_BOW_APPROACH_PROGRESSION', '-DAST_ARMOS_CLEAR_PROGRESSION',
+                        '-I' + str(here), str(here / 'original_basement_progression_probe.c')] + objs +
+                       ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(clear)], cwd=src, check=True)
+        def run_clear(pack):
+            label = 'armos-clear-' + ('pack' if pack else 'no-pack')
+            r = subprocess.run([str(clear), str(t / 'original1.bs'), str(src / 'zelda3_assets.dat') if pack else '-',
+                                '1', str(t / 'supplement1.sfc')], capture_output=True, text=True, timeout=480)
+            (out / (label + '.stdout')).write_text(r.stdout)
+            (out / (label + '.stderr')).write_text(r.stderr)
+            r.check_returncode()
+            rows = list(csv.DictReader(r.stdout.splitlines()))
+            assert len(rows) == 32558
+            assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
+            assert r.stderr.splitlines() == [
+                'ARMOS_CLEAR_FINAL,32558,27149,27280,27320,27424,31635,31862,31806,32065,32184,32259,32492,32500,1,217710482',
+                'BOW_APPROACH_FINAL,32558,25622,25765,26035,26178,22,217710482',
+                'HELPER_FINAL,32558,25193,25193,25201,25560,217710482',
+                'EYEGORE_FINAL,32558,23872,23919,24997,25115,217710482']
+            assert rows[-1]['module'] == '5' and rows[-1]['submodule'] == '0'
+            print(label + ': PASS, 32558 logical frames', flush=True)
+            return r.stdout, r.stderr
+        with ThreadPoolExecutor(max_workers=min(2, args.jobs)) as pool:
+            packed, unpacked = pool.map(run_clear, (True, False))
+        assert packed == unpacked, 'Original route must not depend on an ALTTP asset pack'
+
 
 
 if __name__ == '__main__':

@@ -27,6 +27,13 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 #include "src/messaging.h"
 #include "src/overworld.h"
 #include "src/player.h"
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+#include "snes/apu.h"
+#include "snes/spc.h"
+#ifndef AST_BOW_APPROACH_PROGRESSION
+#error Armos clear requires the bow approach replay
+#endif
+#endif
 static unsigned native_samples, reference_samples;
 static uint8 CounterSample(unsigned i) { return i < 2 ? 255 : (uint8)(i * 73 + 29); }
 static uint8 SampleCounter(void *unused) { return CounterSample(native_samples++); }
@@ -158,6 +165,66 @@ static const struct { uint16 count, input; } kReplay[] = {
 #ifdef AST_BOW_APPROACH_PROGRESSION
   {444,0x0010},
   {60,0x0000}, {1,0x0008}, {80,0x0000}, {1,0x0080}, {15,0x0000}, {1,0x0080}, {15,0x0000}, {1,0x0008}, {80,0x0000}, {35,0x0040}, {60,0x0010}, {38,0x0000}, {1,0x0002}, {55,0x0000}, {1,0x0002}, {65,0x0000}, {50,0x0080}, {1,0x0010}, {24,0x0000}, {1,0x0002}, {105,0x0000}, {24,0x0040}, {150,0x0010},
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+  {150,0x0010}, {22,0x0080}, {1,0x0020}, {1,0x0002}, {70,0x0000}, {20,0x0040},
+  {30,0x0020}, {45,0x0040}, {30,0x0020}, {1,0x0040}, {1,0x0001}, {50,0x0000},
+  {60,0x0000}, {12,0x0010}, {8,0x0040}, {1,0x0100}, {60,0x0000}, {1,0x0100},
+  {40,0x0000}, {8,0x0010}, {8,0x0040}, {1,0x0100}, {60,0x0000}, {1,0x0100},
+  {40,0x0000}, {12,0x0040}, {30,0x0000}, {50,0x0080}, {120,0x0010}, {100,0x0000},
+  {14,0x0091}, {35,0x0051}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {20,0x0090},
+  {1,0x0011}, {10,0x0000}, {1,0x0001}, {24,0x0000}, {29,0x0021}, {35,0x0061},
+  {1,0x0000}, {16,0x0000}, {1,0x0001}, {27,0x0090}, {1,0x0051}, {10,0x0000},
+  {1,0x0001}, {24,0x0000}, {4,0x0050}, {1,0x0091}, {10,0x0000}, {1,0x0001},
+  {24,0x0000}, {5,0x0050}, {1,0x00a1}, {10,0x0000}, {1,0x0001}, {24,0x0000},
+  {13,0x0001}, {35,0x0081}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {14,0x0051},
+  {35,0x0001}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {8,0x0001}, {35,0x0081},
+  {1,0x0000}, {16,0x0000}, {1,0x0001}, {28,0x0011}, {35,0x0041}, {1,0x0000},
+  {16,0x0000}, {1,0x0001}, {27,0x0041}, {35,0x0011}, {1,0x0000}, {16,0x0000},
+  {1,0x0001}, {29,0x0001}, {35,0x0011}, {1,0x0000}, {16,0x0000}, {1,0x0001},
+  {20,0x0011}, {35,0x0001}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {19,0x00a0},
+  {1,0x0061}, {10,0x0000}, {1,0x0001}, {24,0x0000}, {17,0x0061}, {35,0x0021},
+  {1,0x0000}, {16,0x0000}, {1,0x0001}, {29,0x0050}, {1,0x0011}, {10,0x0000},
+  {1,0x0001}, {24,0x0000}, {24,0x00a1}, {35,0x0081}, {1,0x0000}, {16,0x0000},
+  {1,0x0001}, {29,0x0050}, {1,0x0081}, {10,0x0000}, {1,0x0001}, {24,0x0000},
+  {15,0x0011}, {35,0x00a1}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {29,0x0021},
+  {35,0x0051}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {22,0x0060}, {1,0x0011},
+  {10,0x0000}, {1,0x0001}, {24,0x0000}, {22,0x0020}, {1,0x0011}, {10,0x0000},
+  {1,0x0001}, {24,0x0000}, {30,0x0051}, {35,0x0051}, {1,0x0000}, {16,0x0000},
+  {1,0x0001}, {26,0x0000}, {1,0x0011}, {10,0x0000}, {1,0x0001}, {24,0x0000},
+  {30,0x0001}, {35,0x0091}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {22,0x0010},
+  {1,0x0021}, {10,0x0000}, {1,0x0001}, {24,0x0000}, {30,0x0021}, {35,0x0001},
+  {1,0x0000}, {16,0x0000}, {1,0x0001}, {22,0x0040}, {1,0x0081}, {10,0x0000},
+  {1,0x0001}, {24,0x0000}, {28,0x00a1}, {35,0x0021}, {1,0x0000}, {16,0x0000},
+  {1,0x0001}, {30,0x0011}, {35,0x0081}, {1,0x0000}, {16,0x0000}, {1,0x0001},
+  {20,0x0080}, {1,0x0041}, {10,0x0000}, {1,0x0001}, {24,0x0000}, {29,0x0091},
+  {35,0x0021}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {29,0x0040}, {1,0x00a1},
+  {10,0x0000}, {1,0x0001}, {24,0x0000}, {26,0x0061}, {35,0x0051}, {1,0x0000},
+  {16,0x0000}, {1,0x0001}, {16,0x0081}, {35,0x0081}, {1,0x0000}, {16,0x0000},
+  {1,0x0001}, {26,0x00a1}, {35,0x0001}, {1,0x0000}, {16,0x0000}, {1,0x0001},
+  {17,0x0051}, {35,0x0091}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {28,0x0081},
+  {35,0x0011}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {29,0x0040}, {1,0x0051},
+  {10,0x0000}, {1,0x0001}, {24,0x0000}, {25,0x0001}, {35,0x0041}, {1,0x0000},
+  {16,0x0000}, {1,0x0001}, {17,0x0020}, {1,0x0041}, {10,0x0000}, {1,0x0001},
+  {24,0x0000}, {29,0x0051}, {35,0x00a1}, {1,0x0000}, {16,0x0000}, {1,0x0001},
+  {31,0x0010}, {1,0x0021}, {10,0x0000}, {1,0x0001}, {24,0x0000}, {24,0x0091},
+  {35,0x0001}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {27,0x0050}, {1,0x0051},
+  {10,0x0000}, {1,0x0001}, {24,0x0000}, {10,0x0040}, {1,0x0061}, {10,0x0000},
+  {1,0x0001}, {24,0x0000}, {26,0x0091}, {35,0x0011}, {1,0x0000}, {16,0x0000},
+  {1,0x0001}, {20,0x0021}, {35,0x0011}, {1,0x0000}, {16,0x0000}, {1,0x0001},
+  {10,0x0021}, {35,0x0041}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {31,0x0001},
+  {35,0x0011}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {25,0x0060}, {1,0x0021},
+  {10,0x0000}, {1,0x0001}, {24,0x0000}, {4,0x0021}, {35,0x0091}, {1,0x0000},
+  {16,0x0000}, {1,0x0001}, {6,0x0061}, {35,0x0011}, {1,0x0000}, {16,0x0000},
+  {1,0x0001}, {25,0x0090}, {1,0x0051}, {10,0x0000}, {1,0x0001}, {24,0x0000},
+  {29,0x0001}, {35,0x0041}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {31,0x0091},
+  {35,0x00a1}, {1,0x0000}, {16,0x0000}, {1,0x0001}, {30,0x0091}, {35,0x0001},
+  {1,0x0000}, {16,0x0000}, {1,0x0001}, {8,0x0001}, {35,0x0061}, {1,0x0000},
+  {16,0x0000}, {1,0x0001}, {29,0x00a1}, {35,0x0001}, {1,0x0000}, {16,0x0000},
+  {1,0x0001}, {26,0x0050}, {1,0x0061}, {10,0x0000}, {1,0x0001}, {24,0x0000},
+  {180,0x0000}, {6,0x0080}, {18,0x0010}, {220,0x0000}, {11,0x0080}, {32,0x0020},
+  {180,0x0000}, {1,0x0100}, {80,0x0000}, {1,0x0100}, {80,0x0000}, {1,0x0100},
+  {80,0x0000}, {20,0x0020}, {40,0x0000},
+#endif
 #else
   {850,0x0010},
 #endif
@@ -166,9 +233,17 @@ static const struct { uint16 count, input; } kReplay[] = {
 };
 int main(int argc, char **argv) {
   assert(argc == 5);
-  size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
+  size_t os; uint8 *orig=ReadWholeFile(argv[1],&os);
   unsigned week=atoi(argv[3]); assert(os==0x100000 && week==1);
-  assert(ZeldaInstallAssetPack(assets,as)); ZeldaInitializeAst(); ZeldaSetLanguage(NULL);
+  uint8 *assets=NULL;
+  bool with_assets=strcmp(argv[2], "-") != 0;
+  if (with_assets) {
+    size_t as; assets=ReadWholeFile(argv[2],&as);
+    assert(ZeldaInstallAssetPack(assets,as));
+  }
+  ZeldaInitializeAst();
+  if (with_assets) ZeldaSetLanguage(NULL);
+  else for (unsigned i=0;i<kNumberOfAssets;i++) assert(!g_asset_ptrs[i]);
   assert(Sprite_ConfigureAst(orig,os,week,false));
   assert(ZeldaConfigureAstCampaign(orig,os,week)); assert(ZeldaAstOriginalCampaign());
   size_t fs; supplement=ReadWholeFile(argv[4],&fs); assert(ZeldaConfigureAstDungeonFloors(supplement,fs));
@@ -218,6 +293,10 @@ int main(int argc, char **argv) {
     g_ram[0xf370]=ref_ram[0xf370]=f*16;g_ram[0xf379]=ref_ram[0xf379]=f*4;
     g_ram[0xf371]=ref_ram[0xf371]=f&1?255:f;
     g_ram[0xf37b]=ref_ram[0xf37b]=0x40;
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+    // Unearned first tablet, valid light-world dungeon entrance.
+    g_ram[0xf37c]=ref_ram[0xf37c]=0;
+#endif
     // Valid original refill/upgrade inputs, not arbitrary warm-save fuzz bytes.
     for(unsigned j=0xf372;j<=0xf378;j++)g_ram[j]=ref_ram[j]=0;
     g_ram[0xf360]=ref_ram[0xf360]=0x35;g_ram[0xf361]=ref_ram[0xf361]=0x42;g_ram[0xf362]=ref_ram[0xf362]=0;
@@ -228,7 +307,11 @@ int main(int argc, char **argv) {
     g_ram[0x202]=ref_ram[0x202]=3;
     g_ram[0xf36f]=ref_ram[0xf36f]=80;
     for(unsigned i=0;i<8;i++)g_ram[0x4cb+i]=ref_ram[0x4cb+i]=i&1?0:2*(i/2);
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+    g_ram[0xf3cc]=ref_ram[0xf3cc]=0; mosaic_level=ref_ram[0xc011]=1;
+#else
     g_ram[0xf3cc]=ref_ram[0xf3cc]=1;
+#endif
     g_ram[0x1b]=ref_ram[0x1b]=1;
     g_ram[0x10a]=ref_ram[0x10a]=0;g_ram[0x4aa]=ref_ram[0x4aa]=0;
     g_ram[0x95]=ref_ram[0x95]=0;g_ram[0xf3ca]=ref_ram[0xf3ca]=f;
@@ -277,6 +360,19 @@ int main(int argc, char **argv) {
     sn->astReference=true;
     // Real room construction and original placements; no teleport or actor
     // injections after the warm-save/equipment fixture above.
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+    // Independently prepare the original SPC driver and the warm fixture's
+    // dungeon bank from original ROM blocks. The logic-only probe does not
+    // certify audio cadence; step actual SPC cycles during the exit transfer.
+    Apu *apu=sn->apu;
+    apu_reset(apu);apu->romReadable=false;
+    for (unsigned base=0xc8000; base<=0xd8000; base+=0x10000) {
+      const uint8 *p=orig+base;
+      while(p[0]||p[1]) {unsigned n=p[0]|p[1]<<8, a=p[2]|p[3]<<8; assert(a+n<=65536 && p+4+n<=orig+os);memcpy(apu->ram+a,p+4,n);p+=4+n;}
+    }
+    apu->spc->pc=0x0800;
+    unsigned apusteps=0;while(apu->spc->pc!=0x0873){assert(++apusteps<100000);spc_runOpcode(apu->spc);}
+#endif
     Sprite_SetAstCounterSource(SampleCounter, NULL);
     unsigned frame=0, key_frame=0, big_frame=0, chest_frame=0, lock_frame=0;
     unsigned spiral_frame=0, layer_changes=0, prior_keys=g_ram[0xf371];
@@ -290,20 +386,36 @@ int main(int argc, char **argv) {
 #ifdef AST_BOW_APPROACH_PROGRESSION
     unsigned menu_frame=0, bow_frame=0, red_dead=0, green_dead=0, approach_health=0;
 #endif
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+    unsigned pot_key=0, pot_lock=0, boss_loaded=0, boss_control=0, boss_defeated=0;
+    unsigned heart_earned=0, falling_prize=0, tablet=0, receipt=0, iris=0, outside=0, moved=0, uploads=0;
+#endif
     unsigned long long total_steps=0;
     for (unsigned r=0; r<sizeof(kReplay)/sizeof(kReplay[0]); r++) {
       for (unsigned j=0; j<kReplay[r].count; j++) {
         frame++;
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+        assert(g_ram[0x10]==3 || g_ram[0x10]==0xa || g_ram[0x10]==0xf || g_ram[0x10]==4 || g_ram[0x10]==0xc || g_ram[0x10]==5);
+#else
         assert(g_ram[0x10]==3 || g_ram[0x10]==0xa);
+#endif
         uint16 input=kReplay[r].input;
     uint16 reversed=0,bits=input;
     for(unsigned i=0;i<16;i++,bits>>=1)reversed=(reversed<<1)|(bits&1);
     sn->portAutoRead[0]=reversed;
     // Actual main-loop body, from JSR $8A55 after CLI, to wait loop.
     c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+    bool return_upload=ref_ram[0x10]==4 && !ref_ram[0x11];
+    uploads+=return_upload;
+#endif
     steps=0;
     while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
-      assert(++steps<2000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+      assert(++steps<2000000);cpu_runOpcode(c);
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+      if(return_upload)for(unsigned t=0;t<4;t++)apu_cycle(apu);
+#endif
+      while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
     }
     // NMI interrupt with a synthetic stack frame at the main-loop wait PC.
     c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
@@ -321,7 +433,11 @@ int main(int argc, char **argv) {
 #ifdef AST_BOW_APPROACH_PROGRESSION
         if (frame==25560) approach_health=g_ram[0xf36f];
         if (frame>25560) {
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+          if (frame<=26424) assert(g_ram[0xf36f]==approach_health);
+#else
           assert(g_ram[0xf36f]==approach_health);
+#endif
           if (!menu_frame && main_module_index==0x0a) menu_frame=frame;
           if (!bow_frame && menu_frame && main_module_index==3 && hud_cur_item==1 && current_item_y==3) bow_frame=frame;
           if (!red_dead && bow_frame && sprite_type[0]==0x84 && sprite_state[0]==6) red_dead=frame;
@@ -355,6 +471,26 @@ int main(int argc, char **argv) {
         }
 #endif
 #endif
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+        if (frame>26424 && dungeon_room_index==0x41 && player_is_indoors) {
+          if (!pot_key && prior_keys==0 && g_ram[0xf371]==1) pot_key=frame;
+          if (pot_key && !pot_lock && prior_keys==1 && g_ram[0xf371]==0) pot_lock=frame;
+        }
+        if (dungeon_room_index==0x31 && player_is_indoors) {
+          unsigned armos=0;
+          for(int k=0;k<16;k++) if(sprite_type[k]==0x53 && sprite_state[k]) armos++;
+          if (armos==6 && !boss_loaded) boss_loaded=frame;
+          if (boss_loaded && !boss_control && main_module_index==3 && !submodule_index) boss_control=frame;
+          if (boss_control && !armos && !boss_defeated) boss_defeated=frame;
+          if (boss_defeated && !heart_earned && g_ram[0xf36e]==0x58) heart_earned=frame;
+          for(int k=0;k<10;k++) if(ancilla_type[k]==0x29 && ancilla_item_to_link[k]==0x37 && !falling_prize) falling_prize=frame;
+          if (!tablet && g_ram[0xf37c]==1) tablet=frame;
+          if (tablet && !receipt && main_module_index==0xa) receipt=frame;
+        }
+        if (tablet && !iris && main_module_index==0xf) iris=frame;
+        if (iris && !outside && main_module_index==5 && !submodule_index && !player_is_indoors) outside=frame;
+        if (outside && !moved && input && (prev_x!=link_x_coord || prev_y!=link_y_coord)) moved=frame;
+#endif
         prior_keys=g_ram[0xf371]; prior_big=WORD(g_ram[0xf368]); prior_layer=link_is_on_lower_level;
     unsigned raw=0,out=0,extra=0,sram=0;
     for(unsigned i=0;i<0x20000;i++) if(g_ram[i]!=ref_ram[i]){raw++; if(i>=16 && !(i>=0xbd && i<=0xcd) && !(route!=kAstWorldLoad_Overworld && ((i>=0x7c && i<=0x7f)||(i>=0xb7 && i<=0xb9))) && !(i>minsp && i<=0x1ff)){if(i==0x74 || i==0x75) extra++; else {out++;fprintf(stderr,"WRAM %05x %02x %02x\n",i,g_ram[i],ref_ram[i]);}}}
@@ -369,9 +505,19 @@ int main(int argc, char **argv) {
 #ifdef AST_EYEGORE_PROGRESSION
 #ifdef AST_HELPER_PROGRESSION
 #ifdef AST_BOW_APPROACH_PROGRESSION
+#ifdef AST_ARMOS_CLEAR_PROGRESSION
+    assert(frame==32558 && menu_frame>bombos_end && bow_frame>menu_frame && red_dead>bow_frame && green_dead>red_dead);
+    fprintf(stderr,"ARMOS_CLEAR_FINAL,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%llu\n",frame,pot_key,pot_lock,boss_loaded,boss_control,boss_defeated,heart_earned,falling_prize,tablet,receipt,iris,outside,moved,uploads,total_steps);
+    assert(pot_key>green_dead && pot_lock>pot_key && boss_loaded>pot_lock && boss_control>boss_loaded && boss_defeated>boss_control);
+    assert(heart_earned>boss_defeated && falling_prize>boss_defeated && tablet>falling_prize && receipt>=tablet && iris>receipt && outside>iris && moved>=outside && uploads);
+    assert(main_module_index==5 && !submodule_index && !player_is_indoors && !item_receipt_method);
+    assert(g_ram[0xf37c]==1 && g_ram[0xf36e]==0x58 && g_ram[0xf36f]==0x58 && g_ram[0xf371]==255 && g_ram[0xf379]==4);
+    assert(link_x_coord==0x0f50 && link_y_coord==0x0649);
+#else
     assert(frame==26424 && menu_frame>bombos_end && bow_frame>menu_frame && red_dead>bow_frame && green_dead>red_dead);
     assert(dungeon_room_index==0x41 && submodule_index==5 && link_x_coord==0x0278 && link_y_coord==0x08c0);
     assert(approach_health==0x16 && g_ram[0xf379]==5 && sprite_type[0]==0xe1 && sprite_state[1]==0);
+#endif
     fprintf(stderr,"BOW_APPROACH_FINAL,%u,%u,%u,%u,%u,%u,%llu\n",frame,menu_frame,bow_frame,red_dead,green_dead,approach_health,total_steps);
 #else
     assert(frame==25966 && helper_room>north && helper_active>=helper_room && bombos_start>=helper_active && bombos_end>bombos_start);
@@ -387,8 +533,10 @@ int main(int argc, char **argv) {
 #ifndef AST_HELPER_PROGRESSION
     assert(submodule_index==2);
 #endif
+#ifndef AST_ARMOS_CLEAR_PROGRESSION
     assert(main_module_index==3 && !item_receipt_method);
     assert(g_ram[0xf371]==0 && (WORD(g_ram[0xf368])&0x2000));
+#endif
     fprintf(stderr,"EYEGORE_FINAL,%u,%u,%u,%u,%u,%llu\n",frame,enemy_key,enemy_lock,big_door,north,total_steps);
 #else
     assert(frame==22420 && spiral_frame && key_frame>spiral_frame && big_frame>key_frame);
