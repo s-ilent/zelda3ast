@@ -154,6 +154,9 @@ static const struct { uint16 count, input; } kReplay[] = {
   {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000},
   {1,0x0001}, {23,0x0000}, {31,0x0010}, {29,0x0080}, {30,0x0010}, {40,0x0080},
   {63,0x0010},
+#ifdef AST_HELPER_PROGRESSION
+  {850,0x0010},
+#endif
 #endif
 };
 int main(int argc, char **argv) {
@@ -270,6 +273,9 @@ int main(int argc, char **argv) {
     unsigned prior_big=WORD(g_ram[0xf368]), prior_layer=link_is_on_lower_level;
 #ifdef AST_EYEGORE_PROGRESSION
     unsigned enemy_key=0, enemy_lock=0, big_door=0, north=0;
+#ifdef AST_HELPER_PROGRESSION
+    unsigned helper_room=0, helper_active=0, bombos_start=0, bombos_end=0;
+#endif
 #endif
     unsigned long long total_steps=0;
     for (unsigned r=0; r<sizeof(kReplay)/sizeof(kReplay[0]); r++) {
@@ -316,6 +322,15 @@ int main(int argc, char **argv) {
           if (!big_door && (dung_door_opened&0x8000)) big_door=frame;
         }
         if (!north && frame>22420 && submodule_index==2 && (dung_door_opened&0x8000)) north=frame;
+#ifdef AST_HELPER_PROGRESSION
+        if (frame>25116 && dungeon_room_index==0x41 && !submodule_index) {
+          if (!helper_room) helper_room=frame;
+          if (!helper_active) for (int k=0;k<16;k++)
+            if (sprite_type[k]==0xd3 && sprite_state[k]==9) helper_active=frame;
+          if (!bombos_start && link_player_handler_state==kPlayerState_Bombos) bombos_start=frame;
+          if (bombos_start && !bombos_end && link_player_handler_state==kPlayerState_Ground) bombos_end=frame;
+        }
+#endif
 #endif
         prior_keys=g_ram[0xf371]; prior_big=WORD(g_ram[0xf368]); prior_layer=link_is_on_lower_level;
     unsigned raw=0,out=0,extra=0,sram=0;
@@ -329,10 +344,20 @@ int main(int argc, char **argv) {
       }
     }
 #ifdef AST_EYEGORE_PROGRESSION
-    assert(frame==25116 && spiral_frame && key_frame>spiral_frame && big_frame>key_frame);
+#ifdef AST_HELPER_PROGRESSION
+    assert(frame==25966 && helper_room>north && helper_active>=helper_room && bombos_start>=helper_active && bombos_end>bombos_start);
+    assert(dungeon_room_index==0x41 && !submodule_index && link_player_handler_state==kPlayerState_Ground);
+    fprintf(stderr,"HELPER_FINAL,%u,%u,%u,%u,%u,%llu\n",frame,helper_room,helper_active,bombos_start,bombos_end,total_steps);
+#else
+    assert(frame==25116);
+#endif
+    assert(spiral_frame && key_frame>spiral_frame && big_frame>key_frame);
     assert(layer_changes>=2 && chest_frame>big_frame && lock_frame>chest_frame);
     assert(enemy_key>lock_frame && enemy_lock>enemy_key && big_door>enemy_lock && north>big_door);
-    assert(main_module_index==3 && submodule_index==2 && !item_receipt_method);
+#ifndef AST_HELPER_PROGRESSION
+    assert(submodule_index==2);
+#endif
+    assert(main_module_index==3 && !item_receipt_method);
     assert(g_ram[0xf371]==0 && (WORD(g_ram[0xf368])&0x2000));
     fprintf(stderr,"EYEGORE_FINAL,%u,%u,%u,%u,%u,%llu\n",frame,enemy_key,enemy_lock,big_door,north,total_steps);
 #else

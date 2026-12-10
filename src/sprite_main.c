@@ -8784,6 +8784,10 @@ bool Sprite_AstRunZeldaOpening(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xd3) {
+    Sprite_AstDungeonHelper(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x1b) {
     if (sprite_D[k] >= 4 || sprite_A[k] >= 4) Die("Invalid original AST arrow draw index");
     Sprite_1B_Arrow(k);
