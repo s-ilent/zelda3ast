@@ -997,7 +997,9 @@ static uint16 AstOwWord(const uint8 *rom, unsigned a) {
 static uint8 ast_ow_streams[2][160][769];
 
 static bool AstOwSupportedQuadrant(unsigned i) {
-  return i < 64 || i == 0x80 || i == 0x81 || i == 0x88 || i == 0x89 || i == 0x95 || i == 0x96 || i == 0x9d || i == 0x9e || i == 0x9f;
+  // Ordinary origins are $00..$3F, but the original always reads
+  // offsets 0, 1, 8, 9, even for a southern-edge origin.
+  return i < 64 + 9 || i == 0x80 || i == 0x81 || i == 0x88 || i == 0x89 || i == 0x95 || i == 0x96 || i == 0x9d || i == 0x9e || i == 0x9f;
 }
 static uint8 ast_ow_map32[4][0x4000];
 static unsigned ast_ow_map32_size;
@@ -1357,20 +1359,22 @@ void ZeldaAstOverworldPalettePrefix(void) {
   Overworld_LoadPalettesInner();
 }
 
-// $82:848F–84B2, ordinary outdoor exits with a nonzero screen.
+// $82:848F–84B2, ordinary outdoor exits, including the screen-zero sprite setup.
 void ZeldaAstOverworldActorPrefix(void) {
   assert(ZeldaAstOriginalCampaign() && ZeldaGetMainModule()==8 && !submodule_index && overworld_screen_index<64);
-  if (!overworld_screen_index) Die("AST screen-zero special sprite setup not ported");
   Overworld_SetFixedColAndScroll();
   overworld_fixed_color_plusminus=0;
   Follower_Initialize();
+  // Original $82:849D tests the low six screen bits and decodes item $1E.
+  if (!(overworld_screen_index & 0x3f))
+    DecodeAnimatedSpriteTile_variable(0x1e);
   ZeldaSetSavedMainModule(9);
   Sprite_ReloadAll_Overworld();
 }
 
 // $82:84B2-852B, ordinary light-world exits, before SPC-bank handling.
 void ZeldaAstOverworldFinalizeProperties(void) {
-  assert(ZeldaAstOriginalCampaign() && ZeldaGetMainModule()==8 && !submodule_index && overworld_screen_index && overworld_screen_index<64);
+  assert(ZeldaAstOriginalCampaign() && ZeldaGetMainModule()==8 && !submodule_index && overworld_screen_index<64);
   Sprite_InitializeMirrorPortal();
   sound_effect_ambient = g_ram[0xf3c7] < 2 ? 1 : 5;
   if (g_ram[0xf3ce]==6) g_ram[0xf3ce]=0;
@@ -3316,8 +3320,10 @@ void Overworld_DecompressAndDrawAllQuadrants() {  // 82f54a
   int si = overworld_screen_index;
   // The original indexes the four quadrants linearly, including east-edge
   // origins. Require all four ordinary directory entries to be available.
-  if (ZeldaAstOriginalCampaign() && (unsigned)si > 54 &&
-      !(main_module_index == 0x17 && si == 0x80))
+  if (ZeldaAstOriginalCampaign() &&
+      (((unsigned)si >= 64 && !(main_module_index == 0x17 && si == 0x80)) ||
+       !AstOwSupportedQuadrant(si) || !AstOwSupportedQuadrant(si+1) ||
+       !AstOwSupportedQuadrant(si+8) || !AstOwSupportedQuadrant(si+9)))
     Die("AST four-quadrant origin outside supported map directory");
   Overworld_DecompressAndDrawOneQuadrant((uint16 *)&g_ram[0x2000], si + 0);
   Overworld_DecompressAndDrawOneQuadrant((uint16 *)&g_ram[0x2040], si + 1);

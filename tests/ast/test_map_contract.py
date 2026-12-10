@@ -11,18 +11,20 @@ class MapContractTests(unittest.TestCase):
                      for w, sc, f, stage in map_fixture_sequence(1)]
 
     def test_complete_map(self):
-        self.assertEqual(MAP_CASES_PER_WEEK, 8382)
+        self.assertEqual(MAP_CASES_PER_WEEK, 8832)
         validate_map_rows(self.rows, 1, 'map')
-        self.assertEqual(len({(r['screen'], r['stage'], r['fixture']) for r in self.rows}), 8382)
+        self.assertEqual(len({(r['screen'], r['stage'], r['fixture']) for r in self.rows}), 8832)
         stages = Counter(r['stage'] for r in self.rows)
-        self.assertEqual(stages, dict(spotlight=4608, screen=880, screen_upload=880, overlay=384,
-                                      overlay_upload=384, chain_screen=330, chain_upload=330,
-                                      one=128, event=128, four=110, tilemap=110, upload=110))
+        self.assertEqual(stages, dict(spotlight=4608, screen=1024, screen_upload=1024, overlay=384,
+                                      overlay_upload=384, chain_screen=384, chain_upload=384,
+                                      one=128, event=128, four=128, tilemap=128, upload=128))
         four_stages = {'four', 'tilemap', 'upload', 'screen', 'screen_upload', 'chain_screen', 'chain_upload'}
         east = [r for r in self.rows if int(r['screen']) in range(7, 48, 8) and r['stage'] in four_stages]
         self.assertEqual(len(east), 300)
-        self.assertEqual(len(self.rows) - len(east), 8082)
-        self.assertFalse(any(int(r['screen']) > 54 and r['stage'] in four_stages for r in self.rows))
+        self.assertEqual(len(self.rows) - len(east), 8532)
+        south = [r for r in self.rows if int(r['screen']) >= 55 and r['stage'] in four_stages]
+        self.assertEqual(len(south), 450)
+        self.assertEqual({int(r['screen']) for r in south}, set(range(55,64)))
 
     def test_reject_missing_east_fixture(self):
         index = next(i for i, r in enumerate(self.rows) if r['screen'] == '7' and r['stage'] == 'four')
