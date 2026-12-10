@@ -27,6 +27,14 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 #include "src/messaging.h"
 #include "src/overworld.h"
 #include "src/player.h"
+#ifdef AST_FIRST_TABLET_PROGRESSION
+#include "src/audio.h"
+#include "src/spc_player.h"
+#include "snes/apu.h"
+#if !defined(AST_EYEGORE_PROGRESSION) || !defined(AST_HELPER_PROGRESSION) || !defined(AST_BOW_APPROACH_PROGRESSION)
+#error First-tablet replay requires the connected basement/helper/bow route
+#endif
+#endif
 static unsigned native_samples, reference_samples;
 static uint8 CounterSample(unsigned i) { return i < 2 ? 255 : (uint8)(i * 73 + 29); }
 static uint8 SampleCounter(void *unused) { return CounterSample(native_samples++); }
@@ -158,12 +166,62 @@ static const struct { uint16 count, input; } kReplay[] = {
 #ifdef AST_BOW_APPROACH_PROGRESSION
   {444,0x0010},
   {60,0x0000}, {1,0x0008}, {80,0x0000}, {1,0x0080}, {15,0x0000}, {1,0x0080}, {15,0x0000}, {1,0x0008}, {80,0x0000}, {35,0x0040}, {60,0x0010}, {38,0x0000}, {1,0x0002}, {55,0x0000}, {1,0x0002}, {65,0x0000}, {50,0x0080}, {1,0x0010}, {24,0x0000}, {1,0x0002}, {105,0x0000}, {24,0x0040}, {150,0x0010},
+#ifdef AST_FIRST_TABLET_PROGRESSION
+  // Earn the $41 small key, enter the boss room, defeat all six knights,
+  // collect the heart and tablet, dismiss the message and return outside.
+  {150,0x0010}, {22,0x0080}, {1,0x0020}, {1,0x0002}, {70,0x0000}, {20,0x0040},
+  {30,0x0020}, {45,0x0040}, {30,0x0020}, {1,0x0040}, {1,0x0001}, {110,0x0000},
+  {12,0x0010}, {8,0x0040}, {1,0x0100}, {60,0x0000}, {1,0x0100}, {40,0x0000},
+  {8,0x0010}, {8,0x0040}, {1,0x0100}, {60,0x0000}, {1,0x0100}, {40,0x0000},
+  {12,0x0040}, {30,0x0000}, {50,0x0080}, {120,0x0010}, {120,0x0000}, {38,0x0010},
+  {1,0x0002}, {39,0x0000}, {1,0x0002}, {55,0x0000}, {1,0x0002}, {38,0x0000},
+  {1,0x0010}, {1,0x0002}, {38,0x0000}, {12,0x0010}, {17,0x0040}, {1,0x0001},
+  {22,0x0000}, {42,0x0010}, {72,0x0001}, {35,0x0000}, {9,0x0080}, {72,0x0001},
+  {35,0x0000}, {25,0x0080}, {12,0x0020}, {13,0x0010}, {75,0x0011}, {35,0x0000},
+  {9,0x0020}, {72,0x0001}, {35,0x0000}, {9,0x0080}, {1,0x0001}, {22,0x0000},
+  {1,0x0020}, {75,0x0021}, {35,0x0000}, {17,0x0040}, {1,0x0001}, {39,0x0000},
+  {1,0x0001}, {22,0x0000}, {17,0x0010}, {72,0x0001}, {35,0x0000}, {17,0x0080},
+  {72,0x0001}, {35,0x0000}, {17,0x0080}, {72,0x0001}, {35,0x0000}, {17,0x0040},
+  {72,0x0001}, {35,0x0000}, {17,0x0040}, {72,0x0001}, {35,0x0000}, {1,0x0010},
+  {75,0x0011}, {35,0x0000}, {9,0x0040}, {72,0x0001}, {35,0x0000}, {9,0x0020},
+  {72,0x0001}, {35,0x0000}, {1,0x0080}, {75,0x0081}, {35,0x0000}, {1,0x0020},
+  {75,0x0021}, {35,0x0000}, {9,0x0040}, {72,0x0001}, {35,0x0000}, {17,0x0040},
+  {72,0x0001}, {35,0x0000}, {12,0x0010}, {1,0x0040}, {72,0x0001}, {35,0x0000},
+  {17,0x0020}, {72,0x0001}, {35,0x0000}, {9,0x0010}, {72,0x0001}, {35,0x0000},
+  {1,0x0010}, {72,0x0001}, {35,0x0000}, {1,0x0010}, {72,0x0001}, {35,0x0000},
+  {17,0x0020}, {72,0x0001}, {35,0x0000}, {9,0x0010}, {72,0x0001}, {35,0x0000},
+  {1,0x0010}, {72,0x0001}, {36,0x0000}, {72,0x0001}, {35,0x0000}, {1,0x0010},
+  {72,0x0001}, {35,0x0000}, {1,0x0010}, {72,0x0001}, {35,0x0000}, {1,0x0010},
+  {75,0x0011}, {125,0x0000}, {23,0x0040}, {48,0x0020}, {180,0x0000}, {25,0x0020},
+  {450,0x0000}, {1,0x0100}, {120,0x0000}, {1,0x0001}, {81,0x0000},
+#endif
 #else
   {850,0x0010},
 #endif
 #endif
 #endif
 };
+#ifdef AST_FIRST_TABLET_PROGRESSION
+// Independent original APU startup and indoor bank load, as used by the
+// existing original overworld loading comparison. Logical gameplay does not
+// advance audio time except for the actual synchronous bank transfer. No PCM
+// or physical audio timing parity claim.
+static void InitIndoorAudio(Snes *sn) {
+  Cpu *c=sn->cpu;c->k=c->db=0x80;c->pc=0x894d;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+  unsigned steps=0;
+  while(!(c->k==0x80&&c->pc==0x895e&&c->sp==0x1ff)) {assert(++steps<5000000);cpu_runOpcode(c);for(int n=0;n<3;n++)apu_cycle(sn->apu);}
+  for(unsigned i=0;i<300000;i++)apu_cycle(sn->apu);
+  assert(!sn->apu->romReadable && !sn->apu->outPorts[0]);
+  c->k=c->db=0x82;c->pc=0x9bfc;c->sp=0x1fd;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
+  sn->ram[0x1fe]=0xff;sn->ram[0x1ff]=0x7f;sn->ram[0x132]=0;sn->ram[0x136]=0;steps=0;
+  while(!(c->k==0x82&&c->pc==0x8000&&c->sp==0x1ff)) {assert(++steps<5000000);cpu_runOpcode(c);for(int n=0;n<3;n++)apu_cycle(sn->apu);}
+  assert(sn->ram[0x136]==1);
+  for(unsigned i=0;i<300000;i++)apu_cycle(sn->apu);
+  assert(!sn->apu->outPorts[0]);
+  ZeldaAstInitializeSpc();g_ram[0x132]=0;g_ram[0x136]=0;ZeldaAstLoadDungeonSpcIfNeeded();assert(g_ram[0x136]==1);
+  memset(g_ram,0,0x20000);memset(sn->ram,0,0x20000);
+}
+#endif
 int main(int argc, char **argv) {
   assert(argc == 5);
   size_t os,as; uint8 *orig=ReadWholeFile(argv[1],&os), *assets=ReadWholeFile(argv[2],&as);
@@ -179,6 +237,9 @@ int main(int argc, char **argv) {
   const unsigned id=1, f=2;
   {
     snes_reset(sn,true); ppu_reset(g_zenv.ppu); memset(g_ram,0,0x20000); memset(g_zenv.sram,0,0x4000);
+#ifdef AST_FIRST_TABLET_PROGRESSION
+    InitIndoorAudio(sn);
+#endif
     g_ram[0x11]=2;g_ram[0xb0]=6; g_ram[0x40c]=0xff;
     g_ram[0x1fff0]=0x20;g_ram[0x1fff1]=0x11;g_ram[0x1fff2]=0x34;g_ram[0x1fff3]=0x12;g_ram[0x1fff9]=19;g_ram[0x1ffff]=(f&1)?55:21;
     uint8 *s=g_zenv.sram;
@@ -218,6 +279,10 @@ int main(int argc, char **argv) {
     g_ram[0xf370]=ref_ram[0xf370]=f*16;g_ram[0xf379]=ref_ram[0xf379]=f*4;
     g_ram[0xf371]=ref_ram[0xf371]=f&1?255:f;
     g_ram[0xf37b]=ref_ram[0xf37b]=0x40;
+#ifdef AST_FIRST_TABLET_PROGRESSION
+    // The inherited warm-save fuzz bytes must not pre-own the first tablet.
+    WORD(g_ram[0xf37c])=WORD(ref_ram[0xf37c])=0;
+#endif
     // Valid original refill/upgrade inputs, not arbitrary warm-save fuzz bytes.
     for(unsigned j=0xf372;j<=0xf378;j++)g_ram[j]=ref_ram[j]=0;
     g_ram[0xf360]=ref_ram[0xf360]=0x35;g_ram[0xf361]=ref_ram[0xf361]=0x42;g_ram[0xf362]=ref_ram[0xf362]=0;
@@ -290,26 +355,47 @@ int main(int argc, char **argv) {
 #ifdef AST_BOW_APPROACH_PROGRESSION
     unsigned menu_frame=0, bow_frame=0, red_dead=0, green_dead=0, approach_health=0;
 #endif
+#ifdef AST_FIRST_TABLET_PROGRESSION
+    unsigned boss_room=0,boss_clear=0,heart_frame=0,tablet_frame=0,iris_frame=0,outdoor_frame=0;
+    unsigned boss_live=0;
+#endif
     unsigned long long total_steps=0;
     for (unsigned r=0; r<sizeof(kReplay)/sizeof(kReplay[0]); r++) {
       for (unsigned j=0; j<kReplay[r].count; j++) {
         frame++;
+#ifdef AST_FIRST_TABLET_PROGRESSION
+        assert(g_ram[0x10]==3 || g_ram[0x10]==0xa || g_ram[0x10]==0xf || g_ram[0x10]==4);
+#else
         assert(g_ram[0x10]==3 || g_ram[0x10]==0xa);
+#endif
         uint16 input=kReplay[r].input;
     uint16 reversed=0,bits=input;
     for(unsigned i=0;i<16;i++,bits>>=1)reversed=(reversed<<1)|(bits&1);
     sn->portAutoRead[0]=reversed;
+#ifdef AST_FIRST_TABLET_PROGRESSION
+    // Only the genuine synchronous outdoor bank handshake requires the
+    // original APU to execute in this otherwise logical-frame replay.
+    bool bank_frame=ref_ram[0x10]==4 && ref_ram[0x11]==0;
+#endif
     // Actual main-loop body, from JSR $8A55 after CLI, to wait loop.
     c->k=0x80;c->pc=0x808d;c->db=0;c->dp=0;c->e=false;c->sp=0x1ff;cpu_setFlags(c,0x30);c->a=c->x=c->y=0;
     steps=0;
     while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+#ifdef AST_FIRST_TABLET_PROGRESSION
+      assert(++steps<5000000);cpu_runOpcode(c);if(bank_frame)for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+#else
       assert(++steps<2000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+#endif
     }
     // NMI interrupt with a synthetic stack frame at the main-loop wait PC.
     c->k=0x80;c->pc=0x814a;c->db=0;c->dp=0;c->e=false;c->sp=0x1fb;cpu_setFlags(c,0x34);c->a=c->x=c->y=0;
     ref_ram[0x1fc]=0x30;ref_ram[0x1fd]=0x88;ref_ram[0x1fe]=0x80;ref_ram[0x1ff]=0x80;
     while(!(c->k==0x80 && c->pc==0x8088 && c->sp==0x1ff)) {
+#ifdef AST_FIRST_TABLET_PROGRESSION
+      assert(++steps<5000000);cpu_runOpcode(c);if(bank_frame)for(unsigned n=0;n<3;n++)apu_cycle(sn->apu);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+#else
       assert(++steps<2000000);cpu_runOpcode(c);while(sn->dma->dmaBusy)dma_doDma(sn->dma);if(c->sp<minsp)minsp=c->sp;
+#endif
     }
     // Only bypass the reference-attachment gate for this independently
     // constructed fixture, not in the production path.
@@ -321,7 +407,11 @@ int main(int argc, char **argv) {
 #ifdef AST_BOW_APPROACH_PROGRESSION
         if (frame==25560) approach_health=g_ram[0xf36f];
         if (frame>25560) {
+#ifdef AST_FIRST_TABLET_PROGRESSION
+          if(frame<=26424) assert(g_ram[0xf36f]==approach_health);
+#else
           assert(g_ram[0xf36f]==approach_health);
+#endif
           if (!menu_frame && main_module_index==0x0a) menu_frame=frame;
           if (!bow_frame && menu_frame && main_module_index==3 && hud_cur_item==1 && current_item_y==3) bow_frame=frame;
           if (!red_dead && bow_frame && sprite_type[0]==0x84 && sprite_state[0]==6) red_dead=frame;
@@ -355,6 +445,25 @@ int main(int argc, char **argv) {
         }
 #endif
 #endif
+#ifdef AST_FIRST_TABLET_PROGRESSION
+        if(dungeon_room_index==0x31 && !boss_room) {
+          unsigned n=0;for(int k=0;k<16;k++)if(sprite_type[k]==0x53&&sprite_state[k]==9)n++;
+          if(n==6){boss_room=frame;boss_live=n;}
+        }
+        if(boss_room && !boss_clear && dungeon_room_index==0x31) {
+          unsigned live=0;for(int k=0;k<16;k++)if(sprite_type[k]==0x53&&sprite_state[k])live++;
+          if(!live){boss_clear=frame;assert(boss_live==6);}
+        }
+        if(boss_clear && !heart_frame && g_ram[0xf36e]==88)heart_frame=frame;
+        if(!tablet_frame && (g_ram[0xf37c]&1))tablet_frame=frame;
+        if(tablet_frame && !iris_frame && main_module_index==0xf)iris_frame=frame;
+        if(iris_frame && main_module_index==12 && !outdoor_frame)outdoor_frame=frame;
+        if(bank_frame) {
+          assert(!flag_which_music_type && !ref_ram[0x136]);
+          assert(!memcmp(g_zenv.player->ram+0x36d0,sn->apu->ram+0x36d0,45));
+          assert(!memcmp(sn->apu->ram+0x36d0,orig+0xd1efd+4,45));
+        }
+#endif
         prior_keys=g_ram[0xf371]; prior_big=WORD(g_ram[0xf368]); prior_layer=link_is_on_lower_level;
     unsigned raw=0,out=0,extra=0,sram=0;
     for(unsigned i=0;i<0x20000;i++) if(g_ram[i]!=ref_ram[i]){raw++; if(i>=16 && !(i>=0xbd && i<=0xcd) && !(route!=kAstWorldLoad_Overworld && ((i>=0x7c && i<=0x7f)||(i>=0xb7 && i<=0xb9))) && !(i>minsp && i<=0x1ff)){if(i==0x74 || i==0x75) extra++; else {out++;fprintf(stderr,"WRAM %05x %02x %02x\n",i,g_ram[i],ref_ram[i]);}}}
@@ -369,9 +478,17 @@ int main(int argc, char **argv) {
 #ifdef AST_EYEGORE_PROGRESSION
 #ifdef AST_HELPER_PROGRESSION
 #ifdef AST_BOW_APPROACH_PROGRESSION
+#ifdef AST_FIRST_TABLET_PROGRESSION
+    assert(frame==32309 && menu_frame>bombos_end && bow_frame>menu_frame && red_dead>bow_frame && green_dead>red_dead);
+    assert(boss_room>green_dead && boss_clear>boss_room && heart_frame>boss_clear && tablet_frame>heart_frame && iris_frame>tablet_frame && outdoor_frame==frame);
+    assert(dungeon_room_index==0x54 && overworld_screen_index==0x1e && main_module_index==12 && !submodule_index && !player_is_indoors);
+    assert(link_x_coord==0x0f50 && link_y_coord==0x0618 && WORD(g_ram[0xf37c])==1 && g_ram[0xf36f]==0x58 && g_ram[0xf371]==0xff);
+    fprintf(stderr,"FIRST_TABLET_FINAL,%u,%u,%u,%u,%u,%u,%u,%llu\n",frame,boss_room,boss_clear,heart_frame,tablet_frame,iris_frame,outdoor_frame,total_steps);
+#else
     assert(frame==26424 && menu_frame>bombos_end && bow_frame>menu_frame && red_dead>bow_frame && green_dead>red_dead);
     assert(dungeon_room_index==0x41 && submodule_index==5 && link_x_coord==0x0278 && link_y_coord==0x08c0);
     assert(approach_health==0x16 && g_ram[0xf379]==5 && sprite_type[0]==0xe1 && sprite_state[1]==0);
+#endif
     fprintf(stderr,"BOW_APPROACH_FINAL,%u,%u,%u,%u,%u,%u,%llu\n",frame,menu_frame,bow_frame,red_dead,green_dead,approach_health,total_steps);
 #else
     assert(frame==25966 && helper_room>north && helper_active>=helper_room && bombos_start>=helper_active && bombos_end>bombos_start);
@@ -387,8 +504,12 @@ int main(int argc, char **argv) {
 #ifndef AST_HELPER_PROGRESSION
     assert(submodule_index==2);
 #endif
+#ifdef AST_FIRST_TABLET_PROGRESSION
+    assert(!item_receipt_method && (WORD(g_ram[0xf368])&0x2000));
+#else
     assert(main_module_index==3 && !item_receipt_method);
     assert(g_ram[0xf371]==0 && (WORD(g_ram[0xf368])&0x2000));
+#endif
     fprintf(stderr,"EYEGORE_FINAL,%u,%u,%u,%u,%u,%llu\n",frame,enemy_key,enemy_lock,big_door,north,total_steps);
 #else
     assert(frame==22420 && spiral_frame && key_frame>spiral_frame && big_frame>key_frame);

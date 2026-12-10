@@ -1382,7 +1382,12 @@ void ZeldaAstOverworldFinalizeProperties(void) {
   draw_water_ripples_or_grass=flag_is_link_immobilized=0;
   if (link_player_handler_state==0x1f) link_player_handler_state=0;
   Dungeon_ResetTorchBackgroundAndPlayerInner();
-  if (!g_ram[0xf357] && g_ram[0xf3cc]) Die("AST outdoor bunny setup not yet verified");
+  // Original $82:84F4 tests the relocated world flag and moon pearl.
+  if (!g_ram[0xf357] && g_ram[0xf3cc]) {
+    link_is_bunny = link_is_bunny_mirror = 1;
+    link_player_handler_state = kPlayerState_PermaBunny;
+    LoadGearPalettes_bunny();
+  }
   BGMODE_copy=9;
   dung_want_lights_out=dung_hdr_collision=link_is_on_lower_level=link_is_on_lower_level_mirror=0;
   submodule_index++;
