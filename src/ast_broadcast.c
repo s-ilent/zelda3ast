@@ -441,8 +441,12 @@ static const uint8_t *Bank8c(const uint8_t *rom, unsigned address, unsigned leng
 }
 
 bool AstBroadcast_ExtractEventTables(const uint8_t *rom, size_t size, AstEventTables *out) {
-  if (!rom || size != 0x100000 || !out || rom[0xaac] != 0x22 || rom[0xaaf] != 0x8c)
-    return false;
+  if (!rom || (size != 0x100000 && size != 0x200000 && size != 0x400000) ||
+      !out || rom[0xaac] != 0x22 || rom[0xaaf] != 0x8c) return false;
+  // The supplied restored mapper relocates the same cartridge byte from
+  // $12:5412 to $70:2412. Only full restored images may use that operand;
+  // original input checks remain strict. This does not enable restored boot.
+  const char *selection_sram = size == 0x100000 ? "\x12\x54\x12" : "\x12\x24\x70";
   const uint8_t *root = Bank8c(rom, ReadWord(rom + 0xaad), 0x57);
   if (!root || root[0x4c] != 0xb9) return false;
   const uint8_t *directory = Bank8c(rom, ReadWord(root + 0x4d), 8);
@@ -464,7 +468,7 @@ bool AstBroadcast_ExtractEventTables(const uint8_t *rom, size_t size, AstEventTa
       const uint8_t *handler = Bank8c(rom, selection, 0x43);
       if (!handler || handler[0] != 0xac || ReadWord(handler + 1) != 0x2b2 ||
           handler[3] != 0xb9 || handler[0x10] != 0xaf ||
-          handler[0x11] != 0x12 || handler[0x12] != 0x54 || handler[0x13] != 0x12 ||
+          memcmp(handler + 0x11, selection_sram, 3) ||
           handler[0x24] != 0xb9) return false;
       const uint8_t *mask = Bank8c(rom, ReadWord(handler + 4), 8);
       const uint8_t *value = Bank8c(rom, ReadWord(handler + 0x25), 20);

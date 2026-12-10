@@ -3,7 +3,7 @@
 #include "types.h"
 
 // First bounded original-ROM boot boundary, not a runnable game. Call only
-// in a fresh process after installing the base Zelda3 asset pack. The caller
+// in a fresh process. The ALTTP asset pack is optional for original AST; the caller
 // supplies the exact headerless original and supplemental ROM revisions;
 // both are authenticated before runtime initialization.
 // A configuration failure is terminal for this process, not a retry path.

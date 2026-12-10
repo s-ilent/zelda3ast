@@ -24,7 +24,7 @@ AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_s
   if (g_zenv.ram)
     return kAstBootAlreadyInitialized;
   if (!original || original_size != 0x100000 || !supplement ||
-      supplement_size != 0x200000 || week < 1 || week > 4 || !g_asset_ptrs[0])
+      supplement_size != 0x200000 || week < 1 || week > 4)
     return kAstBootInvalidInput;
   AstRomResult auth = AstAuthenticateRoms(original, original_size, supplement, supplement_size, week);
   if (auth == kAstRomOriginalMismatch) return kAstBootOriginalMismatch;
@@ -38,7 +38,6 @@ AstBootResult ZeldaAstBeginOriginalBoot(const uint8 *original, size_t original_s
       supplement[0xf800c] != (week - 1) * 2 || supplement[0xf800d])
     return kAstBootInvalidInput;
   ZeldaInitializeAst();
-  ZeldaSetLanguage(NULL);
   if (!Sprite_ConfigureAst(original, original_size, week, false) ||
       !ZeldaConfigureAstCampaign(original, original_size, week) ||
       !ZeldaConfigureAstDungeonFloors(supplement, supplement_size))
