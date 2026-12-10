@@ -3836,6 +3836,18 @@ void Sprite_DoTheDeath(int k) {  // 86f923
     SpriteDeath_Func4(k);
     return;
   }
+  // The original scheduled prize event overrides ordinary prize groups and
+  // luck counters, but never an explicit key drop or a zero prize group.
+  if (ZeldaAstOriginalCampaign() && g_ram[0x1e16] && !sprite_die_action[k] &&
+      (sprite_flags5[k] & 15)) {
+    if ((type == 0xaa && sprite_E[k]) || type == 0x40 || type == 0xa2)
+      Die("Unsupported original AST special death mechanic");
+    if (type == 0xbe) sprite_G[0]--;
+    // CMP #$AA at $86:EB66 supplies carry to the original RNG.
+    bool carry = type >= 0xaa;
+    PrepareEnemyDrop(k, ast_sprites.event_prize_items[Sprite_AstRandom(&carry) & 3]);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() &&
       (sprite_die_action[k] > 1 || (!sprite_die_action[k] &&
        (!(sprite_flags5[k] & 15) || (sprite_flags5[k] & 15) > 7 ||

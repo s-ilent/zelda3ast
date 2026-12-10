@@ -8,6 +8,7 @@ static struct {
   uint8 props[8][243], bank9[32768], damage[0x800], buzzblob_chars[18];
   uint8 buzzblob_walk[3][8], recoil_masks[32];
   int8 bee_spawn_vel[8], bee_release_vel[8];
+  uint8 event_prize_items[4];
   uint8 bee_spawn_delay[4], bee_body[2], bee_target_offset[4], bee_attack_limit[2];
   uint8 crab_walk[2][4], crab_chars[4], crab_flags[4];
   uint8 octorok_health[2], octorok_damage[2];
@@ -303,6 +304,14 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    // Original scheduled enemy-prize override, $86:EBB3..EBCA.
+    const uint8 *event_prize = rom + AstRomOffset(0x86ebb3);
+    if (memcmp(event_prize, "\xad\x16\x1e\xf0\x13\xbd\xe0\x0b\x29\x0f\xf0\x2c\x22\xd7\xb9\x8d\x29\x03\xa8\xb9", 20)) return false;
+    unsigned event_items = AstRead16(event_prize + 20);
+    if (event_items < 0x8000 || event_items > 0xfffc) return false;
+    memcpy(ast_sprites.event_prize_items, rom + AstRomOffset(0x860000 | event_items), 4);
+    for (unsigned i=0;i<4;i++)
+      if (ast_sprites.event_prize_items[i] < 0xd8 || ast_sprites.event_prize_items[i] >= 0xe4) return false;
     // Original D3 is the broadcast dungeon helper, not ALTTP Stal.
     const uint8 *helper_wrap = rom + AstRomOffset(0x869125);
     if (helper_wrap[0] != 0x22 || helper_wrap[3] != 0x9f || helper_wrap[4] != 0x60) return false;
