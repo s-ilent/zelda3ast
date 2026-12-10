@@ -8821,7 +8821,11 @@ void SpriteActive_Main(int k) {  // 869271
     Sprite_HeartPiece(k);
     return;
   }
-  if (ZeldaAstOriginalCampaign() && !player_is_indoors && sprite_type[k] == 0xc5) {
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xc5) {
+    // C5 is shared bank $9D code with an indoors branch (timer-driven fireball at
+    // matching floor) and an outdoors branch (transform to $19). The original AST
+    // ROM runs the same routine; the former indoors exclusion left required dungeon
+    // actors (Week 1 room $22) to abort in the AST active dispatcher.
     Sprite_C5_Medusa(k);
     return;
   }

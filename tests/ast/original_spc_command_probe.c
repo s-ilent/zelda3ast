@@ -105,6 +105,25 @@ int main(int argc, char **argv) {
     }
   }
   assert(compares == 97792);
+  // Port 1 can reuse a voice already owned by port 2 or 3. The original
+  // shared SFX handler then tail-dispatches by the active owner rather
+  // than the entering port, and removes one owner at sound completion.
+  // Exercise independent command sequences without the unresolved
+  // port-1 fade indexed-indirect path ($169f).
+  unsigned before = compares;
+  for (unsigned seed = 1; seed <= 64; seed++) {
+    Init();
+    unsigned rng = seed;
+    for (unsigned i = 0; i < 1024; i++) {
+      rng = rng * 1664525u + 1013904223u;
+      if (i % 53 == 0) apu->inPorts[1] = native->input_ports[1] = 1 + ((rng >> 16) % 5);
+      if (i % 31 == 7) apu->inPorts[2] = native->input_ports[2] = 1 + rng % 63;
+      if (i % 41 == 9) apu->inPorts[3] = native->input_ports[3] = 1 + ((rng >> 8) % 63);
+      Step();
+    }
+  }
+  assert(compares - before == 65536);
+  printf("overlapping owner iterations=%u\n", compares - before);
   SpcPlayer_CopyVariablesFromRam(native);
   assert(native->original_ast); // same-instance snapshot restore retains mode
   SpcPlayer_Initialize(native);
