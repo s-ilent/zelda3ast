@@ -27,6 +27,9 @@ void __wrap_cart_write(Cart *c, uint8_t bank, uint16_t addr, uint8_t v) {
 #include "src/messaging.h"
 #include "src/overworld.h"
 #include "src/player.h"
+#if defined(AST_ARMOS_CLEAR_PROGRESSION) && defined(AST_FIRST_TABLET_PROGRESSION)
+#error Select one first-dungeon route
+#endif
 #ifdef AST_ARMOS_CLEAR_PROGRESSION
 #include "snes/apu.h"
 #include "snes/spc.h"
@@ -224,6 +227,40 @@ static const struct { uint16 count, input; } kReplay[] = {
   {180,0x0000}, {6,0x0080}, {18,0x0010}, {220,0x0000}, {11,0x0080}, {32,0x0020},
   {180,0x0000}, {1,0x0100}, {80,0x0000}, {1,0x0100}, {80,0x0000}, {1,0x0100},
   {80,0x0000}, {20,0x0020}, {40,0x0000},
+#elif defined(AST_FIRST_TABLET_PROGRESSION)
+  // Recorded controller-only continuation: key pot, arrow upgrade, all six
+  // Armos Knights, heart container, tablet, dialogue and boss return.
+  {300,0x0010}, {34,0x0020}, {32,0x0040}, {1,0x0100}, {40,0x0000}, {1,0x0100},
+  {60,0x0000}, {6,0x0040}, {1,0x0100}, {45,0x0000}, {1,0x0100}, {30,0x0000},
+  {5,0x0040}, {8,0x0020}, {30,0x0000}, {44,0x0080}, {8,0x0020}, {150,0x0080},
+  {8,0x0020}, {100,0x0080}, {1,0x0100}, {30,0x0000}, {1,0x0100}, {45,0x0000},
+  {205,0x0080}, {1,0x0100}, {70,0x0000}, {1,0x0100}, {60,0x0000}, {1,0x0100},
+  {60,0x0000}, {1,0x0100}, {60,0x0000}, {1,0x0100}, {70,0x0000}, {1,0x0100},
+  {60,0x0000}, {1,0x0020}, {60,0x0000}, {1,0x0100}, {80,0x0000}, {235,0x0040},
+  {15,0x0080}, {200,0x0010}, {30,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002},
+  {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002},
+  {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002},
+  {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002},
+  {27,0x0000}, {1,0x0002}, {27,0x0000}, {23,0x0040}, {1,0x0010}, {1,0x0002},
+  {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002},
+  {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002},
+  {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002},
+  {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002},
+  {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002},
+  {27,0x0000}, {25,0x0080}, {1,0x0010}, {1,0x0002}, {27,0x0000}, {1,0x0002},
+  {27,0x0000}, {16,0x0080}, {1,0x0010}, {1,0x0002}, {30,0x0000}, {1,0x0002},
+  {20,0x0000}, {60,0x0040}, {16,0x0010}, {1,0x0080}, {1,0x0002}, {30,0x0000},
+  {14,0x0010}, {1,0x0080}, {1,0x0002}, {27,0x0000}, {1,0x0010}, {1,0x0002},
+  {27,0x0000}, {47,0x0010}, {1,0x0020}, {1,0x0002}, {78,0x0000}, {1,0x0080},
+  {1,0x0002}, {30,0x0000}, {34,0x0010}, {1,0x0080}, {1,0x0002}, {27,0x0000},
+  {1,0x0002}, {59,0x0000}, {1,0x0002}, {27,0x0000}, {1,0x0002}, {27,0x0000},
+  {48,0x0020}, {1,0x0010}, {1,0x0002}, {25,0x0000}, {30,0x0020}, {1,0x0010},
+  {1,0x0002}, {27,0x0000}, {52,0x0080}, {1,0x0040}, {1,0x0002}, {27,0x0000},
+  {30,0x0080}, {45,0x0010}, {22,0x0040}, {1,0x0020}, {1,0x0002}, {25,0x0000},
+  {29,0x0010}, {1,0x0020}, {1,0x0002}, {30,0x0000}, {40,0x0040}, {1,0x0080},
+  {1,0x0002}, {22,0x0000}, {41,0x0080}, {37,0x0020}, {220,0x0000}, {9,0x0040},
+  {8,0x0020}, {100,0x0000}, {8,0x0020}, {280,0x0000}, {1,0x0100}, {80,0x0000},
+  {1,0x0100}, {118,0x0000},
 #endif
 #else
   {850,0x0010},
@@ -295,6 +332,10 @@ int main(int argc, char **argv) {
     g_ram[0xf37b]=ref_ram[0xf37b]=0x40;
 #ifdef AST_ARMOS_CLEAR_PROGRESSION
     // Unearned first tablet, valid light-world dungeon entrance.
+    g_ram[0xf37c]=ref_ram[0xf37c]=0;
+#elif defined(AST_FIRST_TABLET_PROGRESSION)
+    // This fixture starts without tablets. The historical warm-save fuzz
+    // byte already marked the first dungeon complete; never clear it later.
     g_ram[0xf37c]=ref_ram[0xf37c]=0;
 #endif
     // Valid original refill/upgrade inputs, not arbitrary warm-save fuzz bytes.
@@ -389,6 +430,10 @@ int main(int argc, char **argv) {
 #ifdef AST_ARMOS_CLEAR_PROGRESSION
     unsigned pot_key=0, pot_lock=0, boss_loaded=0, boss_control=0, boss_defeated=0;
     unsigned heart_earned=0, falling_prize=0, tablet=0, receipt=0, iris=0, outside=0, moved=0, uploads=0;
+#elif defined(AST_FIRST_TABLET_PROGRESSION)
+    unsigned pot_key=0, purchased=0, stocked=0, boss_enter=0, boss_ready=0;
+    unsigned deaths[6]={0}, heart_spawn=0, heart_pickup=0, prize_spawn=0, tablet=0, saved=0, returned=0;
+    unsigned initial_rupees=WORD(g_ram[0xf360]);
 #endif
     unsigned long long total_steps=0;
     for (unsigned r=0; r<sizeof(kReplay)/sizeof(kReplay[0]); r++) {
@@ -396,6 +441,8 @@ int main(int argc, char **argv) {
         frame++;
 #ifdef AST_ARMOS_CLEAR_PROGRESSION
         assert(g_ram[0x10]==3 || g_ram[0x10]==0xa || g_ram[0x10]==0xf || g_ram[0x10]==4 || g_ram[0x10]==0xc || g_ram[0x10]==5);
+#elif defined(AST_FIRST_TABLET_PROGRESSION)
+        assert(main_module_index==3 || main_module_index==0xa || main_module_index==0xf);
 #else
         assert(g_ram[0x10]==3 || g_ram[0x10]==0xa);
 #endif
@@ -433,11 +480,10 @@ int main(int argc, char **argv) {
 #ifdef AST_BOW_APPROACH_PROGRESSION
         if (frame==25560) approach_health=g_ram[0xf36f];
         if (frame>25560) {
-#ifdef AST_ARMOS_CLEAR_PROGRESSION
-          if (frame<=26424) assert(g_ram[0xf36f]==approach_health);
-#else
-          assert(g_ram[0xf36f]==approach_health);
+#if defined(AST_ARMOS_CLEAR_PROGRESSION) || defined(AST_FIRST_TABLET_PROGRESSION)
+          if (frame<=26424)
 #endif
+            assert(g_ram[0xf36f]==approach_health);
           if (!menu_frame && main_module_index==0x0a) menu_frame=frame;
           if (!bow_frame && menu_frame && main_module_index==3 && hud_cur_item==1 && current_item_y==3) bow_frame=frame;
           if (!red_dead && bow_frame && sprite_type[0]==0x84 && sprite_state[0]==6) red_dead=frame;
@@ -490,6 +536,43 @@ int main(int argc, char **argv) {
         if (tablet && !iris && main_module_index==0xf) iris=frame;
         if (iris && !outside && main_module_index==5 && !submodule_index && !player_is_indoors) outside=frame;
         if (outside && !moved && input && (prev_x!=link_x_coord || prev_y!=link_y_coord)) moved=frame;
+#elif defined(AST_FIRST_TABLET_PROGRESSION)
+        if (frame==26424) {
+          assert(menu_frame && bow_frame && red_dead && green_dead);
+          assert(dungeon_room_index==0x41 && submodule_index==5 && link_x_coord==0x0278 && link_y_coord==0x08c0);
+          assert(approach_health==0x16 && g_ram[0xf379]==5 && sprite_type[0]==0xe1 && sprite_state[1]==0);
+        }
+        if (frame>26424 && dungeon_room_index==0x41) {
+          if (!pot_key && !prior_keys && g_ram[0xf371]==1) pot_key=frame;
+          if (!purchased && g_ram[0xf373]==2) {
+            assert(pot_key && WORD(g_ram[0xf360])<initial_rupees && s[0x2373]==2);
+            purchased=frame;
+          }
+          if (!stocked && purchased && g_ram[0xf379]==40) stocked=frame;
+        }
+        if (!boss_enter && dungeon_room_index==0x31) {
+          assert(stocked && !g_ram[0xf371]); boss_enter=frame;
+        }
+        if (boss_enter && dungeon_room_index==0x31) {
+          if (!boss_ready && !submodule_index && main_module_index==3) {
+            for (int k=0;k<6;k++) assert(sprite_type[k]==0x53 && sprite_state[k]==9);
+            boss_ready=frame;
+          }
+          if (boss_ready) for (int k=0;k<6;k++)
+            if (!deaths[k] && sprite_type[k]==0x53 && sprite_state[k]==6) deaths[k]=frame;
+          for (int k=0;k<16;k++) if (!heart_spawn && sprite_type[k]==0xea && sprite_state[k]==9) {
+            for (int j=0;j<6;j++) assert(deaths[j]); heart_spawn=frame;
+          }
+          if (!heart_pickup && heart_spawn && (dung_savegame_state_bits&0x8000)) heart_pickup=frame;
+          for (int k=0;k<5;k++) if (!prize_spawn && ancilla_type[k]==0x29 && ancilla_item_to_link[k]==0x37) {
+            assert(heart_pickup); prize_spawn=frame;
+          }
+          if (!tablet && (g_ram[0xf37c]&1)) {assert(prize_spawn && item_receipt_method==3); tablet=frame;}
+        }
+        if (!saved && tablet && (s[0x237c]&1)) saved=frame;
+        if (!returned && tablet && dungeon_room_index==0x54) {
+          assert(saved && !item_receipt_method && main_module_index==0xf); returned=frame;
+        }
 #endif
         prior_keys=g_ram[0xf371]; prior_big=WORD(g_ram[0xf368]); prior_layer=link_is_on_lower_level;
     unsigned raw=0,out=0,extra=0,sram=0;
@@ -513,6 +596,14 @@ int main(int argc, char **argv) {
     assert(main_module_index==5 && !submodule_index && !player_is_indoors && !item_receipt_method);
     assert(g_ram[0xf37c]==1 && g_ram[0xf36e]==0x58 && g_ram[0xf36f]==0x58 && g_ram[0xf371]==255 && g_ram[0xf379]==4);
     assert(link_x_coord==0x0f50 && link_y_coord==0x0649);
+#elif defined(AST_FIRST_TABLET_PROGRESSION)
+    assert(frame==31462 && pot_key && purchased>pot_key && stocked>=purchased && boss_enter>stocked && boss_ready>=boss_enter);
+    for (int k=0;k<6;k++) assert(deaths[k]>boss_ready && deaths[k]<heart_spawn);
+    assert(heart_pickup>heart_spawn && prize_spawn>=heart_pickup && tablet>prize_spawn && saved>=tablet && returned>=saved);
+    assert(dungeon_room_index==0x54 && main_module_index==4 && !submodule_index && !item_receipt_method);
+    assert(g_ram[0xf37c]==1 && (s[0x237c]&1) && g_ram[0xf36e]==88 && g_ram[0xf36f]==88);
+    fprintf(stderr,"FIRST_TABLET_FINAL,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%llu\n",
+      frame,pot_key,purchased,stocked,boss_enter,boss_ready,deaths[0],deaths[1],deaths[2],deaths[3],deaths[4],deaths[5],heart_spawn,heart_pickup,prize_spawn,tablet,saved,returned,total_steps);
 #else
     assert(frame==26424 && menu_frame>bombos_end && bow_frame>menu_frame && red_dead>bow_frame && green_dead>red_dead);
     assert(dungeon_room_index==0x41 && submodule_index==5 && link_x_coord==0x0278 && link_y_coord==0x08c0);
@@ -534,7 +625,9 @@ int main(int argc, char **argv) {
     assert(submodule_index==2);
 #endif
 #ifndef AST_ARMOS_CLEAR_PROGRESSION
+#ifndef AST_FIRST_TABLET_PROGRESSION
     assert(main_module_index==3 && !item_receipt_method);
+#endif
     assert(g_ram[0xf371]==0 && (WORD(g_ram[0xf368])&0x2000));
 #endif
     fprintf(stderr,"EYEGORE_FINAL,%u,%u,%u,%u,%u,%llu\n",frame,enemy_key,enemy_lock,big_door,north,total_steps);
