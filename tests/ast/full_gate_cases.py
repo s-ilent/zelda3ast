@@ -84,15 +84,15 @@ def execute_sword(t, assets, out, capture):
     return dict(sword_fixtures=len(summaries), sword_frames=len(rows))
 
 
-MAP_CASES_PER_WEEK = 8382
+MAP_CASES_PER_WEEK = 8832
 
 
 def map_fixture_sequence(w):
-    # All four linear directory entries (sc, sc+1, sc+8, sc+9) must exist.
-    expected = [(w,sc,f,stage) for all_ in (0,1) for sc in range(64) if not all_ or sc+9<64 for f in (0,1) for stage in (('four','tilemap','upload') if all_ else ('one',))]
+    # All ordinary origins have four validated linear directory entries.
+    expected = [(w,sc,f,stage) for all_ in (0,1) for sc in range(64) for f in (0,1) for stage in (('four','tilemap','upload') if all_ else ('one',))]
     expected += [(w,sc,f,'event') for sc in range(64) for f in range(2)]
-    expected += [(w,sc,f,stage) for sc in range(64) if sc+9<64 for f in range(16) for stage in ('screen','screen_upload')]
-    expected += [(w,sc,f,stage) for sc in range(64) for f in range(6) for stage in (('overlay','overlay_upload','chain_screen','chain_upload') if sc+9<64 else ('overlay','overlay_upload'))]
+    expected += [(w,sc,f,stage) for sc in range(64) for f in range(16) for stage in ('screen','screen_upload')]
+    expected += [(w,sc,f,stage) for sc in range(64) for f in range(6) for stage in (('overlay','overlay_upload','chain_screen','chain_upload'))]
     expected += [(w,sc,f*18+step,'spotlight') for sc in range(64) for f in range(4) for step in range(18)]
     assert len(expected) == MAP_CASES_PER_WEEK
     return expected

@@ -15,7 +15,7 @@ import tempfile
 SOURCE_ROOTS = ('src/', 'snes/', 'third_party/', 'assets/', 'other/')
 TEST_SUFFIXES = ('.py', '.c', '.h', '.json', '.csv')
 COUNTS = dict(room_frames=13723, exit_cases=1296, property_cases=28,
-              traces=10, map_cases=33528, collision_cases=201504,
+              traces=10, map_cases=35328, collision_cases=201504,
               scroll_cases=64032)
 REQUIRED_CASES = (
     {f'overworld-{kind}-w{w}' for kind in ('exit', 'collision') for w in range(5)}
