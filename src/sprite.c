@@ -3498,6 +3498,72 @@ void Sprite_AstPrepareDungeonHelper(int k) {
   sprite_state[k] = 0;
 }
 
+// Original D3 indoor capacity helper. Outdoor gift transactions are a
+// separate operation and remain guarded until their lifecycle is verified.
+void Sprite_AstDungeonHelper(int k) {
+  unsigned gfx=sprite_graphics[k];
+  if (gfx>=2) Die("Invalid original AST helper graphics");
+  if (!(frame_counter&3)) {
+    unsigned d=Sprite_DirectionToFaceLink(k,NULL);
+    sprite_head_dir[k]=d==3?2:d;
+  }
+  if (sprite_head_dir[k]>=4) Die("Invalid original AST helper head direction");
+  PrepOamCoordsRet info;
+  Sprite_DrawMultiplePlayerDeferred(k,ast_sprites.helper_draw+gfx*2,2,&info);
+  if (!sprite_pause[k]) {
+    unsigned i=gfx*4+sprite_head_dir[k];
+    OamEnt *oam=GetOamCurPtr();
+    oam->charnum=ast_sprites.helper_head_char[i];
+    oam->flags=(oam->flags&~0x40)|ast_sprites.helper_head_flags[i];
+  }
+  SpriteDraw_Shadow(k,&info);
+  if (link_is_on_lower_level == sprite_floor[k]) {
+    WORD(g_ram[0xc])=sprite_z[k];
+    if (Sprite_SetupHitBox00(k)) AstWitchRollback();
+  }
+  if (Sprite_ReturnIfInactive(k)) return;
+  unsigned side=sprite_subtype2[k], ep=g_ram[0x2b2]>>1;
+  if (sprite_ai_state[k]>=4) Die("Unsupported original AST helper outdoor gift operation");
+  if (side>=2 || ep>=4) Die("Invalid original AST helper capacity selector");
+  switch(sprite_ai_state[k]) {
+  case 0: {
+    dialogue_message_index=ast_sprites.helper_prompt[side];
+    if (!AstRentalStandardContact(k) || Sprite_CheckIfLinkIsBusy() || !(filtered_joypad_L&0x80) ||
+        sprite_delay_aux4[k] || link_auxiliary_state==2 ||
+        link_direction_facing!=ast_sprites.witch_facing[Sprite_DirectionToFaceLink(k,NULL)]) return;
+    AstRentalMessage(dialogue_message_index);
+    sprite_delay_aux4[k]=64;
+    unsigned level=g_ram[side?0xf372:0xf373];
+    if (level==ast_sprites.helper_caps[ep]) { sprite_ai_state[k]=3; return; }
+    if (level>=7) Die("Invalid original AST helper capacity level");
+    sprite_ai_state[k]=1;
+    sprite_A[k]=ast_sprites.helper_upgrade[level][0];
+    sprite_B[k]=ast_sprites.helper_upgrade[level][1];
+    sprite_C[k]=ast_sprites.helper_upgrade[level][2];
+    sprite_E[k]=ast_sprites.helper_upgrade[level][3];
+    return;
+  }
+  case 1:
+    if (sprite_B[k]>=4) Die("Invalid original AST helper price selector");
+    AstRentalMessage(ast_sprites.helper_price_message[sprite_B[k]]);
+    sprite_ai_state[k]++;
+    return;
+  case 2:
+    if (sprite_B[k]>=4) Die("Invalid original AST helper price selector");
+    if (choice_in_multiselect_box && AstRental_TryPay(ast_sprites.helper_price[sprite_B[k]])) {
+      g_ram[side?0xf372:0xf373]=sprite_A[k];
+      g_ram[side?0xf377:0xf378]=side?sprite_E[k]:sprite_C[k];
+      ZeldaAstCommitWorkingSave();
+    } else if (choice_in_multiselect_box) AstRentalMessage(0x122);
+    sprite_ai_state[k]=0;
+    return;
+  case 3:
+    AstRentalMessage(ast_sprites.helper_max_message[ep==3]);
+    sprite_ai_state[k]=0;
+    return;
+  }
+}
+
 void Sprite_AstPrepareAttendant(int k) {
   sprite_ignore_projectile[k]++;
   sprite_graphics[k]=8;

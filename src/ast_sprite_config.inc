@@ -26,6 +26,9 @@ static struct {
   uint8 attendant_draw[16 * 16], attendant_idle_graphics[2];
   uint8 helper_rooms[8], helper_screens[6];
   uint16 helper_dx[8], helper_dy[8];
+  DrawMultipleData helper_draw[4];
+  uint8 helper_head_char[8], helper_head_flags[8], helper_caps[4], helper_upgrade[7][4];
+  uint16 helper_prompt[2], helper_price_message[4], helper_price[4], helper_max_message[2];
   uint16 attendant_hidden_x[2], attendant_hidden_y[2], attendant_message[4];
   uint16 rental_message[8], rental_shovel_feedback[4];
   uint8 potion_mask[4];
@@ -317,6 +320,50 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
     for (unsigned i=0; i<8; i++) {
       ast_sprites.helper_dx[i] = AstRead16(helper-38+2*i);
       ast_sprites.helper_dy[i] = AstRead16(helper-22+2*i);
+    }
+    // Follow the original active dispatch entry and bank-9F operands.
+    {
+      unsigned active = AstRead16(rom + AstRomOffset(0x8691c5 + 0xd3*2));
+      if (active<0x8000 || active>0xfffb) return false;
+      const uint8 *aw = rom + AstRomOffset(0x860000 | active);
+      if (aw[0] != 0x22 || aw[3] != 0x9f || aw[4] != 0x60) return false;
+      unsigned ap = AstRead16(aw+1);
+      if (ap<0x802c || ap>0xffe9) return false;
+      const uint8 *bank9f = rom + AstRomOffset(0x9f8000);
+      const uint8 *ac = bank9f + (ap & 0x7fff);
+      if (memcmp(ac,"\x8b\x4b\xab\x20",4) || AstRead16(ac+4)!=ap+8 ||
+          memcmp(ac+6,"\xab\x6b\x20",3) || memcmp(ac+11,"\x22\xa9\xf1\x9e\xbd\x80\x0d\x0a\xaa\x7c",10)) return false;
+      unsigned table=AstRead16(ac+21), dp=AstRead16(ac+9);
+      if (table != ap-12 || dp<0x8030 || dp>0xffa8) return false;
+      const uint8 *dt=bank9f+(table&0x7fff), *draw=bank9f+(dp&0x7fff);
+      for (unsigned i=0;i<4;i++) {
+        unsigned state=AstRead16(dt+2*i);
+        if (state<0x8008 || state>0xffa8) return false;
+      }
+      const uint8 *s0=bank9f+(AstRead16(dt)&0x7fff), *s1=bank9f+(AstRead16(dt+2)&0x7fff);
+      const uint8 *s2=bank9f+(AstRead16(dt+4)&0x7fff), *s3=bank9f+(AstRead16(dt+6)&0x7fff);
+      if (draw[35]!=0x69 || AstRead16(draw+36)!=dp-48 || draw[64]!=0xbd || AstRead16(draw+65)!=dp-16 ||
+          draw[76]!=0x1d || AstRead16(draw+77)!=dp-8 || s0[46]!=0xd9 || s0[9]!=0xb9 || s0[13]!=0xb9 ||
+          s1[9]!=0xb9 || s1[13]!=0xb9 || s2[16]!=0xb9 || s2[20]!=0xb9 || s3[16]!=0xb9 || s3[20]!=0xb9) return false;
+      const uint8 *tiles=draw-48;
+      for (unsigned i=0;i<4;i++,tiles+=8)
+        ast_sprites.helper_draw[i]=(DrawMultipleData){(int8)AstRead16(tiles),(int8)AstRead16(tiles+2),AstRead16(tiles+4),tiles[7]};
+      memcpy(ast_sprites.helper_head_char,draw-16,8);
+      memcpy(ast_sprites.helper_head_flags,draw-8,8);
+      unsigned cap=AstRead16(s0+47);
+      if(cap!=table-32) return false;
+      memcpy(ast_sprites.helper_caps,bank9f+(cap&0x7fff),4);
+      for(unsigned i=0;i<4;i++) {
+        unsigned t=AstRead16(s0+64+i*6);
+        if(t!=cap+4+i*7) return false;
+        for(unsigned j=0;j<7;j++) ast_sprites.helper_upgrade[j][i]=bank9f[(t&0x7fff)+j];
+        ast_sprites.helper_price_message[i]=(s1-8)[i] | (s1-4)[i]<<8;
+        ast_sprites.helper_price[i]=AstRead16(s2-8+2*i);
+      }
+      for(unsigned i=0;i<2;i++) {
+        ast_sprites.helper_prompt[i]=(s0-4)[i] | (s0-2)[i]<<8;
+        ast_sprites.helper_max_message[i]=(s3-4)[i] | (s3-2)[i]<<8;
+      }
     }
     // Original $9E:DAA1/$DAD5 shared initializer and release operands.
     const uint8 *bee = rom + AstRomOffset(0x9edaa1);
