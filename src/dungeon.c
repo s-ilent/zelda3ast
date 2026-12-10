@@ -2268,7 +2268,7 @@ static uint16 ast_room_chest_masks[6];
 static uint16 ast_harmful_pits[kAstRoomCount];
 static unsigned ast_harmful_pit_count;
 static unsigned ast_chest_directory, ast_chest_bytes;
-static uint8 ast_boss_from[8], ast_boss_to[8], ast_boss_limit[4], ast_boss_prize_mask[9];
+static uint8 ast_boss_from[8], ast_boss_to[8], ast_boss_limit[4], ast_boss_prize_mask[9], ast_boss_prize_item[9];
 static uint16 ast_boss_exit_tiles[4], ast_common_tile_offsets[11], ast_curtain_tile_offsets[4];
 // Original door image offsets are +8 bytes relative to the ALTTP table.
 static uint16 ast_door_tiles[6442];
@@ -2335,11 +2335,21 @@ bool ZeldaConfigureAstDungeonRooms(const uint8 *rom, size_t size) {
   for (unsigned i = 0; i < countof(ast_boss_from); i++)
     if (ast_boss_from[i] >= kAstRoomCount || ast_boss_to[i] >= kAstRoomCount) return false;
   // Original boss shutter tag $15 checks the relocated episode prize byte.
+  // The prize tag shares this mask and uses its own ROM-selected item table.
+  const uint8 *reward = rom + AstRoomOffset(0x81c7d2);
+  if (memcmp(reward, "\xad\x03\x04\x29\x80\xf0\x2b\xad\x0c\x04\x4a\xaa\xaf\x7c\xf3\x7e\x3f", 17) || reward[19] != 0x81 ||
+      reward[35] != 0xbf || reward[38] != 0x81 || memcmp(reward + 39, "\x22\xd4\xa2\x85", 4)) return false;
+  unsigned reward_tab = AstRoomRead(reward + 36, 2);
+  if (reward_tab < 0x8000 || reward_tab > 0x10000 - sizeof(ast_boss_prize_item)) return false;
+  memcpy(ast_boss_prize_item, rom + AstRoomOffset(0x810000 | reward_tab), sizeof(ast_boss_prize_item));
+  for (unsigned i = 0; i < countof(ast_boss_prize_item); i++)
+    if (ast_boss_prize_item[i] >= 7) return false;
   const uint8 *prize = rom + AstRoomOffset(0x81c5c5);
   if (memcmp(prize, "\xad\x0c\x04\x4a\xaa\xaf\x7c\xf3\x7e\x3f", 10) || prize[12] != 0x81)
     return false;
   unsigned prize_tab = AstRoomRead(prize + 10, 2);
   if (prize_tab < 0x8000 || prize_tab > 0x10000 - sizeof(ast_boss_prize_mask)) return false;
+  if (AstRoomRead(reward + 17, 2) != prize_tab) return false;
   memcpy(ast_boss_prize_mask, rom + AstRoomOffset(0x810000 | prize_tab), sizeof(ast_boss_prize_mask));
   // The last palace replaces two 2x2 tiles rather than entering the iris.
   // Use the original common-tile descriptor, not an ALTTP tile index.
@@ -5095,6 +5105,19 @@ void Dung_TagRoutine_BlastWallStuff(int k) {  // 81c68c
 
 // Used for bosses
 void RoomTag_GetHeartForPrize(int k) {  // 81c709
+  if (ZeldaAstOriginalCampaign()) {
+    if (!(dung_savegame_state_bits & 0x8000)) return;
+    unsigned palace = BYTE(cur_palace_index_x2) >> 1;
+    if (!ast_room_ready || palace >= countof(ast_boss_prize_mask)) Die("Invalid original AST boss prize palace");
+    // Original $81:C7D2 checks the relocated prize byte and uses the
+    // original reward selector. It clears the tag even if allocation fails.
+    if (!(g_ram[0xf37c] & ast_boss_prize_mask[palace])) {
+      byte_7E04C2 = 128;
+      Ancilla_SpawnFallingPrize(ast_boss_prize_item[palace]);
+    }
+    dung_hdr_tag[k] = 0;
+    return;
+  }
   static const uint8 kBossFinishedFallingItem[13] = { 0, 0, 1, 2, 0, 6, 6, 6, 6, 6, 3, 6, 6 };
   if (!(dung_savegame_state_bits & 0x8000))
     return;
