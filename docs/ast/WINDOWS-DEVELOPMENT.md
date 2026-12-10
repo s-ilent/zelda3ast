@@ -214,3 +214,29 @@ with no asset pack installed. Add `--progression helper` (25,966 frames) or
 `--progression bow` (26,424 frames) for the existing extended controller
 routes, with their unchanged milestone assertions. These are warm-entrance
 differential routes, not full cold-start or desktop acceptance tests.
+
+### Cold-start sword route (private Linux SDL test)
+
+The existing native `original_episode_progression_probe` supports opt-in
+`AST_SWORD_TRACE=1` together with `AST_PROGRESSION_ROUTE=sword`. The test
+records input and selected gameplay state before each logical frame and
+flushes valid cartridge SRAM at the final checkpoint. Its default test
+behavior is unchanged. Compile it with the shared native probe objects as in
+`run_broadcast_host_compare.py`. Compile `desktop_cold_replay_probe.c` as an
+SDL2 preload observer (same compiler/include options as the route observer).
+Then run:
+
+```sh
+python3 tests/ast/run_desktop_sword_replay.py BUILD HEADLESS_PROBE OBSERVER_SO PRIVATE_RESULTS
+```
+
+The actual SDL desktop runs all 14 identities/avatar profiles with keyboard
+and a virtual SDL controller, without an ALTTP pack. It checks each recorded
+state, samples actual rendered pixels, and compares native cartridge saves.
+The external H-counter input is explicitly fixed to match the headless trace;
+no gameplay or save state is seeded. Add `--audio` for paced identity-1 runs
+with both avatars and real SDL callback observation. The dummy backend is
+not physical hardware, and these are native-host/desktop comparisons, not
+independent original-CPU differential comparisons. See
+[Week 1 acceptance](WEEK1-ACCEPTANCE.md) for the distinct warm-entrance
+Armos clear regression.
