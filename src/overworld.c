@@ -996,15 +996,25 @@ static uint16 AstOwWord(const uint8 *rom, unsigned a) {
 // quadrant directory and four packed Map32 definition tables.
 static uint8 ast_ow_streams[2][160][769];
 
+// Special origins are the actual original table-backed exit destinations.
+static bool AstOwSpecialOrigin(unsigned i) {
+  if (i < 0x80 || i >= 0x90) return false;
+  for (unsigned k = 0; k < countof(ast_exit_records); k++)
+    if (ast_exit_records[k].screen == i) return true;
+  return false;
+}
 static bool AstOwSupportedQuadrant(unsigned i) {
+  static const unsigned offsets[] = {0, 1, 8, 9};
+  for (unsigned k = 0; k < countof(offsets); k++)
+    if (i >= offsets[k] && AstOwSpecialOrigin(i-offsets[k])) return true;
   // Ordinary origins are $00..$3F, but the original always reads
   // offsets 0, 1, 8, 9, even for a southern-edge origin.
-  return i < 64 + 9 || i == 0x80 || i == 0x81 || i == 0x88 || i == 0x89 || i == 0x95 || i == 0x96 || i == 0x9d || i == 0x9e || i == 0x9f;
+  return i < 64 + 9 || i == 0x95 || i == 0x96 || i == 0x9d || i == 0x9e || i == 0x9f;
 }
 static uint8 ast_ow_map32[4][0x4000];
 static unsigned ast_ow_map32_size;
-static uint8 ast_ow_map_small[64], ast_ow_ending_map_small;
-static uint16 ast_ow_ending_bomb_pos;
+static uint8 ast_ow_map_small[64], ast_ow_special_map_small[16];
+static uint16 ast_ow_special_bomb_pos[16];
 static uint16 ast_ow_blank, ast_ow_special33, ast_ow_door[4], ast_ow_bomb_pos[64];
 // $9C:C348 dispatches constant Map16 edits. Extract only this bounded
 // static data pattern at configuration; gameplay consumes tile pairs, not code.
@@ -1140,12 +1150,13 @@ static bool AstOwConfigureMaps(const uint8 *rom) {
     ast_ow_bomb_pos[i] = AstOwWord(rom, 0x82e225 + i * 2);
     if (ast_ow_map_small[i] > 1 || ast_ow_bomb_pos[i] >= 0x1ffe || (ast_ow_bomb_pos[i] & 1)) return false;
   }
-  // The final ending screen is $80. Its four quadrant streams use the
-  // same original decoder; its size and secondary edit operand are read
-  // from the same indexed ROM windows as the ordinary screens.
-  ast_ow_ending_map_small = *AstOwPtr(rom, 0x82ece4 + 0x80);
-  ast_ow_ending_bomb_pos = AstOwWord(rom, 0x82e225 + 0x100);
-  if (ast_ow_ending_map_small > 1 || ast_ow_ending_bomb_pos > 0xdffc) return false;
+  // Special destinations use the same raw indexed ROM windows. The
+  // bit-1 edit may address outside the normal 8 KB map buffer.
+  for (unsigned i = 0x80; i < 0x90; i++) if (AstOwSpecialOrigin(i)) {
+    ast_ow_special_map_small[i-0x80] = *AstOwPtr(rom, 0x82ece4 + i);
+    ast_ow_special_bomb_pos[i-0x80] = AstOwWord(rom, 0x82e225 + i*2);
+    if (ast_ow_special_map_small[i-0x80] > 1 || ast_ow_special_bomb_pos[i-0x80] > 0xdffc) return false;
+  }
   ast_ow_map32_size = len;
   return AstOwExtractEventTiles(rom);
 }
@@ -2546,28 +2557,15 @@ static void Overworld_CacheSpecialExit(void) {
   aux_tile_theme_index_spexit=aux_tile_theme_index; sprite_graphics_index_spexit=sprite_graphics_index;
 }
 
-// $82:8656 chooses the common or special-area caller by the actual scene
-// index (X=$1E). It does not choose based on a synthetic test room.
-bool ZeldaAstEndingPlaceScene(void) {
-  unsigned ep=WORD(g_ram[0x2b2]), scene=g_ram[0x1e81];
-  if(!ZeldaAstOriginalCampaign() || !ast_ow_ready || main_module_index!=0x17 || ep>6 || (ep&1) || scene>3)
-    return false;
-  bool special=ep==6&&scene==3;
-  int k=AstOwFindTableExitRecord(dungeon_room_index);
-  if(k<0) return false;
-  unsigned sc=ast_exit_records[k].screen;
-  if(sc>=64 && (sc<0x80 || sc>=0x90)) return false;
-  uint16 room=dungeon_room_index;
-  if(room==0x10b) room=0x80;
-  unsigned i=0, bg=0, spr=0;
-  if(special) {
-    if(BYTE(room)<0x80 || BYTE(room)>=0x90) return false;
-    i=BYTE(room)-0x80; bg=ast_ow_special_bgpal[i]; spr=ast_ow_special_sprpal[i];
-    if(bg>=countof(ast_ow_bgpal)||spr>=countof(ast_ow_sprpal)) return false;
-    Overworld_CacheSpecialExit();
-  }
+// Original $82:DBB9..DD23, shared by gameplay and the final ending scene.
+static bool AstOwEnterSpecialArea(unsigned k, uint16 room) {
+  if (room == 0x10b) room = 0x80;
+  if (!ast_ow_ready || !AstOwSpecialOrigin(ast_exit_records[k].screen)) return false;
+  if (BYTE(room)<0x80 || BYTE(room)>=0x90) return false;
+  unsigned i=BYTE(room)-0x80, bg=ast_ow_special_bgpal[i], spr=ast_ow_special_sprpal[i];
+  if (bg>=countof(ast_ow_bgpal)||spr>=countof(ast_ow_sprpal)) return false;
+  Overworld_CacheSpecialExit();
   ZeldaAstLoadEndingExitRecord(k);
-  if(!special) return true;
   link_direction_facing=ast_ow_special_dir8[i]; incremental_counter_for_vram=0;
   sprite_graphics_index=ast_ow_special_gfx[i]; aux_tile_theme_index=ast_ow_special_aux[i];
   BYTE(g_ram[0])=spr;
@@ -2586,6 +2584,22 @@ bool ZeldaAstEndingPlaceScene(void) {
   left_right_scroll_target=ast_ow_special_bounds[6][i]; left_right_scroll_target_end=ast_ow_special_bounds[7][i];
   dungeon_room_index=room;
   Palette_SpecialOw();
+  return true;
+}
+
+// $82:8656 chooses the common or special-area caller by the actual scene index.
+bool ZeldaAstEndingPlaceScene(void) {
+  unsigned ep=WORD(g_ram[0x2b2]), scene=g_ram[0x1e81];
+  if(!ZeldaAstOriginalCampaign() || !ast_ow_ready || main_module_index!=0x17 || ep>6 || (ep&1) || scene>3)
+    return false;
+  bool special=ep==6&&scene==3;
+  int k=AstOwFindTableExitRecord(dungeon_room_index);
+  if(k<0) return false;
+  unsigned sc=ast_exit_records[k].screen;
+  if(sc>=64 && (sc<0x80 || sc>=0x90)) return false;
+  uint16 room=dungeon_room_index;
+  if (special) return AstOwEnterSpecialArea(k, room);
+  ZeldaAstLoadEndingExitRecord(k);
   return true;
 }
 
@@ -2689,6 +2703,11 @@ void LoadCachedEntranceProperties() {  // 82e5d4
 }
 
 void Overworld_EnterSpecialArea() {  // 82e851
+  if (ZeldaAstOriginalCampaign()) {
+    int k = AstOwFindTableExitRecord(dungeon_room_index);
+    if (k < 0 || !AstOwEnterSpecialArea(k, dungeon_room_index)) Die("AST special exit record unsupported");
+    return;
+  }
   Overworld_CacheSpecialExit();
   LoadOverworldFromDungeon();
   if (dungeon_room_index == 0x1010)
@@ -2755,7 +2774,8 @@ void LoadOverworldFromSpecialOverworld() {  // 82e9bc
   aux_tile_theme_index = aux_tile_theme_index_spexit;
   sprite_graphics_index = sprite_graphics_index_spexit;
   uint8 sc = overworld_screen_index;
-  Overworld_LoadPalettes(kOverworldBgPalettes[sc], overworld_sprite_palettes[sc]);
+  if (ZeldaAstOriginalCampaign()) AstOwLoadTransitionPalettes(sc);
+  else Overworld_LoadPalettes(kOverworldBgPalettes[sc], overworld_sprite_palettes[sc]);
   Palette_SpecialOw();
   link_quadrant_x = 0;
   link_quadrant_y = 2;
@@ -2827,10 +2847,10 @@ void Overworld_LoadAmbientOverlay(bool load_map_data) {  // 82ed25
   uint16 bak3 = map16_load_var2;
 
   bool original = ZeldaAstOriginalCampaign();
-  bool ending_special = original && main_module_index == 0x17 && overworld_screen_index == 0x80;
-  if (original && (!ast_ow_ready || (overworld_screen_index >= 64 && !ending_special)))
+  bool special = original && AstOwSpecialOrigin(overworld_screen_index);
+  if (original && (!ast_ow_ready || (overworld_screen_index >= 64 && !special)))
     Die("AST special screen not ported");
-  if (original ? (ending_special ? ast_ow_ending_map_small : ast_ow_map_small[overworld_screen_index]) : kOverworldMapIsSmall[BYTE(overworld_screen_index)]) {
+  if (original ? (special ? ast_ow_special_map_small[overworld_screen_index-0x80] : ast_ow_map_small[overworld_screen_index]) : kOverworldMapIsSmall[BYTE(overworld_screen_index)]) {
     map16_load_src_off = 0x390;
     map16_load_var2 = (0x390 - 0x400 & 0xf80) >> 7;
     map16_load_dst_off = (0x390 - 0x10 & 0x3e) >> 1;
@@ -2869,7 +2889,7 @@ void Module08_02_LoadAndAdvance() {  // 82edb9
 void Overworld_DrawQuadrantsAndOverlays() {  // 82eec5
   if (ZeldaAstOriginalCampaign()) {
     unsigned sc = overworld_screen_index;
-    if (!ast_ow_ready || (sc >= 64 && !(main_module_index == 0x17 && sc == 0x80)))
+    if (!ast_ow_ready || (sc >= 64 && !AstOwSpecialOrigin(sc)))
       Die("AST special screen not ported");
     uint16 pos = ow_entrance_value;
     if (pos && pos != 0xffff && ((pos & 1) || (!(pos & 0x8000) && pos >= 0x1ffe) ||
@@ -2914,14 +2934,14 @@ void Overworld_DrawQuadrantsAndOverlays() {  // 82eec5
 void Overworld_HandleOverlaysAndBombDoors() {  // 82ef29
   if (ZeldaAstOriginalCampaign()) {
     unsigned sc = overworld_screen_index;
-    if (!ast_ow_ready || (sc >= 64 && !(main_module_index == 0x17 && sc == 0x80)))
+    if (!ast_ow_ready || (sc >= 64 && !AstOwSpecialOrigin(sc)))
       Die("AST special screen overlay not ported");
-    if (sc == 0x80) {
+    if (sc >= 0x80) {
       // Original suppresses the event overlay for special areas, but the
       // subsequent bit-1 test still indexes the raw save/table windows.
-      if (savegame_has_master_sword_flags & 2) {
-        WORD(g_ram[0x2000 + ast_ow_ending_bomb_pos]) = ast_ow_door[2];
-        WORD(g_ram[0x2002 + ast_ow_ending_bomb_pos]) = ast_ow_door[3];
+      if (save_ow_event_info[sc] & 2) {
+        WORD(g_ram[0x2000 + ast_ow_special_bomb_pos[sc-0x80]]) = ast_ow_door[2];
+        WORD(g_ram[0x2002 + ast_ow_special_bomb_pos[sc-0x80]]) = ast_ow_door[3];
       }
       return;
     }
@@ -3321,7 +3341,7 @@ void Overworld_DecompressAndDrawAllQuadrants() {  // 82f54a
   // The original indexes the four quadrants linearly, including east-edge
   // origins. Require all four ordinary directory entries to be available.
   if (ZeldaAstOriginalCampaign() &&
-      (((unsigned)si >= 64 && !(main_module_index == 0x17 && si == 0x80)) ||
+      (((unsigned)si >= 64 && !AstOwSpecialOrigin(si)) ||
        !AstOwSupportedQuadrant(si) || !AstOwSupportedQuadrant(si+1) ||
        !AstOwSupportedQuadrant(si+8) || !AstOwSupportedQuadrant(si+9)))
     Die("AST four-quadrant origin outside supported map directory");
