@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Original AST Week 1 entrance $03 / room $22 entry, actor $C5 preparation and 140 idle logical frames."""
-import argparse
+import argparse, os
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
@@ -40,6 +40,11 @@ def main():
             target = src / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source / name, target)
+        _ovr = os.environ.get('AST_SRC_OVERRIDE')
+        if _ovr:
+            for item in _ovr.split(';'):
+                rel, path = item.split('=')
+                shutil.copyfile(path, src / rel)
         inc = t / 'include'
         inc.mkdir()
         (inc / 'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
