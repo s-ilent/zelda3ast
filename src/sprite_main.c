@@ -8784,6 +8784,10 @@ bool Sprite_AstRunZeldaOpening(int k) {
 }
 
 void SpriteActive_Main(int k) {  // 869271
+  if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0xd3) {
+    Sprite_AstDungeonHelper(k);
+    return;
+  }
   if (ZeldaAstOriginalCampaign() && sprite_type[k] == 0x1b) {
     if (sprite_D[k] >= 4 || sprite_A[k] >= 4) Die("Invalid original AST arrow draw index");
     Sprite_1B_Arrow(k);
@@ -23826,7 +23830,8 @@ void Eyegore_Main(int k) {  // 9ec839
     if (!sprite_delay_main[k]) {
       sprite_D[k] = Sprite_DirectionToFaceLink(k, NULL);
       sprite_ai_state[k] = 2;
-      bool carry = false;
+      // The original direction comparison leaves carry set for horizontal facing.
+      bool carry = sprite_D[k] < 2;
       sprite_delay_main[k] = kEyeGore_Opening_Delay[(ZeldaAstOriginalCampaign() ? Sprite_AstRandom(&carry) : GetRandomNumber()) & 3];
     } else {
       sprite_graphics[k] = kEyeGore_Opening_Gfx[sprite_delay_main[k] >> 3];

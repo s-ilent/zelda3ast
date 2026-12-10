@@ -24,6 +24,11 @@ static struct {
   uint8 shop_rooms[13], rental_sword[3], rental_shovel[4];
   uint8 rental_draw_parent[32], rental_draw_offer[56];
   uint8 attendant_draw[16 * 16], attendant_idle_graphics[2];
+  uint8 helper_rooms[8], helper_screens[6];
+  uint16 helper_dx[8], helper_dy[8];
+  uint8 helper_draw[32], helper_head_tile[8], helper_head_flip[8];
+  uint16 helper_active_message[2], helper_offer_message[4], helper_price[4], helper_max_message[2];
+  uint8 helper_capacity_limit[4], helper_capacity[7], helper_offer_index[7], helper_arrow_refill[7], helper_bomb_refill[7];
   uint16 attendant_hidden_x[2], attendant_hidden_y[2], attendant_message[4];
   uint16 rental_message[8], rental_shovel_feedback[4];
   uint8 potion_mask[4];
@@ -298,6 +303,85 @@ bool Sprite_ConfigureAst(const uint8 *rom, size_t len, unsigned week, bool resto
   size_t damage = AstRomOffset(0x830000 | ptr);
   if (!AstDecodeDamage(rom + damage, 0x10000 - ptr, ast_sprites.damage)) return false;
   if (!restored) {
+    // Original D3 is the broadcast dungeon helper, not ALTTP Stal.
+    const uint8 *helper_wrap = rom + AstRomOffset(0x869125);
+    if (helper_wrap[0] != 0x22 || helper_wrap[3] != 0x9f || helper_wrap[4] != 0x60) return false;
+    unsigned helper_pc = AstRead16(helper_wrap + 1);
+    if (helper_pc < 0x802e || helper_pc > 0xff50) return false;
+    const uint8 *helper = rom + AstRomOffset(0x9f0000 | helper_pc);
+    if (memcmp(helper, "\x8b\x4b\xab\x20", 4) || AstRead16(helper+4) != helper_pc+8 ||
+        memcmp(helper+6, "\xab\x6b\xfe\xa0\x0b\x9e\xc0\x0d", 8) ||
+        helper[0x20] != 0xd9 || AstRead16(helper+0x21) != helper_pc-46 ||
+        helper[0x4e] != 0x79 || AstRead16(helper+0x4f) != helper_pc-38 ||
+        helper[0x56] != 0x79 || AstRead16(helper+0x57) != helper_pc-22 ||
+        helper[0x71] != 0xd9 || AstRead16(helper+0x72) != helper_pc-6) return false;
+    memcpy(ast_sprites.helper_rooms, helper-46, 8);
+    memcpy(ast_sprites.helper_screens, helper-6, 6);
+    for (unsigned i=0; i<8; i++) {
+      ast_sprites.helper_dx[i] = AstRead16(helper-38+2*i);
+      ast_sprites.helper_dy[i] = AstRead16(helper-22+2*i);
+    }
+    {
+    // D3 active wrapper, its relocated draw call and indoor dialogue table.
+    const uint8 *helper_dispatch = rom + AstRomOffset(0x8691c5 + 2*0xd3);
+    unsigned active_wrap = AstRead16(helper_dispatch);
+    if (active_wrap < 0x8000 || active_wrap > 0xfffb) return false;
+    const uint8 *aw = rom + AstRomOffset(0x860000 | active_wrap);
+    if (aw[0] != 0x22 || aw[3] != 0x9f || aw[4] != 0x60) return false;
+    unsigned active_pc = AstRead16(aw+1);
+    if (active_pc < 0x8030 || active_pc > 0xfa00) return false;
+    const uint8 *act = rom + AstRomOffset(0x9f0000 | active_pc);
+    if (memcmp(act, "\x8b\x4b\xab\x20", 4) || AstRead16(act+4) != active_pc+8 ||
+        act[8] != 0x20 || act[20] != 0x7c) return false;
+    unsigned draw_pc = AstRead16(act+9);
+    if (draw_pc < 0x8030 || draw_pc > 0xffae) return false;
+    const uint8 *draw_helper = rom + AstRomOffset(0x9f0000 | draw_pc);
+    if (memcmp(draw_helper, "\xa5\x1a\x29\x03\xd0\x0d\x22\x13\xdc\x86", 10) ||
+        draw_helper[35] != 0x69 || AstRead16(draw_helper+36) != draw_pc-48 ||
+        draw_helper[64] != 0xbd || AstRead16(draw_helper+65) != draw_pc-16 ||
+        draw_helper[76] != 0x1d || AstRead16(draw_helper+77) != draw_pc-8) return false;
+    memcpy(ast_sprites.helper_draw, draw_helper-48, 32);
+    memcpy(ast_sprites.helper_head_tile, draw_helper-16, 8);
+    memcpy(ast_sprites.helper_head_flip, draw_helper-8, 8);
+    unsigned table = AstRead16(act+21);
+    if (table < 0x8000 || table > 0xfff4) return false;
+    const uint8 *tab = rom + AstRomOffset(0x9f0000 | table);
+    unsigned idle_pc = AstRead16(tab);
+    if (idle_pc < 0x8004 || idle_pc > 0xff80) return false;
+    const uint8 *idle = rom + AstRomOffset(0x9f0000 | idle_pc);
+    if (idle[9] != 0xb9 || AstRead16(idle+10) != idle_pc-4 ||
+        idle[13] != 0xb9 || AstRead16(idle+14) != idle_pc-2) return false;
+    for (unsigned i=0;i<2;i++) ast_sprites.helper_active_message[i] = (idle-4)[i] | (idle-2)[i]<<8;
+    if (idle_pc < 0x8047 || idle[46] != 0xd9 || idle[63] != 0xb9 || idle[69] != 0xb9 ||
+        idle[75] != 0xb9 || idle[81] != 0xb9) return false;
+    unsigned limit_pc = AstRead16(idle+47);
+    if (limit_pc < 0x8000 || limit_pc > 0xffe0) return false;
+    const uint8 *limits = rom + AstRomOffset(0x9f0000 | limit_pc);
+    if (AstRead16(idle+64) != AstRead16(idle+47)+4 ||
+        AstRead16(idle+70) != AstRead16(idle+47)+11 || AstRead16(idle+76) != AstRead16(idle+47)+18 ||
+        AstRead16(idle+82) != AstRead16(idle+47)+25) return false;
+    memcpy(ast_sprites.helper_capacity_limit, limits, 4);
+    memcpy(ast_sprites.helper_capacity, limits+4, 7);
+    memcpy(ast_sprites.helper_offer_index, limits+11, 7);
+    memcpy(ast_sprites.helper_arrow_refill, limits+18, 7);
+    memcpy(ast_sprites.helper_bomb_refill, limits+25, 7);
+    unsigned offer_pc = AstRead16(tab+2), pay_pc = AstRead16(tab+4), max_pc = AstRead16(tab+6);
+    if (offer_pc < 0x8008 || offer_pc > 0xffe5 || pay_pc < 0x8008 || pay_pc > 0xffaf ||
+        max_pc < 0x8004 || max_pc > 0xffe0) return false;
+    const uint8 *offer = rom + AstRomOffset(0x9f0000 | offer_pc);
+    const uint8 *pay = rom + AstRomOffset(0x9f0000 | pay_pc);
+    const uint8 *max_msg = rom + AstRomOffset(0x9f0000 | max_pc);
+    if (offer[9]!=0xb9 || AstRead16(offer+10)!=offer_pc-8 || offer[13]!=0xb9 || AstRead16(offer+14)!=offer_pc-4 ||
+        pay[16]!=0xb9 || AstRead16(pay+17)!=pay_pc-8 || pay[20]!=0xb9 || AstRead16(pay+21)!=pay_pc-7 ||
+        max_msg[16]!=0xb9 || AstRead16(max_msg+17)!=max_pc-4 || max_msg[20]!=0xb9 || AstRead16(max_msg+21)!=max_pc-2)
+      return false;
+    for (unsigned i=0;i<4;i++) {
+      ast_sprites.helper_offer_message[i] = (offer-8)[i] | (offer-4)[i]<<8;
+      ast_sprites.helper_price[i] = AstRead16(pay-8+2*i);
+    }
+    for (unsigned i=0;i<2;i++) ast_sprites.helper_max_message[i] = (max_msg-4)[i] | (max_msg-2)[i]<<8;
+
+    }
     // Original $9E:DAA1/$DAD5 shared initializer and release operands.
     const uint8 *bee = rom + AstRomOffset(0x9edaa1);
     const uint8 *release = rom + AstRomOffset(0x9edb1b);

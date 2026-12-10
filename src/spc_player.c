@@ -239,6 +239,8 @@ static void WritePitch(SpcPlayer *p, Channel *c, uint16 pitch) {
     pitch += (uint8)(((pitch >> 8) - 0x13) * 2) - 256;
   }
 
+  // Original $0983 leaves the corrected pitch in direct-page $10/$11.
+  if (p->original_ast) p->temp_accum = pitch;
   uint8 pp = (pitch >> 8) & 0x7f;
   uint8 q = pp / 12, r = pp % 12;
   uint16 t = kBaseNoteFreqs[r] + ((uint8)(kBaseNoteFreqs[r + 1] - kBaseNoteFreqs[r]) * (uint8)pitch >> 8);
@@ -246,7 +248,11 @@ static void WritePitch(SpcPlayer *p, Channel *c, uint16 pitch) {
   while (q != 6)
     t >>= 1, q++;
 
+  // $09bc/$09e2 preserve the intermediate and final pitch words even
+  // when the voice is masked and no DSP write follows.
+  if (p->original_ast) p->addr0 = t;
   t = c->instrument_pitch_base * t >> 8;
+  if (p->original_ast) p->addr1 = t;
   if (!(p->cur_chan_bit & p->is_chan_on)) {
     uint8 reg = c->index * 16;
     Dsp_Write(p, reg + V0PITCHL, t & 0xff);
@@ -827,6 +833,37 @@ static void Sfx_MaybeDisableEcho(SpcPlayer *p) {
   }
 }
 
+// Original sound commands can indirectly read live driver variables rather
+// than the uploaded sound bank. Resolve those mapped bytes from the native
+// sequencer, not a stale RAM serialization snapshot.
+static uint8 AstSfxReadByte(const SpcPlayer *p, uint16 addr) {
+  // SPC hardware registers are not ordinary backing RAM; this native
+  // reader does not model register read side effects (e.g. timer clear).
+  if (addr >= 0xf0 && addr <= 0xff) abort();
+  if (addr < 0x400) {
+    for (const MemMapSized *m = kSpcPlayer_Maps; m != kSpcPlayer_Maps + countof(kSpcPlayer_Maps); ++m)
+      if (addr >= m->org_off && addr - m->org_off < m->size)
+        return ((const uint8 *)p)[m->off + addr - m->org_off];
+    for (const MemMap *m = kChannel_Maps; m != kChannel_Maps + countof(kChannel_Maps); ++m) {
+      unsigned base = m->org_off & 0x7fff;
+      unsigned delta = addr - base;
+      if (delta < 16 && ((delta & 1) == 0 || (m->org_off & 0x8000)))
+        return ((const uint8 *)&p->channel[delta >> 1])[m->off + (delta & 1)];
+    }
+  }
+  return p->ram[addr];
+}
+
+static uint8 SfxReadByte(const SpcPlayer *p, uint16 addr) {
+  return p->original_ast ? AstSfxReadByte(p, addr) : p->ram[addr];
+}
+
+static uint8 AstSfxReadIndexed(const SpcPlayer *p, uint8 index) {
+  uint8 dp = 0x2c + index;
+  uint16 addr = AstSfxReadByte(p, dp) | AstSfxReadByte(p, (uint8)(dp + 1)) << 8;
+  return AstSfxReadByte(p, addr);
+}
+
 static void Sfx_ChannelTick(SpcPlayer *p, Channel *c, bool is_continue) {
   uint8 cmd;
 
@@ -842,7 +879,7 @@ static void Sfx_ChannelTick(SpcPlayer *p, Channel *c, bool is_continue) {
   for (;;) {
     p->dsp_register_index = p->sfx_channel_index * 8;
 
-    cmd = p->ram[p->sfx_sound_ptr_cur];
+    cmd = SfxReadByte(p, p->sfx_sound_ptr_cur);
     if (cmd == 0) {
       Sfx_TurnOffChannel(p, c);
       return;
@@ -850,34 +887,37 @@ static void Sfx_ChannelTick(SpcPlayer *p, Channel *c, bool is_continue) {
 
     if (!(cmd & 0x80)) {
       c->sfx_note_length = cmd;
-      cmd = p->ram[++p->sfx_sound_ptr_cur];
+      cmd = SfxReadByte(p, ++p->sfx_sound_ptr_cur);
       if (!(cmd & 0x80)) {
         if (p->port1_active & p->current_bit) {
           if (cmd == 0 || !p->channel_67_volume) {
             uint8 volume = cmd;
             Dsp_Write(p, p->dsp_register_index + V0VOLL, cmd);
-            cmd = p->ram[++p->sfx_sound_ptr_cur];
+            cmd = SfxReadByte(p, ++p->sfx_sound_ptr_cur);
             if (cmd & 0x80) {
               Dsp_Write(p, p->dsp_register_index + V0VOLR, volume);
             } else {
               Dsp_Write(p, p->dsp_register_index + V0VOLR, cmd);
-              cmd = p->ram[++p->sfx_sound_ptr_cur];
+              cmd = SfxReadByte(p, ++p->sfx_sound_ptr_cur);
             }
           } else {
-            cmd = p->ram[++p->sfx_sound_ptr_cur];
+            ++p->sfx_sound_ptr_cur;
+            // $164A-$164D loads X from $03E5; $169D increments the
+            // normal pointer, but $169F reads through ($2C+X), not ($2C).
+            cmd = p->original_ast ? AstSfxReadIndexed(p, p->channel_67_volume) : p->ram[p->sfx_sound_ptr_cur];
           }
         } else {
           c->final_volume = cmd * 2;
           c->pan_flag_with_phase_invert = 10;
           WriteVolumeToDsp(p, c, (p->sfx_start_arg_pan & 0x80 ? (p->original_ast ? 12 : 16) :
                                  p->sfx_start_arg_pan & 0x40 ? (p->original_ast ? 8 : 4) : 10) << 8);
-          cmd = p->ram[++p->sfx_sound_ptr_cur];
+          cmd = SfxReadByte(p, ++p->sfx_sound_ptr_cur);
         }
       }
     }
     // cmd_parsed
     if (cmd == 0xe0) {
-      const uint8 *ip = p->ram + 0x3E00 + (p->ram[++p->sfx_sound_ptr_cur] * 9);
+      const uint8 *ip = p->ram + 0x3E00 + (SfxReadByte(p, ++p->sfx_sound_ptr_cur) * 9);
       uint8 reg = c->index * 16;
       Dsp_Write(p, reg + V0VOLL, ip[0]);
       Dsp_Write(p, reg + V0VOLR, ip[1]);
@@ -891,12 +931,12 @@ static void Sfx_ChannelTick(SpcPlayer *p, Channel *c, bool is_continue) {
       p->sfx_sound_ptr_cur++;
     } else if (cmd == 0xf9 || cmd == 0xf1) {
       if (cmd == 0xf9) {
-        PlayNote(p, c, p->ram[++p->sfx_sound_ptr_cur]);
+        PlayNote(p, c, SfxReadByte(p, ++p->sfx_sound_ptr_cur));
         Write_KeyOn(p, p->current_bit);
       }
-      c->pitch_slide_delay_left = p->ram[++p->sfx_sound_ptr_cur];
-      c->pitch_slide_length = p->ram[++p->sfx_sound_ptr_cur];
-      ComputePitchAdd(c, p->ram[++p->sfx_sound_ptr_cur]);
+      c->pitch_slide_delay_left = SfxReadByte(p, ++p->sfx_sound_ptr_cur);
+      c->pitch_slide_length = SfxReadByte(p, ++p->sfx_sound_ptr_cur);
+      ComputePitchAdd(c, SfxReadByte(p, ++p->sfx_sound_ptr_cur));
       c->sfx_note_length_left = c->sfx_note_length;
       goto note_continue;
     } else if (cmd == 0xff) {
@@ -1192,6 +1232,13 @@ static void Spc_Loop_Part1(SpcPlayer *p) {
     }
   }
   p->key_OFF = p->key_ON = 0;
+  if (p->original_ast) {
+    // $0868-$0872: inverted XOR bit 1 feeds ROR $18 then ROR $19.
+    // These are byte-ordered rotates, once per completed driver loop.
+    uint8 lo = p->lfsr_value, hi = p->lfsr_value >> 8;
+    uint8 feedback = ((lo ^ hi) & 2) ? 0 : 0x80;
+    p->lfsr_value = (lo >> 1 | feedback) | ((hi >> 1 | ((lo & 1) << 7)) << 8);
+  }
 }
 
 // Advance the SFX and music accumulators. Keep the music command boundary

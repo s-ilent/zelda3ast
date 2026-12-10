@@ -109,6 +109,8 @@ bool Sprite_AstHasCounterSource(void);
 void Sprite_AstPrepareShopkeeper(int k);
 void Sprite_AstPrepareRentalOffer(int k);
 void Sprite_AstPrepareAttendant(int k);
+void Sprite_AstPrepareDungeonHelper(int k);
+void Sprite_AstDungeonHelper(int k);
 void Sprite_AstAttendant(int k);
 void Sprite_AstRentalOffer(int k);
 void Sprite_AstPreparePotionShop(int k);

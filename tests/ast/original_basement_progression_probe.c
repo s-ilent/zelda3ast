@@ -126,6 +126,38 @@ static const struct { uint16 count, input; } kReplay[] = {
   {720,0x0010}, {101,0x0000}, {1,0x0100}, {238,0x0000}, {1,0x0100}, {160,0x0000},
   {63,0x0020}, {34,0x0040}, {61,0x0020}, {56,0x0000}, {18,0x0020}, {124,0x0040},
   {24,0x0010}, {16,0x0040}, {16,0x0000}, {25,0x0040}, {83,0x0000},
+#ifdef AST_EYEGORE_PROGRESSION
+  {45,0x0040}, {22,0x0020}, {55,0x0040}, {22,0x0080}, {110,0x0040}, {40,0x0000},
+  {18,0x0010}, {150,0x0040}, {50,0x0000}, {10,0x0010}, {10,0x0040}, {1,0x0001},
+  {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001},
+  {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001},
+  {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001},
+  {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001},
+  {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {22,0x0040},
+  {22,0x0010}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001},
+  {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001},
+  {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001},
+  {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001},
+  {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001},
+  {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001},
+  {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {16,0x0040},
+  {23,0x0010}, {20,0x0000}, {22,0x0080}, {130,0x0010}, {60,0x0000}, {30,0x0040},
+  {65,0x0010}, {1,0x0080}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000},
+  {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000},
+  {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000},
+  {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000},
+  {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000},
+  {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000},
+  {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000},
+  {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000},
+  {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000},
+  {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000}, {1,0x0001}, {23,0x0000},
+  {1,0x0001}, {23,0x0000}, {31,0x0010}, {29,0x0080}, {30,0x0010}, {40,0x0080},
+  {63,0x0010},
+#ifdef AST_HELPER_PROGRESSION
+  {850,0x0010},
+#endif
+#endif
 };
 int main(int argc, char **argv) {
   assert(argc == 5);
@@ -247,6 +279,12 @@ int main(int argc, char **argv) {
     unsigned frame=0, key_frame=0, big_frame=0, chest_frame=0, lock_frame=0;
     unsigned spiral_frame=0, layer_changes=0, prior_keys=g_ram[0xf371];
     unsigned prior_big=WORD(g_ram[0xf368]), prior_layer=link_is_on_lower_level;
+#ifdef AST_EYEGORE_PROGRESSION
+    unsigned enemy_key=0, enemy_lock=0, big_door=0, north=0;
+#ifdef AST_HELPER_PROGRESSION
+    unsigned helper_room=0, helper_active=0, bombos_start=0, bombos_end=0;
+#endif
+#endif
     unsigned long long total_steps=0;
     for (unsigned r=0; r<sizeof(kReplay)/sizeof(kReplay[0]); r++) {
       for (unsigned j=0; j<kReplay[r].count; j++) {
@@ -285,6 +323,23 @@ int main(int argc, char **argv) {
           assert(link_receiveitem_index==0x0b); chest_frame=frame;
         }
         if (!lock_frame && dungeon_room_index==0x52 && chest_frame && prior_keys==1 && g_ram[0xf371]==0) lock_frame=frame;
+#ifdef AST_EYEGORE_PROGRESSION
+        if (frame>22420 && dungeon_room_index==0x51) {
+          if (!enemy_key && prior_keys==0 && g_ram[0xf371]==1) enemy_key=frame;
+          if (enemy_key && !enemy_lock && prior_keys==1 && g_ram[0xf371]==0) enemy_lock=frame;
+          if (!big_door && (dung_door_opened&0x8000)) big_door=frame;
+        }
+        if (!north && frame>22420 && submodule_index==2 && (dung_door_opened&0x8000)) north=frame;
+#ifdef AST_HELPER_PROGRESSION
+        if (frame>25116 && dungeon_room_index==0x41 && !submodule_index) {
+          if (!helper_room) helper_room=frame;
+          if (!helper_active) for (int k=0;k<16;k++)
+            if (sprite_type[k]==0xd3 && sprite_state[k]==9) helper_active=frame;
+          if (!bombos_start && link_player_handler_state==kPlayerState_Bombos) bombos_start=frame;
+          if (bombos_start && !bombos_end && link_player_handler_state==kPlayerState_Ground) bombos_end=frame;
+        }
+#endif
+#endif
         prior_keys=g_ram[0xf371]; prior_big=WORD(g_ram[0xf368]); prior_layer=link_is_on_lower_level;
     unsigned raw=0,out=0,extra=0,sram=0;
     for(unsigned i=0;i<0x20000;i++) if(g_ram[i]!=ref_ram[i]){raw++; if(i>=16 && !(i>=0xbd && i<=0xcd) && !(route!=kAstWorldLoad_Overworld && ((i>=0x7c && i<=0x7f)||(i>=0xb7 && i<=0xb9))) && !(i>minsp && i<=0x1ff)){if(i==0x74 || i==0x75) extra++; else {out++;fprintf(stderr,"WRAM %05x %02x %02x\n",i,g_ram[i],ref_ram[i]);}}}
@@ -296,12 +351,31 @@ int main(int argc, char **argv) {
     printf("%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%02x%04x,%u,%u,%u,%04x,%04x,%04x,%04x,%04x,%04x,%04x,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u\n",week,id,f,frame,steps,raw,out,extra,sram,vram,cgram,oam,c->k,c->pc,g_ram[0x10],g_ram[0x11],route,input,prev_x,prev_y,link_x_coord,link_y_coord,WORD(ref_ram[0x22]),WORD(ref_ram[0x20]),link_player_handler_state,player_sleep_in_bed_state,link_countdown_for_dash,link_pose_during_opening,text_render_state,messaging_module,dialogue_message_index,flag_is_link_immobilized,link_pose_for_item,0);fflush(stdout);if(out || sram || vram || cgram || oam || extra) return 1;
       }
     }
+#ifdef AST_EYEGORE_PROGRESSION
+#ifdef AST_HELPER_PROGRESSION
+    assert(frame==25966 && helper_room>north && helper_active>=helper_room && bombos_start>=helper_active && bombos_end>bombos_start);
+    assert(dungeon_room_index==0x41 && !submodule_index && link_player_handler_state==kPlayerState_Ground);
+    fprintf(stderr,"HELPER_FINAL,%u,%u,%u,%u,%u,%llu\n",frame,helper_room,helper_active,bombos_start,bombos_end,total_steps);
+#else
+    assert(frame==25116);
+#endif
+    assert(spiral_frame && key_frame>spiral_frame && big_frame>key_frame);
+    assert(layer_changes>=2 && chest_frame>big_frame && lock_frame>chest_frame);
+    assert(enemy_key>lock_frame && enemy_lock>enemy_key && big_door>enemy_lock && north>big_door);
+#ifndef AST_HELPER_PROGRESSION
+    assert(submodule_index==2);
+#endif
+    assert(main_module_index==3 && !item_receipt_method);
+    assert(g_ram[0xf371]==0 && (WORD(g_ram[0xf368])&0x2000));
+    fprintf(stderr,"EYEGORE_FINAL,%u,%u,%u,%u,%u,%llu\n",frame,enemy_key,enemy_lock,big_door,north,total_steps);
+#else
     assert(frame==22420 && spiral_frame && key_frame>spiral_frame && big_frame>key_frame);
     assert(layer_changes>=2 && chest_frame>big_frame && lock_frame>chest_frame);
     assert(dungeon_room_index==0x51 && main_module_index==3 && !submodule_index);
     assert(link_x_coord==0x03d8 && link_y_coord==0x0b78 && !item_receipt_method);
     assert(g_ram[0xf371]==0 && (WORD(g_ram[0xf368])&0x2000));
     fprintf(stderr,"BASEMENT_FINAL,%u,%u,%u,%u,%u,%u,%u,%llu\n",frame,spiral_frame,key_frame,big_frame,chest_frame,lock_frame,layer_changes,total_steps);
+#endif
     Sprite_SetAstCounterSource(NULL,NULL);
   }
   snes_free(sn);
