@@ -96,10 +96,12 @@ int main(int argc, char **argv) {
     assert(compares == 4096);
   } else {
     IndexedRead();
-    // Bounded overlap/fade regression. The unrestricted stress mode still
-    // exposes other live scratch dependencies and reference nonreturns.
-    for (unsigned seed = 1; seed <= 6; ++seed) FadeSequence(seed);
-    assert(compares == 24576);
+    // Keep the original six sequences and the two independently
+    // reproduced failures caused by live $12. Unrestricted stress
+    // mode also includes original-reference instruction-limit failures.
+    static const unsigned seeds[] = {1, 2, 3, 4, 5, 6, 44, 46};
+    for (unsigned i = 0; i < countof(seeds); ++i) FadeSequence(seeds[i]);
+    assert(compares == 32768);
   }
   printf("fade iterations=%u instructions=%u dsp_writes=%u\n", compares, instructions, dsp_writes);
   apu_free(apu);

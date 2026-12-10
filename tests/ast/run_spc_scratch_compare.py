@@ -26,5 +26,5 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus / 'AST-PC-Corp
         p = t / 'original.bs'
         p.write_bytes(rom)
         r = subprocess.run([str(exe), str(p)], check=True, capture_output=True, text=True, timeout=120)
-        assert 'total comparisons=139264' in r.stdout.splitlines()
+        assert 'total comparisons=312577' in r.stdout.splitlines()
         print('week', w, r.stdout, end='', flush=True)
