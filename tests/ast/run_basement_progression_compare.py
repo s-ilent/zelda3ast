@@ -22,6 +22,7 @@ def main():
     parser.add_argument('results', type=Path)
     parser.add_argument('--manifest', type=Path, help='authenticated export manifest rather than Git checkout')
     parser.add_argument('--jobs', type=int, default=4)
+    parser.add_argument('--first-tablet', action='store_true', help='continue through first boss, tablet and return preparation')
     args = parser.parse_args()
     assert __debug__ and args.jobs > 0
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
@@ -76,14 +77,25 @@ def main():
         with ThreadPoolExecutor(max_workers=args.jobs) as pool:
             objs = list(pool.map(compile_unit, enumerate(units)))
         route = t / 'basement-route'
-        subprocess.run(common + ['-I' + str(here), str(here / 'original_basement_progression_probe.c')] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(route)], cwd=src, check=True)
+        flags = ['-DAST_EYEGORE_PROGRESSION', '-DAST_HELPER_PROGRESSION', '-DAST_BOW_APPROACH_PROGRESSION', '-DAST_FIRST_TABLET_PROGRESSION'] if args.first_tablet else []
+        subprocess.run(common + flags + ['-I' + str(here), str(here / 'original_basement_progression_probe.c')] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(route)], cwd=src, check=True)
         r = subprocess.run([str(route), str(t / 'original1.bs'), str(src / 'zelda3_assets.dat'), '1', str(t / 'supplement1.sfc')], capture_output=True, text=True, timeout=480)
         (out / 'basement-route.stdout').write_text(r.stdout)
         (out / 'basement-route.stderr').write_text(r.stderr)
         r.check_returncode()
         rows = list(csv.DictReader(r.stdout.splitlines()))
-        assert len(rows) == 22420
+        assert len(rows) == (31462 if args.first_tablet else 22420)
         assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
+        if args.first_tablet:
+            assert rows[-1]['module'] == '4' and rows[-1]['submodule'] == '0'
+            assert r.stderr.splitlines() == [
+                'FIRST_TABLET_FINAL,31462,26978,28061,28095,28475,28581,29387,29538,29559,29835,28907,28682,29870,30144,30145,30978,31266,31266,203208525',
+                'BOW_APPROACH_FINAL,31462,25622,25765,26035,26178,22,203208525',
+                'HELPER_FINAL,31462,25193,25193,25201,25560,203208525',
+                'EYEGORE_FINAL,31462,23872,23919,24997,25115,203208525']
+            assert sum(int(row['steps']) for row in rows) == 203208525
+            print('first-tablet: PASS, 31462 logical frames', flush=True)
+            return
         # Exact milestone order and frame numbers are asserted by the C probe.
         summary = r.stderr.strip().split(',')
         assert len(summary) == 9 and summary[0] == 'BASEMENT_FINAL'
