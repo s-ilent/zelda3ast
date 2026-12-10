@@ -58,6 +58,9 @@ struct AstBroadcastReplay;
 // Non-owning session attachment, only after original campaign configuration.
 // NULL detaches; reset and campaign reconfiguration also detach.
 bool ZeldaAstAttachBroadcastReplay(struct AstBroadcastReplay *replay);
+// Original $2197 bit 7; read on the game thread or under the host audio lock.
+// Only programme audio is affected, never the native SPC or clock.
+bool ZeldaAstProgrammeMuted(void);
 void ZeldaAstClockTick(void);
 // Boot-only entry to the shared main loop, before production dispatch is enabled.
 void ZeldaAstBootRunFirstMain(void);

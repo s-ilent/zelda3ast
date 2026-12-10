@@ -47,7 +47,7 @@ def pack(manifest):
         packet = bytes.fromhex(row['packet'])
         if len(packet) != 18:
             raise ValueError('packet must contain exactly 18 bytes')
-        if not status & 12 and packet[5:7] == b'\x01\x01' and not any(packet[7:10]):
+        if transmission == channel and not status & 12 and packet[5:7] == b'\x01\x01' and not any(packet[7:10]):
             if packet[11] >= 60 or packet[12] >= 24:
                 raise ValueError('accepted clock packet has invalid minute/hour for native replay')
         result.extend(struct.pack('<IHB', poll, transmission, status) + packet)

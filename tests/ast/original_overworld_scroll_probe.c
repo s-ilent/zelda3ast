@@ -43,7 +43,8 @@ static bool Compare(Snes *sn, const uint8 *ref_ram, unsigned minsp,
 }
 
 int main(int argc, char **argv) {
-  assert(argc == 4);
+  assert(argc == 4 || (argc == 5 && !strcmp(argv[4], "--high-bit-stripes")));
+  bool high_bits = argc == 5;
   unsigned week = atoi(argv[3]); assert(week >= 1 && week <= 4);
   size_t os, as;
   uint8 *rom = ReadWholeFile(argv[1], &os), *assets = ReadWholeFile(argv[2], &as);
@@ -63,7 +64,14 @@ int main(int argc, char **argv) {
         memset(g_ram,0,0x20000);
         // Fill every possible original long-indirect stripe source, including
         // adjacent WRAM; nonzero legal Map16 words expose zero substitution.
-        for(unsigned i=0x2000;i<0x12000;i+=2) WORD(g_ram[i])=(i*13u/2+sc*29+f*7)&0xfff;
+        for(unsigned i=0x2000;i<0x12000;i+=2) {
+          unsigned word = (i*13u/2+sc*29+f*7)&0xfff;
+          // Three high bits are discarded by the original 16-bit tile*8.
+          // Keep bit 12 clear: the second half of the address window is
+          // not an established Map16 ROM lookup.
+          if (high_bits) word |= ((i/2+sc+f)&7)<<13;
+          WORD(g_ram[i])=word;
+        }
         memset(g_zenv.sram,0,0x4000); memset(sn->cart->ram,0,0x4000);
         overworld_screen_index=sc; overworld_screen_trans_dir_bits2=dir;
         map16_load_src_off=offsets[f]; map16_load_dst_off=(f*7)&31; map16_load_var2=(f*11)&31;
