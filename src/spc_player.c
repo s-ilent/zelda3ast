@@ -239,6 +239,8 @@ static void WritePitch(SpcPlayer *p, Channel *c, uint16 pitch) {
     pitch += (uint8)(((pitch >> 8) - 0x13) * 2) - 256;
   }
 
+  // Original $0983 leaves the corrected pitch in direct-page $10/$11.
+  if (p->original_ast) p->temp_accum = pitch;
   uint8 pp = (pitch >> 8) & 0x7f;
   uint8 q = pp / 12, r = pp % 12;
   uint16 t = kBaseNoteFreqs[r] + ((uint8)(kBaseNoteFreqs[r + 1] - kBaseNoteFreqs[r]) * (uint8)pitch >> 8);
@@ -246,7 +248,11 @@ static void WritePitch(SpcPlayer *p, Channel *c, uint16 pitch) {
   while (q != 6)
     t >>= 1, q++;
 
+  // $09bc/$09e2 preserve the intermediate and final pitch words even
+  // when the voice is masked and no DSP write follows.
+  if (p->original_ast) p->addr0 = t;
   t = c->instrument_pitch_base * t >> 8;
+  if (p->original_ast) p->addr1 = t;
   if (!(p->cur_chan_bit & p->is_chan_on)) {
     uint8 reg = c->index * 16;
     Dsp_Write(p, reg + V0PITCHL, t & 0xff);
@@ -1147,6 +1153,13 @@ static void Spc_Loop_Part1(SpcPlayer *p) {
     }
   }
   p->key_OFF = p->key_ON = 0;
+  if (p->original_ast) {
+    // $0868-$0872: inverted XOR bit 1 feeds ROR $18 then ROR $19.
+    // These are byte-ordered rotates, once per completed driver loop.
+    uint8 lo = p->lfsr_value, hi = p->lfsr_value >> 8;
+    uint8 feedback = ((lo ^ hi) & 2) ? 0 : 0x80;
+    p->lfsr_value = (lo >> 1 | feedback) | ((hi >> 1 | ((lo & 1) << 7)) << 8);
+  }
 }
 
 // Advance the SFX and music accumulators. Keep the music command boundary
