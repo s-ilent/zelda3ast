@@ -6384,8 +6384,11 @@ int AncillaAdd_FallingPrize(uint8 a, uint8 item_idx, uint8 yv) {  // 898bc1
     return k;
   uint8 item_type = kFallingItem_Type[item_idx];
   ancilla_item_to_link[k] = item_type;
-  if (item_type == 0x10 || item_type == 0xf)
+  if (item_type == 0x10 || item_type == 0xf) {
+    // Original $89:8D02 publishes the graphics selector before decoding.
+    if (ZeldaAstOriginalCampaign()) g_ram[0x72] = kReceiveItemGfx[item_type];
     DecodeAnimatedSpriteTile_variable(kReceiveItemGfx[item_type]);
+  }
 
   ancilla_z_vel[k] = -48;
   ancilla_y_vel[k] = 0;

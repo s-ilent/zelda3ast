@@ -3466,6 +3466,38 @@ static void AstRentalMessage(uint16 msg) {
 
 // Original attendant prep and ordinary idle/hidden states. Shared weather
 // event movement remains separate; never dispatch the ALTTP Freezor here.
+// Original D3 initializer ($86:9125 -> relocated $9F routine).
+// The two indoor rooms per episode and six outdoor screens are ROM data.
+void Sprite_AstPrepareDungeonHelper(int k) {
+  assert(ZeldaAstOriginalCampaign() && ast_sprites.enabled);
+  sprite_ignore_projectile[k]++;
+  sprite_graphics[k] = 0;
+  if (player_is_indoors) {
+    unsigned ep = g_ram[0x2b2];
+    if (ep > 6 || (ep & 1)) Die("Invalid original AST helper episode");
+    sprite_oam_flags[k] = 7;
+    for (int side = 1; side >= 0; side--) {
+      unsigned i = ep + side;
+      if (BYTE(dungeon_room_index) != ast_sprites.helper_rooms[i]) continue;
+      sprite_subtype2[k] = side;
+      Sprite_SetX(k, Sprite_GetX(k) + ast_sprites.helper_dx[i]);
+      Sprite_SetY(k, Sprite_GetY(k) + ast_sprites.helper_dy[i]);
+      return;
+    }
+  } else {
+    for (int i = 5; i >= 0; i--) {
+      if (BYTE(overworld_screen_index) != ast_sprites.helper_screens[i]) continue;
+      sprite_subtype2[k] = i;
+      sprite_graphics[k]++;
+      sprite_ai_state[k] = 4;
+      sprite_oam_flags[k] = 7;
+      if (i == 2 || i == 4 || i == 5) Sprite_SetX(k, Sprite_GetX(k) + 8);
+      return;
+    }
+  }
+  sprite_state[k] = 0;
+}
+
 void Sprite_AstPrepareAttendant(int k) {
   sprite_ignore_projectile[k]++;
   sprite_graphics[k]=8;
