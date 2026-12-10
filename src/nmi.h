@@ -8,6 +8,7 @@ void Interrupt_NMI(uint16 joypad_input);
 void Interrupt_NMI_OriginalCold(uint16 joypad_input);
 void NMI_ReadJoypads(uint16 joypad_input);
 bool ZeldaConfigureAstAvatarGraphics(const uint8 *rom, size_t size);
+uint16 ZeldaAstAvatarDmaSource(unsigned table, uint16 byte_index);
 void NMI_DoUpdates();
 void NMI_UploadHud();
 void NMI_UploadTilemap();

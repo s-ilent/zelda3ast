@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Original AST D3 active indoor helper and connected Week 1 approach."""
+"""Original AST D3 active indoor helper and connected Week 1 approach and avatar DMA."""
 import argparse
 import csv
 from concurrent.futures import ThreadPoolExecutor
@@ -38,7 +38,7 @@ def main():
         if args.manifest:
             manifest = json.loads(args.manifest.read_text())
             copy_verified(source, src, t / 'gate-tests', manifest, {})
-            for name in ('original_dungeon_helper_active_probe.c', 'run_dungeon_helper_active_compare.py', 'compare_probe.c', 'original_basement_progression_probe.c', 'input-hashes.json'):
+            for name in ('original_dungeon_helper_active_probe.c', 'run_dungeon_helper_active_compare.py', 'compare_probe.c', 'original_basement_progression_probe.c', 'original_avatar_dma_probe.c', 'input-hashes.json'):
                 assert git_hash('blob', (here / name).read_bytes()) == manifest['files']['tests/ast/' + name]
         else:
             for name in subprocess.check_output(['git', 'ls-files', '-z'], cwd=source).decode().split('\0'):
@@ -64,7 +64,7 @@ def main():
                     assert hashlib.sha256(data).hexdigest() == hashes[f'supplement_w{week}']
                     (t / f'supplement{week}.sfc').write_bytes(data)
         subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, check=True, stdout=subprocess.DEVNULL)
-        common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT']
+        common = ['cc', '-O1', '-ffunction-sections', '-fdata-sections', '-I.', '-iquote', 'src', '-I' + str(inc), '-DAST57_SCRATCH_AUDIT', '-UNDEBUG']
         units = [str(p.relative_to(src)) for p in sorted((src / 'src').glob('*.c')) if p.name not in ('main.c', 'config.c', 'glsl_shader.c', 'opengl.c')]
         units += [str(p.relative_to(src)) for p in sorted((src / 'snes').glob('*.c'))]
         units += ['third_party/opus-1.3.1-stripped/opus_decoder_amalgam.c']
@@ -105,6 +105,26 @@ def main():
         assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
         assert r.stderr.splitlines() == ['HELPER_FINAL,25966,25193,25193,25201,25560,168091713', 'EYEGORE_FINAL,25966,23872,23919,24997,25115,168091713']
         print('helper-route: PASS, 25966 logical frames', flush=True)
+        avatar = t / 'avatar-dma'
+        subprocess.run(common + ['-I' + str(here), str(here / 'original_avatar_dma_probe.c')] + objs + ['-Wl,--gc-sections', '-lm', '-o', str(avatar)], cwd=src, check=True)
+        for week in range(1, 5):
+            r = subprocess.run([str(avatar), str(t / f'original{week}.bs'), str(src / 'zelda3_assets.dat'), str(week)], capture_output=True, text=True, timeout=120)
+            (out / f'week{week}-avatar.stdout').write_text(r.stdout)
+            (out / f'week{week}-avatar.stderr').write_text(r.stderr)
+            r.check_returncode()
+            assert r.stdout.strip() == f'week={week} pointer cases=606 odd=303 low_mirror=163' and not r.stderr
+            print(r.stdout.strip(), flush=True)
+        bow = t / 'bow-route'
+        subprocess.run(common + ['-DAST_EYEGORE_PROGRESSION', '-DAST_HELPER_PROGRESSION', '-DAST_BOW_APPROACH_PROGRESSION', '-I' + str(here), str(here / 'original_basement_progression_probe.c')] + objs + ['-Wl,--gc-sections,--wrap=ppu_read,--wrap=cart_read,--wrap=cart_write', '-lm', '-o', str(bow)], cwd=src, check=True)
+        r = subprocess.run([str(bow), str(t / 'original1.bs'), str(src / 'zelda3_assets.dat'), '1', str(t / 'supplement1.sfc')], capture_output=True, text=True, timeout=480)
+        (out / 'bow-route.stdout').write_text(r.stdout)
+        (out / 'bow-route.stderr').write_text(r.stderr)
+        r.check_returncode()
+        rows = list(csv.DictReader(r.stdout.splitlines()))
+        assert len(rows) == 26424
+        assert all(int(row['frame']) == i and row['ref_pc'] == '808088' and row['native_x'] == row['reference_x'] and row['native_y'] == row['reference_y'] and all(row[k] == '0' for k in ('wram_outside_scratch', 'player_oam_scratch', 'sram', 'vram', 'cgram', 'oam')) for i, row in enumerate(rows, 1))
+        assert r.stderr.splitlines() == ['BOW_APPROACH_FINAL,26424,25622,25765,26035,26178,22,170816093', 'HELPER_FINAL,26424,25193,25193,25201,25560,170816093', 'EYEGORE_FINAL,26424,23872,23919,24997,25115,170816093']
+        print('bow-route: PASS, 26424 logical frames', flush=True)
 
 
 if __name__ == '__main__':

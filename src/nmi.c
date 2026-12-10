@@ -218,12 +218,41 @@ void NMI_UploadHud() {
 // Original broadcast avatar graphics occupy distinct cartridge banks.
 // Keep these separate from the ALTTP asset pack and restored profile.
 static uint8 ast_avatar_graphics[2][0x8000];
+// Original $80:86E1/$86ED use an unscaled 16-bit byte index. The
+// inventory renderer increments $0100 by one, so odd indices are live.
+static uint8 ast_avatar_dma_sources[2][303 * 2 + 1];
 bool ZeldaConfigureAstAvatarGraphics(const uint8 *rom, size_t size) {
   if (!rom || size != 0x100000) return false;
+  const uint8 *p = rom + 0x6de;
+  if (memcmp(p, "\xae\x00\x01\xbd", 4) ||
+      memcmp(p+6, "\x8d\xcc\x0a\x69\x00\x02\x8d\xce\x0a\xbd", 10) ||
+      memcmp(p+18, "\x8d\xd0\x0a\x18\x69\x00\x02\x8d\xd2\x0a\xae\x02\x01\xbd", 14)) return false;
+  unsigned a = p[4] | p[5]<<8, b = p[16] | p[17]<<8, c = p[32] | p[33]<<8;
+  if (a < 0x8000 || b != a+303*2 || c != b+303*2 || c > 0xffff) return false;
+  memcpy(ast_avatar_dma_sources[0], rom + a - 0x8000, sizeof ast_avatar_dma_sources[0]);
+  memcpy(ast_avatar_dma_sources[1], rom + b - 0x8000, sizeof ast_avatar_dma_sources[1]);
   // $90:8000 and $98:8000, selected by the original $1E7E field.
   memcpy(ast_avatar_graphics[0], rom + 0x80000, 0x8000);
   memcpy(ast_avatar_graphics[1], rom + 0xc0000, 0x8000);
   return true;
+}
+
+uint16 ZeldaAstAvatarDmaSource(unsigned table, uint16 byte_index) {
+  if (table >= 2 || byte_index >= 303*2) Die("Invalid original AST avatar DMA table index");
+  const uint8 *p = ast_avatar_dma_sources[table] + byte_index;
+  return p[0] | p[1]<<8;
+}
+
+static void AstUploadAvatar(uint16 dst, uint16 addr, unsigned len, bool cold) {
+  // $90/$98:0000-$1FFF mirrors low WRAM; $8000-$FFFF maps ROM.
+  // Odd source-table indices in the inventory can select the low mirror.
+  if (cold || (addr < 0x2000 && len <= 0x2000u - addr)) {
+    memcpy(&g_zenv.vram[dst], g_ram + addr, len);
+  } else if (addr >= 0x8000 && len <= 0x10000u - addr) {
+    memcpy(&g_zenv.vram[dst], ast_avatar_graphics[g_ram[0x1e7e] == 0x98] + addr - 0x8000, len);
+  } else {
+    Die("Unsupported original AST avatar DMA address");
+  }
 }
 
 void NMI_DoUpdates() {
@@ -239,17 +268,26 @@ static void NMI_DoUpdatesInternal(bool cold) {  // 8089e0
       player_base = 0;
     } else if (ZeldaAstOriginalCampaign()) {
       if (g_ram[0x1e7e] != 0x90 && g_ram[0x1e7e] != 0x98) Die("Invalid AST avatar graphics bank");
-      player_graphics = ast_avatar_graphics[g_ram[0x1e7e] == 0x98];
+      player_graphics = NULL; // Original uploads resolve each bus address below.
     } else {
       player_graphics = kLinkGraphics;
     }
-    memcpy(&g_zenv.vram[0x4100], &player_graphics[dma_source_addr_0 - player_base], 0x40);
-    memcpy(&g_zenv.vram[0x4120], &player_graphics[dma_source_addr_1 - player_base], 0x40);
-    memcpy(&g_zenv.vram[0x4140], &player_graphics[dma_source_addr_2 - player_base], 0x20);
+    if (ZeldaAstOriginalCampaign()) {
+      AstUploadAvatar(0x4100, dma_source_addr_0, 0x40, cold);
+      AstUploadAvatar(0x4120, dma_source_addr_1, 0x40, cold);
+      AstUploadAvatar(0x4140, dma_source_addr_2, 0x20, cold);
+      AstUploadAvatar(0x4000, dma_source_addr_3, 0x40, cold);
+      AstUploadAvatar(0x4020, dma_source_addr_4, 0x40, cold);
+      AstUploadAvatar(0x4040, dma_source_addr_5, 0x20, cold);
+    } else {
+      memcpy(&g_zenv.vram[0x4100], &player_graphics[dma_source_addr_0 - player_base], 0x40);
+      memcpy(&g_zenv.vram[0x4120], &player_graphics[dma_source_addr_1 - player_base], 0x40);
+      memcpy(&g_zenv.vram[0x4140], &player_graphics[dma_source_addr_2 - player_base], 0x20);
 
-    memcpy(&g_zenv.vram[0x4000], &player_graphics[dma_source_addr_3 - player_base], 0x40);
-    memcpy(&g_zenv.vram[0x4020], &player_graphics[dma_source_addr_4 - player_base], 0x40);
-    memcpy(&g_zenv.vram[0x4040], &player_graphics[dma_source_addr_5 - player_base], 0x20);
+      memcpy(&g_zenv.vram[0x4000], &player_graphics[dma_source_addr_3 - player_base], 0x40);
+      memcpy(&g_zenv.vram[0x4020], &player_graphics[dma_source_addr_4 - player_base], 0x40);
+      memcpy(&g_zenv.vram[0x4040], &player_graphics[dma_source_addr_5 - player_base], 0x20);
+    }
 
     memcpy(&g_zenv.vram[0x4050], &g_ram[dma_source_addr_6], 0x40);
     memcpy(&g_zenv.vram[0x4070], &g_ram[dma_source_addr_7], 0x40);
