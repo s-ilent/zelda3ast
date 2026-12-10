@@ -29,7 +29,7 @@ def main():
     parser.add_argument('desktop', type=Path)
     parser.add_argument('observer', type=Path)
     parser.add_argument('corpus', type=Path)
-    parser.add_argument('assets', type=Path)
+    parser.add_argument('assets', type=Path, help='authenticated ALTTP asset pack, or - for no pack')
     parser.add_argument('--jobs', type=int, default=4)
     parser.add_argument('--routes', action='store_true', help='drive normal room exit, outdoor movement and re-entry before clean exit')
     parser.add_argument('--audio-samples', type=int, choices=(512, 2048), help='paced startup audio and reload subset')
@@ -38,6 +38,7 @@ def main():
                         help='mix synthetic WAV or MSU1 through the actual SDL callback')
     parser.add_argument('--programme-map', action='store_true', help='use a measured-style map with a deliberate gap and cut')
     parser.add_argument('--pause-route', action='store_true', help='pause outside and verify paced resumption')
+    parser.add_argument('--resume-stall', action='store_true', help='delay audio-device resume by 180 ms; requires --pause-route')
     parser.add_argument('--input-route', action='store_true', help='test modifier release, overlapping digital inputs, analog restoration and focus loss after natural room exit')
     parser.add_argument('--explicit-config', action='store_true', help='exercise the shared leading --config option with a conflicting default')
     parser.add_argument('--packet-replay', choices=('synthetic', 'reconstruction'), help='exercise explicit native SRAM output with a test-only clock correction')
@@ -45,6 +46,8 @@ def main():
     args = parser.parse_args()
     if args.completion and (args.routes or args.audio_samples or args.packet_replay or args.explicit_config or args.input_route or args.pause_route or args.late_audio or args.programme_kind or args.programme_map):
         parser.error('--completion is a separate accelerated, muted route')
+    if args.resume_stall and not args.pause_route:
+        parser.error('--resume-stall requires --pause-route')
     if args.input_route and (not args.routes or args.pause_route):
         parser.error('--input-route requires --routes and is separate from --pause-route')
     if args.pause_route and (not args.routes or not args.audio_samples):
@@ -59,7 +62,10 @@ def main():
         parser.error('--audio-samples requires --routes')
     if args.jobs < 1:
         parser.error('--jobs must be positive')
-    exe, observer, assets = (p.resolve(strict=True) for p in (args.desktop, args.observer, args.assets))
+    exe, observer = (p.resolve(strict=True) for p in (args.desktop, args.observer))
+    asset_args = [] if args.assets == Path('-') else ['--assets', str(args.assets.resolve(strict=True))]
+    if not asset_args:
+        print('Testing without the ALTTP asset pack', flush=True)
     hashes = json.loads(Path(__file__).with_name('input-hashes.json').read_text())
     with tempfile.TemporaryDirectory(prefix='ast-desktop-save-') as directory:
         root = Path(directory)
@@ -83,7 +89,7 @@ def main():
                            AST_TEST_EPISODE='1', AST_TEST_SRAM=str(snapshot))
                 command = [str(exe), '--config', str(root / 'completion.ini'), '--campaign', 'ast', '--opening-preview',
                            '--episode', str(w), '--rom', str(root / f'original{w}.rom'), '--supplement', str(root / f'supplement{w}.rom'),
-                           '--assets', str(assets), '--identity', '1', '--avatar', str(a), '--modem', 'offline']
+                           *asset_args, '--identity', '1', '--avatar', str(a), '--modem', 'offline']
                 command += ['--sram', str(source)] if source else ['--fresh']
                 if not readonly:
                     command += ['--save-out', str(output)]
@@ -185,12 +191,14 @@ def main():
                     env['AST_TEST_INPUT'] = '1'
                 if args.pause_route:
                     env['AST_TEST_PAUSE'] = '1'
+                    if args.resume_stall:
+                        env['AST_TEST_RESUME_STALL'] = '1'
                 if (i + a) % 2:
                     env['CONTROLLER'] = '1'
             if conflict:
                 assert output
                 env['AST_TEST_' + conflict.upper() + '_OUTPUT'] = str(output)
-            command = [str(exe), '--campaign', 'ast', mode, '--episode', str(w), '--rom', str(root / f'original{w}.rom'), '--supplement', str(root / f'supplement{w}.rom'), '--assets', str(assets), '--identity', str(i), '--avatar', str(a), '--modem', 'offline']
+            command = [str(exe), '--campaign', 'ast', mode, '--episode', str(w), '--rom', str(root / f'original{w}.rom'), '--supplement', str(root / f'supplement{w}.rom'), *asset_args, '--identity', str(i), '--avatar', str(a), '--modem', 'offline']
             if args.explicit_config:
                 command[1:1] = ['--config', config_name]
             command += ['--sram', str(source)] if source else ['--fresh']
@@ -210,6 +218,8 @@ def main():
                     marker = 'INPUT_ROUTE checks=26 errors=0 detached=3' if args.input_route else 'SAVE_ROUTE '
                     assert marker in result.stdout, result.stdout
                 if args.pause_route:
+                    if args.resume_stall:
+                        assert result.stdout.count('RESUME_STALL injected_ms=180') == 1, result.stdout
                     print(next(l for l in result.stdout.splitlines() if l.startswith('PAUSE_ROUTE ')), flush=True)
                 if args.audio_samples:
                     line = next(line for line in result.stdout.splitlines() if line.startswith('STARTUP_AUDIO '))
