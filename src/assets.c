@@ -1,6 +1,7 @@
 #include "assets.h"
 #include "util.h"
 #include <string.h>
+#include <stdio.h>
 
 const uint8 *g_asset_ptrs[kNumberOfAssets];
 uint32 g_asset_sizes[kNumberOfAssets];
@@ -27,6 +28,13 @@ bool ZeldaInstallAssetPack(uint8 *data, size_t length) {
   return true;
 }
 
+void NORETURN ZeldaMissingAsset(unsigned asset) {
+  fprintf(stderr, "Unsupported base asset access: entry %u (no installed asset pack or invalid index).\n", asset);
+  Die("Required base asset unavailable");
+  abort();
+}
+
 MemBlk FindInAssetArray(int asset, int idx) {
-  return FindIndexInMemblk((MemBlk) { g_asset_ptrs[asset], g_asset_sizes[asset] }, idx);
+  const uint8 *p = ZeldaAssetPtr((unsigned)asset);
+  return FindIndexInMemblk((MemBlk) { p, g_asset_sizes[asset] }, idx);
 }

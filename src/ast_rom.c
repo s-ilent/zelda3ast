@@ -79,13 +79,58 @@ static const char *const kSupplementHashes[4] = {
   "d704d9f9634048a22598f093a8845f28804ec735ff2268fc16461949047c41aa",
   "987a0f4416914808da09d2b0c13d8b1e8369a5264777abd4994d71d1edaf04b6",
 };
-static bool MatchHash(const uint8 *data, size_t size, const char *expected) {
+// Known restoration payloads are recognized for diagnostics, not accepted by
+// the original boot path. Both supplied revision families have copier headers
+// in the archives; identify the payload rather than the archival wrapper.
+static const char *const kRestorationHashes[2][4] = {
+  {
+    "3b22f0f40794beb41d12290bde6c89f918db1f7fc8fc5ad6241865020571084a",
+    "23e3a32da0c9df370fa849f6a5fbc6745540c3114e6d64498dc6c75c709c0d51",
+    "9de0556f00e7cd1b833753ea8047cdf50e359c8ef3659d059a34c2662f3bd446",
+    "1a5134dd7b5446c556d33962cbb2d81bcbb449e2a4bfdde8efa5aad65a7e6ce5",
+  }, {
+    "c5fc8024efb74d43666cd49088f656806f4c1f3b835ab8b9671113382b393ed0",
+    "80e9cd4049d4d67314f27bce11f3ff87cd93f2beb576f1e92248c8ec062f8e72",
+    "f2b8e8bbd2edcea35f6c24c182e41fe0409d25572f575f1df721ff3dbcd650b7",
+    "37dab49359cc1cc12e663d6577cefde2edcb458c8b709cfc847195528b300a69",
+  },
+};
+static bool MatchDigest(const uint8 digest[32], const char *expected) {
   static const char hex[] = "0123456789abcdef";
-  uint8 digest[32];
-  AstSha256(data, size, digest);
   for (unsigned i = 0; i < 32; i++)
     if (hex[digest[i] >> 4] != expected[2*i] || hex[digest[i] & 15] != expected[2*i+1]) return false;
   return true;
+}
+static bool MatchHash(const uint8 *data, size_t size, const char *expected) {
+  uint8 digest[32];
+  AstSha256(data, size, digest);
+  return MatchDigest(digest, expected);
+}
+AstRomKind AstIdentifyRom(const uint8 *data, size_t size, unsigned *week) {
+  if (week) *week = 0;
+  if (!data || !week) return kAstRomUnknown;
+  if (size == 0x100200 || size == 0x200200 || size == 0x400200) {
+    data += 512;
+    size -= 512;
+  }
+  const char *const *hashes;
+  AstRomKind kind;
+  switch (size) {
+    case 0x100000: hashes = kOriginalHashes; kind = kAstRomOriginal; break;
+    case 0x200000: hashes = kSupplementHashes; kind = kAstRomReconstruction; break;
+    case 0x400000: hashes = kRestorationHashes[0]; kind = kAstRomRestoration; break;
+    default: return kAstRomUnknown;
+  }
+  uint8 digest[32];
+  AstSha256(data, size, digest);
+  for (unsigned i = 0; i < 4; i++) {
+    if (MatchDigest(digest, hashes[i]) ||
+        (kind == kAstRomRestoration && MatchDigest(digest, kRestorationHashes[1][i]))) {
+      *week = i + 1;
+      return kind;
+    }
+  }
+  return kAstRomUnknown;
 }
 AstRomResult AstAuthenticateRoms(const uint8 *original, size_t original_size,
                                  const uint8 *supplement, size_t supplement_size,

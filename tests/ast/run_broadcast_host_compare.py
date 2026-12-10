@@ -20,7 +20,11 @@ parser.add_argument("corpus", type=Path)
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--progression", choices=("idle", "eastern", "dungeon", "sword", "carry"), help="native boot-to-terminal, natural first-dungeon entry or four-week SRAM carry; not dungeon-clear or differential acceptance")
 mode.add_argument("--companion-bee", action="store_true", help="independent original companion-bee spawn, active and bottle receipt comparisons")
+mode.add_argument("--outdoor-sprite-palette", action="store_true", help="independent original outdoor sprite palette routine without an ALTTP pack")
+parser.add_argument("--without-base-assets", action="store_true", help="run original native host/progression without installing or extracting the ALTTP pack")
 args = parser.parse_args()
+if args.without_base_assets and args.companion_bee:
+    parser.error("direct companion-bee probe requires its existing fixture assets")
 corpus = args.corpus.resolve()
 hashes = json.loads((here / 'input-hashes.json').read_text())
 if not __debug__:
@@ -46,10 +50,14 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus/'AST-PC-Corpus
     src.mkdir()
     for directory in ('src', 'snes', 'third_party', 'assets', 'other'):
         shutil.copytree(root/directory, src/directory)
-    us = z.read(next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc')))
-    assert hashlib.sha256(us).hexdigest() == hashes['us']
-    (src/'zelda3.sfc').write_bytes(us)
-    subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, check=True, stdout=subprocess.DEVNULL)
+    if not args.without_base_assets and not args.outdoor_sprite_palette:
+        us = z.read(next(n for n in z.namelist() if '(U)' in n and n.endswith('.smc')))
+        assert hashlib.sha256(us).hexdigest() == hashes['us']
+        (src/'zelda3.sfc').write_bytes(us)
+        subprocess.run([sys.executable, 'assets/restool.py', '--extract-from-rom'], cwd=src, check=True, stdout=subprocess.DEVNULL)
+    asset_args = [] if args.without_base_assets else ['--assets', str(src/'zelda3_assets.dat')]
+    if args.without_base_assets or args.outdoor_sprite_palette:
+        assert not (src/'zelda3_assets.dat').exists()
     inc = t/'include'
     inc.mkdir()
     (inc/'SDL_keycode.h').write_text('typedef int SDL_Keycode;\ntypedef int SDL_Keymod;\n')
@@ -64,6 +72,20 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus/'AST-PC-Corpus
         return str(obj)
     with ThreadPoolExecutor(max_workers=4) as pool:
         objects = list(pool.map(compile_unit, enumerate(units)))
+    if args.outdoor_sprite_palette:
+        exe = t/'outdoor_sprite_palette_probe'
+        subprocess.run(flags+[str(here/'original_outdoor_sprite_palette_probe.c'), *objects, '-Wl,--gc-sections', '-lm', '-o', str(exe)], cwd=src, check=True)
+        for week in range(1, 5):
+            original = z.read(next(n for n in z.namelist() if f'Dai-{week}-wa' in n and n.endswith('.bs')))
+            supplement = z.read(next(n for n in z.namelist() if f'(Week {week})' in n and n.endswith('.sfc')))
+            assert hashlib.sha256(original).hexdigest() == hashes[f'original_w{week}']
+            assert hashlib.sha256(supplement).hexdigest() == hashes[f'supplement_w{week}']
+            orig, supp = t/'original.bs', t/'supplement.sfc'
+            orig.write_bytes(original); supp.write_bytes(supplement)
+            result = subprocess.run([str(exe), str(orig), str(supp), str(week)], check=True, capture_output=True, text=True, timeout=120)
+            assert result.stdout.strip() == f'week={week} cases=512 steps=80640'
+            print(result.stdout, end='', flush=True)
+        sys.exit(0)
     if args.companion_bee:
         exe = t/'bee_probe'
         subprocess.run(flags+[str(here/'original_companion_bee_probe.c'), *objects, '-Wl,--gc-sections,--wrap=ppu_read', '-lm', '-o', str(exe)], cwd=src, check=True)
@@ -96,7 +118,7 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus/'AST-PC-Corpus
                 route = args.progression if args.progression != 'carry' else 'eastern' if week == 1 else 'idle'
                 print(f'Native progression: week {week}, route {route}', flush=True)
                 subprocess.run([str(exe), '--campaign', 'ast', '--opening-preview', '--episode', str(week),
-                                '--rom', str(orig), '--supplement', str(supp), '--assets', str(src/'zelda3_assets.dat'),
+                                '--rom', str(orig), '--supplement', str(supp), *asset_args,
                                 '--identity', str(identity), '--avatar', str(avatar), '--modem', 'offline', *start,
                                 '--save-out', str(output)], env=dict(os.environ, AST_PROGRESSION_ROUTE=route),
                                check=True, timeout=600)
@@ -135,8 +157,15 @@ with tempfile.TemporaryDirectory() as tmp, zipfile.ZipFile(corpus/'AST-PC-Corpus
         replay.write_bytes(packer.pack(manifest))
         for avatar in range(2):
             common = [str(exe), '--campaign','ast','--opening-preview','--episode',str(week), '--rom',str(orig),
-                      '--supplement',str(supp), '--assets',str(src/'zelda3_assets.dat'), '--identity','1',
+                      '--supplement',str(supp), *asset_args, '--identity','1',
                       '--avatar',str(avatar), '--modem','offline','--fresh']
+            if not asset_args:
+                # Omitting an asset pack is legal; explicitly supplying a bad one is not.
+                bad_assets = t/'bad-assets.dat'
+                bad_assets.write_bytes(b'invalid')
+                for path in (t/'absent-assets.dat', bad_assets):
+                    result = subprocess.run(common+['--assets', str(path)], capture_output=True, text=True, timeout=30)
+                    assert result.returncode == 1 and 'base asset pack unreadable or wrong size' in result.stderr
             for extra in ([], ['--broadcast-packets',str(replay)]):
                 subprocess.run(common+extra, check=True, timeout=30)
             bad = t/'bad.pkt'; bad.write_bytes(replay.read_bytes()[:-1])
