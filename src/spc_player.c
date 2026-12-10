@@ -753,10 +753,18 @@ static inline uint8 Asl(uint8 *p) {
 
 static void Sfx_TurnOffChannel(SpcPlayer *p, Channel *c) {
   c->sfx_which_sound = 0;
-  p->is_chan_on &= ~p->current_bit;
-  p->port1_active &= ~p->current_bit;
-  p->port2_active &= ~p->current_bit;
-  p->port3_active &= ~p->current_bit;
+  if (p->original_ast) p->is_chan_on -= p->current_bit;
+  else p->is_chan_on &= ~p->current_bit;
+  if (p->original_ast) {
+    // $1580-$15af removes just one owner, in port 2/3/1 order.
+    if (p->port2_active & p->current_bit) p->port2_active &= ~p->current_bit;
+    else if (p->port3_active & p->current_bit) p->port3_active &= ~p->current_bit;
+    else p->port1_active -= p->current_bit;
+  } else {
+    p->port1_active &= ~p->current_bit;
+    p->port2_active &= ~p->current_bit;
+    p->port3_active &= ~p->current_bit;
+  }
   Channel_SetInstrument(p, c, c->instrument_id);
   if (p->echo_channels & p->current_bit && !(p->reg_EON & p->current_bit)) {
     p->reg_EON |= p->current_bit;
@@ -938,6 +946,40 @@ static void Port1_Play_Inner(SpcPlayer *p) {
   p->port3_active &= 0x3f;
 }
 
+// Original $16fa-$1710/$15e1-$1602 tail-dispatches from the shared
+// SFX tick to the current voice's port scan (priority 1, 2, 3), which
+// can differ from the entering scan if port-1 reuses an occupied voice.
+static void AstSfxScan(SpcPlayer *p, unsigned port) {
+  uint8 *active[3] = {&p->port1_active, &p->port2_active, &p->port3_active};
+  uint8 *scan[3] = {&p->port1_current_bit, &p->port2_current_bit, &p->port3_current_bit};
+  static const uint16 table[3] = {0x17c0, 0x1820, 0x191c};
+  *scan[port] = *active[port];
+  if (!*scan[port]) return;
+  p->current_bit = 0x80;
+  for (int i = 7; i >= (port == 0 ? 5 : 0); --i) {
+    Channel *c = &p->channel[i];
+    if (Asl(scan[port])) {
+      p->sfx_channel_index = i * 2;
+      p->dsp_register_index = i * 16;
+      p->sfx_start_arg_pan = c->sfx_pan;
+      bool tick = false, cont = false;
+      if (!c->sfx_arr_countdown) {
+        tick = c->sfx_which_sound != 0;
+        cont = true;
+      } else if (!--c->sfx_arr_countdown) {
+        c->sfx_sound_ptr = p->sfx_sound_ptr_cur = WORD(p->ram[table[port] + (c->sfx_which_sound - 1) * 2]);
+        tick = true;
+      }
+      if (tick) {
+        unsigned owner = (*active[0] & p->current_bit) ? 0 : (*active[1] & p->current_bit) ? 1 : 2;
+        Sfx_ChannelTick(p, c, cont);
+        port = owner;
+      }
+    }
+    p->current_bit >>= 1;
+  }
+}
+
 static void Port1_StartNewSound(SpcPlayer *p) {
   if (p->port1_counter != 0) {
     if (--p->port1_counter == 0) {
@@ -952,6 +994,7 @@ static void Port1_StartNewSound(SpcPlayer *p) {
     Dsp_Write(p, V6VOLL, p->channel_67_volume);
     Dsp_Write(p, V6VOLR, p->channel_67_volume);
   }
+  if (p->original_ast) { AstSfxScan(p, 0); return; }
   p->port1_current_bit = p->port1_active;
   if (!p->port1_current_bit)
     return;
@@ -992,6 +1035,7 @@ static void Port1_HandleCmd(SpcPlayer *p) {
 }
 
 static void Port2_StartNewSound(SpcPlayer *p) {
+  if (p->original_ast) { AstSfxScan(p, 1); return; }
   p->port2_current_bit = p->port2_active;
   if (!p->port2_current_bit)
     return;
@@ -1058,6 +1102,7 @@ static void Port2_HandleCmd(SpcPlayer *p) {
 
 
 static void Port3_StartNewSound(SpcPlayer *p) {
+  if (p->original_ast) { AstSfxScan(p, 2); return; }
   p->port3_current_bit = p->port3_active;
   if (!p->port3_current_bit)
     return;

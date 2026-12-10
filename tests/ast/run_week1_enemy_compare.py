@@ -80,7 +80,7 @@ def main():
             return exe
         executables = {mode: link(mode) for mode in ('enemy', 'reward')}
         expected = {
-            'enemy': 'prep=2048 active=16384 armos=12288 aggro=256 opened=256 contact=64 steps=14403776',
+            'enemy': 'prep=2048 active=16384 armos=12288 c5=8192 aggro=256 opened=256 contact=64 steps=15213136',
             'reward': 'drops=2048 pickups=2048 prizes=7168 supplies=11264 deaths=6144 steps=9793120',
         }
         def run_case(case):
