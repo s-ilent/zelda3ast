@@ -27,6 +27,12 @@ explicit SDL SDK rather than restoring the old SDL 2.0.5 NuGet packages. It
 keeps assertions enabled for development diagnostics. Output is
 `bin\x64-Debug\zelda3.exe`, with the matching SDL2.dll next to it. If the SDK
 is elsewhere, pass its directory: `build_windows.cmd "D:\SDKs\SDL2-2.28.2"`.
+The build also checks that the MSVC project lists every shared `src/*.c` and
+`snes/*.c` source exactly once, verifies the x64 executable and DLL headers,
+and prints SHA-256 hashes of both outputs. The output SDL2.dll must exactly
+match the selected SDK DLL. Run `python tools/ast/check_windows_build.py` for
+the source-list check alone (no Windows toolchain or private inputs needed).
+These checks do not establish that the executable runs or that gameplay passes.
 No asset extraction, ROM download, or launch is hidden in the build command.
 The Debug CRT is provided by Visual Studio; this is not a redistributable
 public installer. The existing TCC/legacy MSVC and ALTTP paths are not removed.
@@ -137,8 +143,10 @@ python tools\ast\play.py 2 --carry
 
 The selected destination must not exist, and the prior episode save must
 exist. The source remains untouched. This is explicit cartridge carry, not a
-claim that the previous episode completed; terminal episode handling depends
-on the native completion interface. On a development build, do not treat an
+claim that the previous episode completed; native episode completion now
+terminates the desktop session and flushes committed SRAM before printing
+`AST episode completed.`. A successful ordinary quit is not that completion
+signal. On a development build, do not treat an
 opening-only save as a completed episode. Re-running `play.py 2` loads its own
 existing save. Never delete an existing save to silence an error; use a
 separate private corpus directory for a new session.
@@ -158,8 +166,9 @@ continuous file, replace `--broadcast-map FILE` with `--broadcast-offset-ms N`,
 where N is the media position at broadcast minute six, measured from that
 recording. See [SoundLink playback](SOUNDLINK-PLAYBACK.md) for the alignment
 contract. Neither audio nor a packet schedule is inferred from the filename.
-Native SPC and gameplay input still run; missing programme audio is not
-filled with invented audio. Real recording alignment remains private work.
+Native SPC and gameplay input still run. The original radio mute latch
+suppresses only the external programme, without pausing its timeline. Missing
+programme audio is not filled with invented audio. Real recording alignment remains private work.
 For `--broadcast-packets FILE`, see [packet replay](BROADCAST-REPLAY.md).
 Packet replay supports explicit native SRAM output; use `--read-only` if you
 do not want to update the selected save. Do not label synthetic packets as
@@ -184,3 +193,50 @@ or recreated programme audio only with measured timing. Record actual compiler,
 SDK, SDL version, source commit, output hash and any failures. All private-ROM
 full regression gates still run in the agent environment, not on the maintainer's
 PC. Windows execution is not established merely by generating this procedure.
+
+For private automated Linux SDL acceptance, pass `-` instead of the asset-pack
+path to `tests/ast/run_desktop_save.py` and `tests/ast/run_desktop_routes.py`.
+This omits `--assets` from every native invocation, including terminal carry.
+The existing explicit pack-backed test commands are unchanged. With `--routes
+--audio-samples 512 --pause-route`, add `--resume-stall` to delay the actual
+SDL audio-device resume by 180 ms. The existing real-time pacing assertion
+must still pass; the native AST host discards missed frame deadlines rather
+than advancing the broadcast clock in a catch-up burst. The optional
+warm-entrance differential dungeon replay also supports:
+
+```sh
+python3 tests/ast/run_basement_progression_compare.py PRIVATE_CORPUS PRIVATE_RESULTS --without-base-assets
+```
+
+It extracts only the original and supplemental Week 1 ROMs; its default
+22,420 logical frames exercise earned keys, the large chest and basement lock
+with no asset pack installed. Add `--progression helper` (25,966 frames) or
+`--progression bow` (26,424 frames) for the existing extended controller
+routes, with their unchanged milestone assertions. These are warm-entrance
+differential routes, not full cold-start or desktop acceptance tests.
+
+### Cold-start sword route (private Linux SDL test)
+
+The existing native `original_episode_progression_probe` supports opt-in
+`AST_SWORD_TRACE=1` together with `AST_PROGRESSION_ROUTE=sword`. The test
+records input and selected gameplay state before each logical frame and
+flushes valid cartridge SRAM at the final checkpoint. Its default test
+behavior is unchanged. Compile it with the shared native probe objects as in
+`run_broadcast_host_compare.py`. Compile `desktop_cold_replay_probe.c` as an
+SDL2 preload observer (same compiler/include options as the route observer).
+Then run:
+
+```sh
+python3 tests/ast/run_desktop_sword_replay.py BUILD HEADLESS_PROBE OBSERVER_SO PRIVATE_RESULTS
+```
+
+The actual SDL desktop runs all 14 identities/avatar profiles with keyboard
+and a virtual SDL controller, without an ALTTP pack. It checks each recorded
+state, samples actual rendered pixels, and compares native cartridge saves.
+The external H-counter input is explicitly fixed to match the headless trace;
+no gameplay or save state is seeded. Add `--audio` for paced identity-1 runs
+with both avatars and real SDL callback observation. The dummy backend is
+not physical hardware, and these are native-host/desktop comparisons, not
+independent original-CPU differential comparisons. See
+[Week 1 acceptance](WEEK1-ACCEPTANCE.md) for the distinct warm-entrance
+Armos clear regression.

@@ -28,6 +28,7 @@
 #include "audio.h"
 #include "ast_soundlink.h"
 #include "ast_host.h"
+#include "ast_boot.h"
 #include "sprite.h"
 
 static bool g_run_without_emu = 0;
@@ -202,6 +203,9 @@ static void DrawPpuFrameWithPerf() {
 
 static SDL_mutex *g_audio_mutex;
 static uint8 *g_audiobuffer, *g_audiobuffer_cur, *g_audiobuffer_end;
+// Keep native SPC intact until samples are submitted to SDL. The radio
+// latch can change between callbacks that consume portions of one block.
+static uint8 *g_programmebuffer;
 static int g_frames_per_block;
 static uint8 g_audio_channels;
 static AstSoundLink g_ast_programme;
@@ -211,17 +215,23 @@ static void SDLCALL AudioCallback(void *userdata, Uint8 *stream, int len) {
   while (len != 0) {
     if (g_audiobuffer_end - g_audiobuffer_cur == 0) {
       ZeldaRenderAudio((int16*)g_audiobuffer, g_frames_per_block, g_audio_channels);
-      if (g_ast_programme.file)
-        AstSoundLinkMix(&g_ast_programme, (int16*)g_audiobuffer, g_frames_per_block, g_audio_channels);
+      if (g_ast_programme.file) {
+        memcpy(g_programmebuffer, g_audiobuffer, g_frames_per_block * g_audio_channels * sizeof(int16));
+        // Advance the programme timeline even when the radio output is muted.
+        AstSoundLinkMix(&g_ast_programme, (int16*)g_programmebuffer, g_frames_per_block, g_audio_channels);
+      }
       g_audiobuffer_cur = g_audiobuffer;
       g_audiobuffer_end = g_audiobuffer + g_frames_per_block * g_audio_channels * sizeof(int16);
     }
     int n = IntMin(len, g_audiobuffer_end - g_audiobuffer_cur);
+    const uint8 *source = g_audiobuffer_cur;
+    if (g_ast_programme.file && !ZeldaAstProgrammeMuted())
+      source = g_programmebuffer + (g_audiobuffer_cur - g_audiobuffer);
     if (g_sdl_audio_mixer_volume == SDL_MIX_MAXVOLUME) {
-      memcpy(stream, g_audiobuffer_cur, n);
+      memcpy(stream, source, n);
     } else {
       SDL_memset(stream, 0, n);
-      SDL_MixAudioFormat(stream, g_audiobuffer_cur, AUDIO_S16, n, g_sdl_audio_mixer_volume);
+      SDL_MixAudioFormat(stream, source, AUDIO_S16, n, g_sdl_audio_mixer_volume);
     }
     g_audiobuffer_cur += n;
     stream += n;
@@ -410,7 +420,7 @@ int main(int argc, char** argv) {
     g_renderer_funcs = kSdlRendererFuncs;
   }
 
-  const char *window_title = g_ast_preview ? "Ancient Stone Tablets (opening preview)" : kWindowTitle;
+  const char *window_title = g_ast_preview ? "Ancient Stone Tablets (development build)" : kWindowTitle;
   SDL_Window* window = SDL_CreateWindow(window_title, SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, window_width, window_height, g_win_flags);
   if(window == NULL) {
     printf("Failed to create window: %s\n", SDL_GetError());
@@ -442,11 +452,24 @@ int main(int argc, char** argv) {
     }
     g_audio_channels = have.channels;
     g_frames_per_block = (534 * have.freq) / 32000;
-    g_audiobuffer = malloc(g_frames_per_block * have.channels * sizeof(int16));
+    size_t block_bytes = g_frames_per_block * have.channels * sizeof(int16);
+    g_audiobuffer = malloc(block_bytes);
+    g_programmebuffer = programme ? malloc(block_bytes) : NULL;
+    if (!g_audiobuffer || (programme && !g_programmebuffer)) {
+      fprintf(stderr, "Could not allocate audio block buffers.\n");
+      SDL_CloseAudioDevice(device);
+      free(g_audiobuffer);
+      free(g_programmebuffer);
+      return 1;
+    }
+    // Start with an empty block without subtracting null pointers.
+    g_audiobuffer_cur = g_audiobuffer_end = g_audiobuffer;
     if (programme) {
       if (!AstSoundLinkOpen(&g_ast_programme, programme->path, programme->offset_ms, have.freq)) {
         fprintf(stderr, "AST broadcast audio: invalid or unreadable PCM/WAV programme.\n");
         SDL_CloseAudioDevice(device);
+        free(g_audiobuffer);
+        free(g_programmebuffer);
         return 1;
       }
       if (programme->map && !AstSoundLinkLoadMap(&g_ast_programme, programme->map, programme->episode,
@@ -454,6 +477,8 @@ int main(int argc, char** argv) {
         fprintf(stderr, "AST broadcast audio: invalid alignment map or media identity mismatch.\n");
         AstSoundLinkClose(&g_ast_programme);
         SDL_CloseAudioDevice(device);
+        free(g_audiobuffer);
+        free(g_programmebuffer);
         return 1;
       }
       AstSoundLinkSync(&g_ast_programme, g_ram[0x1ffff], WORD(g_ram[0x1fffa]));
@@ -559,6 +584,9 @@ int main(int argc, char** argv) {
       lastTick = SDL_GetTicks();
       if (device)
         SDL_PauseAudioDevice(device, audiopaused);
+      // SDL device transitions may block. Re-anchor AST after the device
+      // transition, not before it, so that delay is not paid back as game time.
+      if (g_ast_preview) lastTick = SDL_GetTicks();
     }
 
     if (g_paused) {
@@ -601,7 +629,9 @@ int main(int argc, char** argv) {
     ast_audio_waiting = false;
     bool is_replay = false;
     bool frame_ok = true;
+    AstBootResult ast_phase_before = kAstBootInvalidPhase;
     if (g_ast_preview) {
+      ast_phase_before = ZeldaAstBootGetPhase();
       frame_ok = AstHostAdvanceDesktopFrame(inputs);
       if (frame_ok && device && !ZeldaAstEpisodeCompleted()) {
         ZeldaPushApuState();
@@ -612,7 +642,12 @@ int main(int argc, char** argv) {
     }
     SDL_UnlockMutex(g_audio_mutex);
     if (!frame_ok) {
-      fprintf(stderr, "AST opening preview: unsupported frame boundary.\n");
+      fprintf(stderr, "AST: unsupported frame boundary: frame=%u boot_phase=%u->%u "
+                      "module=$%02X/%02X/%02X screen=$%04X room=$%04X input=$%04X nmi=%u\n",
+              (unsigned)frameCtr, (unsigned)ast_phase_before, (unsigned)ZeldaAstBootGetPhase(),
+              (unsigned)main_module_index, (unsigned)submodule_index, (unsigned)subsubmodule_index,
+              (unsigned)overworld_screen_index, (unsigned)dungeon_room_index, (unsigned)inputs,
+              (unsigned)nmi_boolean);
       exit_status = 1;
       break;
     }
@@ -655,7 +690,9 @@ int main(int argc, char** argv) {
         }
 //        printf("Sleeping %d\n", delta);
         SDL_Delay(delta);
-      } else if (curTick - lastTick > 500) {
+      } else if (g_ast_preview || curTick - lastTick > 500) {
+        // AST broadcast time follows logical frames, not a backlog of host
+        // deadlines. Discard missed deadlines after a slow present or save.
         lastTick = curTick;
       }
     }
@@ -676,6 +713,7 @@ int main(int argc, char** argv) {
   AstSoundLinkClose(&g_ast_programme);
   SDL_DestroyMutex(g_audio_mutex);
   free(g_audiobuffer);
+  free(g_programmebuffer);
 
   g_renderer_funcs.Destroy();
 

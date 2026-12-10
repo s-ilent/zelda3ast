@@ -347,6 +347,20 @@ SDL_AudioDeviceID SDL_OpenAudioDevice(const char *device, int capture,
   return real(device, capture, &spec, obtained, changes);
 }
 
+// Exercise the real host's frame deadline reset when an audio device
+// transition takes longer than the remaining frame budget. The SDL event
+// queue, game state, callback and wall-clock remain real.
+void SDL_PauseAudioDevice(SDL_AudioDeviceID id, int pause_on) {
+  void (*real)(SDL_AudioDeviceID, int) = dlsym(RTLD_NEXT, "SDL_PauseAudioDevice");
+  assert(real);
+  if (!pause_on && pause_state == 2 && getenv("AST_TEST_RESUME_STALL")) {
+    SDL_Delay(180);
+    printf("RESUME_STALL injected_ms=180\n");
+    fflush(stdout);
+  }
+  real(id, pause_on);
+}
+
 void SDL_CloseAudioDevice(SDL_AudioDeviceID id) {
   void (*real)(SDL_AudioDeviceID) = dlsym(RTLD_NEXT, "SDL_CloseAudioDevice");
   assert(real); real(id);

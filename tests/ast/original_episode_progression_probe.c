@@ -14,6 +14,15 @@ void ZeldaApuLock(void) {}
 void ZeldaApuUnlock(void) {}
 static unsigned frame;
 static unsigned input;
+// Optional recording of the native cold sword route for actual SDL replay.
+// The default headless test and its terminal output remain unchanged.
+static bool trace_sword;
+static void TraceSword(void) {
+  if (trace_sword)
+    printf("T %u %04x %02x %02x %04x %04x %04x %04x %02x %02x %02x %02x %04x\n",
+           frame,input,ZeldaGetMainModule(),submodule_index,dungeon_room_index,overworld_screen_index,
+           link_x_coord,link_y_coord,link_sword_type,g_ram[0xf371],g_ram[0xf36f],g_ram[0x1ffff],WORD(g_ram[0x1fffa]));
+}
 static void State(const char *label) {
   fprintf(stderr, "%s frame=%u minute=%u ticks=%u module=%02x/%02x/%02x room=%04x screen=%04x xy=%04x,%04x input=%04x handler=%02x completed=%u\n",label,frame,g_ram[0x1ffff],WORD(g_ram[0x1fffa]),main_module_index,submodule_index,subsubmodule_index,dungeon_room_index,overworld_screen_index,link_x_coord,link_y_coord,input,link_player_handler_state,ZeldaAstEpisodeCompleted());
 }
@@ -32,6 +41,8 @@ int main(int argc, char **argv) {
   bool dungeon=sword || (route && !strcmp(route,"dungeon"));
   bool eastern=dungeon || (route && !strcmp(route,"eastern"));
   if(!route || (!eastern && strcmp(route,"idle")) || (week!=1 && eastern)) return 2;
+  trace_sword=getenv("AST_SWORD_TRACE")!=NULL;
+  if(trace_sword && !sword) return 2;
   const char *save_out=NULL;
   for(int i=1;i+1<argc;i++) if(!strcmp(argv[i],"--save-out")) save_out=argv[i+1];
   if(!save_out) return 2;
@@ -127,6 +138,8 @@ int main(int argc, char **argv) {
       if(f>=2802) {
         State("SWORD_ROUTE_END");
         if(!(entry_frame<key_frame && key_frame<switch_frame && switch_frame<door_frame && door_frame<chest_frame && chest_frame<message_frame && message_frame<dismiss_frame && dismiss_frame<walk_frame && walk_frame<frame) || dungeon_room_index!=0x44 || module!=7 || submodule_index || link_sword_type!=1 || g_ram[0xf371] || !g_ram[0xf36f] || flag_is_link_immobilized || link_player_handler_state) return 1;
+        TraceSword();
+        if(trace_sword && !AstHostFlushSave(true)) return 1;
         printf("NATURAL_SWORD entry=%u key=%u switch=%u door=%u chest=%u message=%u dismiss=%u walk=%u end=%u health=%u\n",entry_frame,key_frame,switch_frame,door_frame,chest_frame,message_frame,dismiss_frame,walk_frame,frame,g_ram[0xf36f]);
         return 0;
       }
@@ -135,6 +148,7 @@ int main(int argc, char **argv) {
     }
     if(module!=last_module || submodule_index!=last_sub || g_ram[0x1ffff]!=last_minute || frame%600==0) State("PROGRESS");
     last_module=module;last_sub=submodule_index;last_minute=g_ram[0x1ffff];
+    TraceSword();
     if(!AstHostAdvanceOpeningFrame(input)) { State("FAILED_FRAME"); return 1; }
     if(g_zenv.ast_reference_seeded) return 2;
     if(!outside && frame>=3000) { State("NO_EXIT"); return 1; }
