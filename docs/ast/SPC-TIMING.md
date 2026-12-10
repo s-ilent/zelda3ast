@@ -81,3 +81,56 @@ adaptation, if needed, should be based on measured instruction-workload and
 write-boundary semantics and tested with original references, not a per-song
 lookup table or emulation fallback. The original recording acquisition and
 alignment remain a separate outstanding requirement.
+
+## Original driver workload and timer phase
+
+The free-running PCM probe now classifies completed original driver loops
+by their executed branches: timer read at $0873, SFX accumulator carry at
+$0883, music accumulator at $08B7, music tick at $08C2 or pan/sweep at $08D1,
+and common DSP flush at $0844. It records cycle costs and DSP writes for
+each phase, waiting cycles before the next nonzero timer read, and the
+distribution of that next read. No interpreter is added to production;
+the native synthesis and original reference remain independently advanced.
+
+All four authenticated original ROMs produced byte-identical aggregate
+reports, with the same 224 common-cadence and 224 free-running sequences
+as above. Per-ROM results (multiply counts by four for corpus totals):
+
+| Executed workload | Completed loops | Busy cycles min–max | >=2048 cycles | Next read >1 |
+| --- | ---: | ---: | ---: | ---: |
+| No SFX/music/pan branch | 1,344 | 404–539 | 0 | 0 |
+| SFX only | 336 | 765–1,789 | 0 | 0 |
+| Music tick | 2,398 | 510–21,118 | 2,006 | 690 |
+| SFX + music tick | 999 | 1,043–19,407 | 918 | 703 |
+| Pan/sweep | 11,417 | 678–17,556 | 1,557 | 834 |
+| SFX + pan/sweep | 4,692 | 1,039–17,904 | 2,826 | 2,296 |
+
+Timer 0 target is 16 increments of 128 APU cycles, or 2,048 cycles
+(64 DSP sample frames). Across all four ROMs, 84,744 completed iterations
+have an independently observed following nonzero timer read; 224 final
+in-flight iterations are excluded from workload statistics. Of those
+completed iterations, 29,228 take at least one nominal timer period,
+and 18,092 are followed by a multi-count read. The timer phase at the
+prior read independently predicts all 84,744 following nonzero counts:
+given the countdown and divider, the first new tick is at offset
+countdown + (15 - divider) * 128 cycles. The read occurs before the
+current APU cycle's timer increment; count increments within the
+half-open interval from the prior read to the next read. Zero polling
+reads consume no ticks. The probe asserts no wrap in these fixtures.
+
+The longest measured music iteration spans 21,118 APU cycles (over ten
+timer periods); the latest DSP write in that class occurs at offset
+20,973. These timings are instruction-boundary measurements of the
+existing APU emulator, not physical SPC700 bus traces. Existing exact PCM
+and DSP-mirror assertions remain unchanged; free-running output still
+differs and is not an equality test. No audio assets, raw driver code or
+per-song delay tables are committed.
+
+This rules out correcting the native 64-sample cadence by adding one
+fixed delay or simply advancing the native loop on every timer overflow.
+A timing-aware native implementation needs both a workload-dependent
+cost model and ordered DSP/port access scheduling, including timer
+phase across iterations and bank transfers. Preserve ALTTP's current
+path. Coordinate any future production timing or save-state changes
+with D/E; do not treat the observed aggregate min/max values as an
+implementation specification.
